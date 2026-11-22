@@ -11,6 +11,7 @@ from openpitch.cli.detect import detect_cmd
 from openpitch.cli.probe import probe_cmd
 from openpitch.cli.proxy import proxy_cmd
 from openpitch.cli.recode import recode_cmd
+from openpitch.cli.track import track_cmd
 from openpitch.cli.upload import upload_cmd
 
 
@@ -25,6 +26,7 @@ main.add_command(bench_decode_cmd)
 main.add_command(recode_cmd)
 main.add_command(clip_cmd)
 main.add_command(detect_cmd)
+main.add_command(track_cmd)
 main.add_command(proxy_cmd)
 main.add_command(camera_cmd)
 main.add_command(upload_cmd)

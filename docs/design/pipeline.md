@@ -36,6 +36,24 @@ it is done; running it again continues an interrupted run.
 - Defaults: `yolo26m.pt`, 1280 px network input, confidence 0.25, every frame, tiles
   of 1280 px with 256 px overlap plus the whole frame.
 
+## Tracking (stage 1, second part)
+`openpitch track DETECTIONS` (`openpitch.core.track`, a job) links the detections of a
+detection run into tracks and writes a new analysis file (`x.tracks.analysis.jsonl`,
+since files are append-only) whose header names the tracker and the detection run.
+- ByteTrack (Zhang et al., ECCV 2022) in NumPy: a constant-velocity Kalman filter per
+  track, confident detections matched first, then low-score ones to the remaining
+  tracks (keeps players through occlusions), new tracks confirmed after 2 frames, lost
+  tracks kept 30 frames. Greedy IoU matching instead of an optimal assignment (no SciPy;
+  rarely different with IoU costs). Frame gaps from a stride are part of the motion
+  model. The ball is not tracked (issue 13).
+- CPU only, about 1000 frames/s: it runs on a coach laptop from a detection file, and
+  can be redone with other settings without detecting again.
+- On 10 s of real footage: the static Osmo view kept 21 of about 33 people in one track
+  for at least 90% of the clip (50 tracks in all). On the Falcon, tracks break whenever
+  the camera pans, since the motion model ignores camera motion: only 6 tracks covered
+  90%. Camera-motion compensation (as in BoT-SORT) belongs with the PTZ homography work
+  (phase 4). Tiled detection gives many short tracks from flickering distant people.
+
 ## Resolution
 Detector input is far smaller than 4K, so distant players can shrink below what the
 detector finds. Tiled (sliced) inference cuts the frame into overlapping tiles that the

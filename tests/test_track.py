@@ -1,0 +1,135 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Tracking (ByteTrack after Zhang et al.) and the tracking job, on synthetic motion."""
+
+import numpy as np
+import pytest
+from click.testing import CliRunner
+
+from openpitch.cli import main
+from openpitch.core.schema.analysis import (
+    Analysis,
+    AnalysisError,
+    AnalysisVideo,
+    AnalysisWriter,
+    Detection,
+    Frame,
+    Header,
+)
+from openpitch.core.track import ByteTracker, TrackerSpec
+from openpitch.core.track.bytetrack import greedy_match, iou_matrix
+from openpitch.core.track.run import track_analysis, tracked_path
+
+
+def box(cx, cy, w=20, h=50):
+    return [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2]
+
+
+def test_iou_and_greedy_match():
+    a = np.array([box(0, 0), box(100, 0)])
+    b = np.array([box(101, 0), box(1, 0), box(500, 0)])
+    iou = iou_matrix(a, b)
+    assert iou.shape == (2, 3) and iou[0, 2] == 0
+    assert sorted(greedy_match(iou, 0.3)) == [(0, 1), (1, 0)]
+
+
+def _run(tracker, frames, dt=1.0):
+    out = []
+    for dets in frames:
+        boxes = np.array([d[0] for d in dets]).reshape(-1, 4)
+        scores = np.array([d[1] for d in dets])
+        classes = np.array(["person"] * len(dets), dtype=object)
+        out.append(tracker.update(boxes, scores, classes, dt).tolist())
+    return out
+
+
+def test_two_players_crossing_keep_their_ids():
+    # A runs right, B runs left; they pass each other at slightly different heights.
+    frames = []
+    for t in range(60):
+        a = box(100 + 4 * t, 200)
+        b = box(340 - 4 * t, 215)
+        frames.append([(a, 0.9), (b, 0.9)])
+    ids = _run(ByteTracker(), frames)
+    assert ids[0] == [1, 2]
+    assert all(row == [1, 2] for row in ids)
+
+
+def test_low_score_detections_keep_a_track_alive():
+    frames = [[(box(100 + 3 * t, 200), 0.9)] for t in range(10)]
+    frames += [[(box(100 + 3 * t, 200), 0.3)] for t in range(10, 20)]  # occluded: weak
+    frames += [[(box(100 + 3 * t, 200), 0.9)] for t in range(20, 30)]
+    ids = _run(ByteTracker(), frames)
+    assert {i for row in ids for i in row} == {1}
+
+
+def test_lost_track_is_picked_up_within_the_buffer():
+    frames = [[(box(100 + 2 * t, 200), 0.9)] for t in range(10)]
+    frames += [[] for _ in range(10)]  # not detected at all
+    frames += [[(box(100 + 2 * t, 200), 0.9)] for t in range(20, 30)]
+    ids = _run(ByteTracker(TrackerSpec(buffer=30)), frames)
+    assert {i for row in ids for i in row} == {1}
+    ids = _run(ByteTracker(TrackerSpec(buffer=5)), frames)
+    assert ids[-1] == [0] or ids[-1][0] > 1  # dropped: a new track
+
+
+def test_new_tracks_need_confirmation_after_the_first_frame():
+    frames = [[(box(100, 200), 0.9)], [(box(100, 200), 0.9), (box(400, 200), 0.9)]]
+    frames += [[(box(100, 200), 0.9), (box(400, 200), 0.9)]]
+    ids = _run(ByteTracker(), frames)
+    assert ids == [[1], [1, 0], [1, 2]]
+
+
+def test_strided_frames_use_the_gap():
+    frames = [[(box(100 + 12 * t, 200), 0.9)] for t in range(15)]  # 4 px/frame, stride 3
+    ids = _run(ByteTracker(), frames, dt=3.0)
+    assert {i for row in ids for i in row} == {1}
+
+
+VIDEO = AnalysisVideo(
+    content_hash="opfp1:" + "ab" * 32, width=640, height=360, time_base="1/30", frame_count=40
+)
+
+
+def _detections_file(path):
+    header = Header(video=VIDEO, params={"stage": "detect", "stride": 2})
+    with AnalysisWriter.open(path, header) as w:
+        for f in range(0, 40, 2):
+            dets = [
+                Detection(cls="person", conf=0.9, bbox=box(100 + 3 * f, 100)),
+                Detection(cls="person", conf=0.8, bbox=box(500 - 3 * f, 250)),
+                Detection(cls="ball", conf=0.5, bbox=box(300, 300, 8, 8)),
+            ]
+            w.write(Frame(frame=f, pts=f, detections=dets))
+    return path
+
+
+def test_track_analysis_and_resume(tmp_path):
+    src = _detections_file(tmp_path / "g.mp4.analysis.jsonl")
+    out = tracked_path(src)
+    assert out.name == "g.mp4.tracks.analysis.jsonl"
+    result = track_analysis(src)
+    assert result.frames == 20 and result.tracks == 2
+    analysis = Analysis.load(out)
+    assert analysis.header.params["stage"] == "track"
+    assert analysis.header.params["detections"]["params"]["stride"] == 2
+    assert [m.role for m in analysis.header.models] == ["tracker"]
+    for frame in analysis.frames.values():
+        assert [d.track_id for d in frame.detections] == [1, 2, None]
+
+    # Interrupted after 5 frames: the run continues, with the same ids.
+    lines = out.read_text().splitlines()
+    out.write_text("\n".join(lines[:6]) + "\n")
+    track_analysis(src)
+    again = Analysis.load(out)
+    assert sorted(again.frames) == sorted(analysis.frames)
+    assert again.frames[38] == analysis.frames[38]
+
+    with pytest.raises(AnalysisError, match="not a detection run"):
+        track_analysis(out, tmp_path / "x.jsonl")
+
+
+def test_track_cli(tmp_path):
+    src = _detections_file(tmp_path / "g.mp4.analysis.jsonl")
+    result = CliRunner().invoke(main, ["track", str(src)])
+    assert result.exit_code == 0, result.output
+    assert "20 frames, 2 tracks" in result.output
