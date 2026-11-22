@@ -70,6 +70,11 @@ one analysis.
   track id. `openpitch track` uses the area saved for the video unless `--area none`
   or another polygon is given, and records it in the header. Studio hides boxes off
   the pitch.
+- On 10 s of the static Osmo view, a 7-point polygon drawn just outside the lines kept
+  a median of 21 people per frame (18 to 24) of 33: all spectators along the near rail
+  were out and all players in. Over the clip, 11 on-pitch people kept one track for at
+  least 90% of it; without the area half of the long tracks were spectators standing
+  still.
 - Only for cameras that do not move. On a panning camera the pitch moves in the
   picture; there the area has to come from the pitch outline projected through the
   per-frame calibration (phase 4).

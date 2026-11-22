@@ -13,7 +13,7 @@ import os
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QAction,
     QColor,
@@ -21,9 +21,11 @@ from PySide6.QtGui import (
     QDropEvent,
     QImage,
     QKeySequence,
+    QMouseEvent,
     QPainter,
     QPaintEvent,
     QPen,
+    QPolygonF,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -44,9 +46,16 @@ from PySide6.QtWidgets import (
 
 from openpitch.core.detect.run import detect_video
 from openpitch.core.jobs import Job
-from openpitch.core.schema.analysis import Analysis, Detection
-from openpitch.core.schema.annotations import Annotations, AnnotationsError, Event, open_for_video
-from openpitch.core.track.run import track_analysis
+from openpitch.core.pitch import PitchArea
+from openpitch.core.schema.analysis import DEFAULT_VIEW, Analysis, Detection
+from openpitch.core.schema.annotations import (
+    Annotations,
+    AnnotationsError,
+    Event,
+    View,
+    open_for_video,
+)
+from openpitch.core.track.run import UNTRACKED, track_analysis
 from openpitch.core.video import FrameIndex, plan_clip, snap_frames
 from openpitch.core.video.clip import ClipRequest, export_clips, unique_outputs
 from openpitch.core.video.proxy import camera_original, make_proxy
@@ -71,11 +80,19 @@ SLOW_HINT_AFTER = 20
 
 
 class VideoView(QWidget):
-    """Shows the current preview frame, scaled to fit, with its aspect ratio."""
+    """Shows the current preview frame, scaled to fit, with its aspect ratio, the
+    detections and the pitch area. While the pitch area is drawn (``area_draft`` is
+    not None), clicks are emitted as ``areaClicked`` in source pixels."""
 
     #: Box colors by detection class.
     COLORS = {"ball": "#ffd400", "referee": "#ff40ff", "goalkeeper": "#ff8c00"}
     DEFAULT_COLOR = "#00e5ff"
+    AREA_COLOR = "#ffffff"
+    #: A click this close (widget pixels) to the first point closes the pitch area.
+    CLOSE_DISTANCE = 10.0
+
+    #: (x, y) in source pixels.
+    areaClicked = Signal(float, float)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -85,15 +102,68 @@ class VideoView(QWidget):
         #: Size of the source video: detections are in its pixels.
         self.source_size: tuple[int, int] | None = None
         self.detections: list[Detection] = []
+        #: Per detection: off the pitch (drawn faint and dashed).
+        self.off_pitch: list[bool] = []
+        #: The pitch area in source pixels, and the one being drawn.
+        self.area: list[tuple[float, float]] | None = None
+        self.area_draft: list[tuple[float, float]] | None = None
+        self._target: QRectF | None = None
+        self._hover: QPointF | None = None
+        self.setMouseTracking(True)
 
     def set_image(self, image: QImage | None) -> None:
         self.image = image
         self.update()
 
-    def set_detections(self, detections: list[Detection]) -> None:
-        if detections is not self.detections:
-            self.detections = detections
+    def set_detections(self, detections: list[Detection], off_pitch: list[bool] | None = None):
+        off = off_pitch if off_pitch is not None else [False] * len(detections)
+        if detections != self.detections or off != self.off_pitch:
+            self.detections, self.off_pitch = detections, off
             self.update()
+
+    # -- source pixels <-> widget ------------------------------------------------------
+
+    def to_source(self, pos: QPointF) -> tuple[float, float] | None:
+        """The source pixel under ``pos``, or None outside the picture."""
+        t, size = self._target, self.source_size
+        if t is None or size is None or not t.contains(pos):
+            return None
+        return (
+            (pos.x() - t.left()) * size[0] / t.width(),
+            (pos.y() - t.top()) * size[1] / t.height(),
+        )
+
+    def to_widget(self, x: float, y: float) -> QPointF:
+        t, size = self._target, self.source_size
+        assert t is not None and size is not None
+        return QPointF(t.left() + x * t.width() / size[0], t.top() + y * t.height() / size[1])
+
+    def closes_area(self, pos: QPointF) -> bool:
+        """Whether a click at ``pos`` is on the first point of the area being drawn."""
+        draft = self.area_draft
+        if not draft or len(draft) < 3 or self._target is None:
+            return False
+        first = self.to_widget(*draft[0])
+        return (first - pos).manhattanLength() <= self.CLOSE_DISTANCE
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if self.area_draft is not None and event.button() == Qt.MouseButton.LeftButton:
+            pos = event.position()
+            if self.closes_area(pos):
+                x, y = self.area_draft[0]
+                self.areaClicked.emit(x, y)
+                return
+            point = self.to_source(pos)
+            if point is not None:
+                self.areaClicked.emit(*point)
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self.area_draft is not None:
+            self._hover = event.position()
+            self.update()
+        super().mouseMoveEvent(event)
 
     def paintEvent(self, event: QPaintEvent) -> None:
         p = QPainter(self)
@@ -108,23 +178,54 @@ class VideoView(QWidget):
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         target = QRectF((w - dw) / 2, (h - dh) / 2, dw, dh)
         p.drawImage(target, self.image)
+        self._target = target
         if self.detections and self.source_size is not None:
             self._paint_detections(p, target)
+        if self.source_size is not None and (self.area or self.area_draft is not None):
+            self._paint_area(p)
+
+    def _paint_area(self, p: QPainter) -> None:
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        color = QColor(self.AREA_COLOR)
+        if self.area_draft is not None:
+            points = [self.to_widget(x, y) for x, y in self.area_draft]
+            p.setPen(QPen(color, 2.0))
+            if len(points) > 1:
+                p.drawPolyline(QPolygonF(points))
+            if points and self._hover is not None:
+                pen = QPen(color, 1.0, Qt.PenStyle.DashLine)
+                p.setPen(pen)
+                p.drawLine(points[-1], self._hover)
+            p.setBrush(color)
+            for i, point in enumerate(points):
+                p.drawEllipse(point, 5.0 if i == 0 else 3.0, 5.0 if i == 0 else 3.0)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            return
+        assert self.area is not None
+        outline = QPolygonF([self.to_widget(x, y) for x, y in self.area])
+        # A dark line under the light dashes: visible on grass and on bright footage.
+        shadow = QColor("black")
+        shadow.setAlphaF(0.5)
+        p.setPen(QPen(shadow, 3.0))
+        p.drawPolygon(outline)
+        color.setAlphaF(0.85)
+        p.setPen(QPen(color, 1.5, Qt.PenStyle.DashLine))
+        p.drawPolygon(outline)
 
     def _paint_detections(self, p: QPainter, target: QRectF) -> None:
         assert self.source_size is not None
         sx = target.width() / self.source_size[0]
         sy = target.height() / self.source_size[1]
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        for det in self.detections:
+        for det, off in zip(self.detections, self.off_pitch, strict=True):
             x1, y1, x2, y2 = det.bbox
             if det.track_id is not None:
                 # Golden-ratio hues: neighbouring ids get clearly different colors.
                 color = QColor.fromHsvF((det.track_id * 0.618034) % 1.0, 0.85, 1.0)
             else:
                 color = QColor(self.COLORS.get(det.cls, self.DEFAULT_COLOR))
-            color.setAlphaF(0.4 + 0.6 * min(1.0, det.conf))
-            p.setPen(QPen(color, 1.5))
+            color.setAlphaF(0.3 if off else 0.4 + 0.6 * min(1.0, det.conf))
+            p.setPen(QPen(color, 1.5, Qt.PenStyle.DotLine if off else Qt.PenStyle.SolidLine))
             p.drawRect(
                 QRectF(
                     target.left() + x1 * sx, target.top() + y1 * sy, (x2 - x1) * sx, (y2 - y1) * sy
@@ -227,6 +328,8 @@ class MainWindow(QMainWindow):
         self.exact_timer.timeout.connect(self._request_exact)
 
         self.view = VideoView()
+        self.view.areaClicked.connect(self._area_clicked)
+        self._pitch: PitchArea | None = None
         self.timeline = Timeline()
         self.timeline.scrubbed.connect(self._scrubbed)
         self.timeline.clipClicked.connect(self._select_clip)
@@ -343,6 +446,15 @@ class MainWindow(QMainWindow):
         if self.detect_reason:
             self.detect_action.setToolTip(self.detect_reason)
         self.track_action = self._action(analysis, "&Track players", None, self.track)
+        analysis.addSeparator()
+        self.area_action = self._action(analysis, "Draw &pitch area", None, self.start_area)
+        self.area_action.setToolTip(
+            "Click around the pitch: people outside it are hidden and not tracked"
+        )
+        self.finish_area_action = self._action(
+            analysis, "Finish pitch area", ["Return", "Enter"], self.finish_area
+        )
+        self.clear_area_action = self._action(analysis, "Clear pitch area", None, self.clear_area)
         analysis.setToolTipsVisible(True)
 
         view = bar.addMenu("&View")
@@ -355,6 +467,10 @@ class MainWindow(QMainWindow):
         )
         self.show_detections_action.setCheckable(True)
         self.show_detections_action.setChecked(True)
+        self.show_off_pitch_action = self._action(
+            view, "Show people off the pitch", None, self._update_overlay
+        )
+        self.show_off_pitch_action.setCheckable(True)
         self.use_proxy_action = self._action(view, "Preview from proxy", None, self._toggle_proxy)
         self.use_proxy_action.setCheckable(True)
         self.use_proxy_action.setChecked(True)
@@ -371,11 +487,11 @@ class MainWindow(QMainWindow):
         )
         self.proxy_action.setEnabled(has_video and not busy)
         self.detect_action.setEnabled(has_video and not busy and not self.detect_reason)
-        detections = (
-            self.overlay is not None
-            and self.overlay.analysis.header.params.get("stage") == "detect"
-        )
-        self.track_action.setEnabled(has_video and not busy and detections)
+        self.track_action.setEnabled(has_video and not busy and self._detections_file() is not None)
+        drawing = self.drawing_area
+        self.area_action.setEnabled(has_video and self.annotations is not None and not drawing)
+        self.finish_area_action.setEnabled(drawing and len(self.view.area_draft or []) >= 3)
+        self.clear_area_action.setEnabled(has_video and not drawing and bool(self.view.area))
 
     # -- opening ----------------------------------------------------------------------
 
@@ -398,6 +514,8 @@ class MainWindow(QMainWindow):
         self.timeline.set_index(None)
         self.overlay = None
         self.view.set_detections([])
+        self.view.area_draft = None
+        self._set_area(None)
         self._exact_for = None
         self.exact_timer.stop()
         self._show_saved_location()
@@ -426,6 +544,8 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(
                 self, "Clips cannot be saved", f"{exc}\n\nClips cannot be marked for this video."
             )
+        view = self.annotations.view(DEFAULT_VIEW) if self.annotations else None
+        self._set_area(view.area if view is not None else None)
         skipped = self.annotations.skipped if self.annotations else []
         note = f"; skipped a damaged line {skipped[0]} in the annotations" if skipped else ""
         self._show_saved_location()
@@ -474,7 +594,110 @@ class MainWindow(QMainWindow):
     def _update_overlay(self) -> None:
         show = self.overlay is not None and self.show_detections_action.isChecked()
         frame = self.shown if self.shown is not None else self.current
-        self.view.set_detections(self.overlay.at(frame) if show and self.overlay else [])
+        detections = self.overlay.at(frame) if show and self.overlay else []
+        off = self._off_pitch(detections)
+        if not self.show_off_pitch_action.isChecked():
+            detections = [d for d, o in zip(detections, off, strict=True) if not o]
+            off = [False] * len(detections)
+        self.view.set_detections(detections, off)
+
+    def _off_pitch(self, detections: list[Detection]) -> list[bool]:
+        """Per detection: a person outside the pitch area (the same test as tracking)."""
+        off = [False] * len(detections)
+        people = [i for i, d in enumerate(detections) if d.cls not in UNTRACKED]
+        if self._pitch is None or not people:
+            return off
+        on = self._pitch.on_pitch([detections[i].bbox for i in people])
+        for i, inside in zip(people, on, strict=True):
+            off[i] = not inside
+        return off
+
+    # -- pitch area -------------------------------------------------------------------
+
+    @property
+    def drawing_area(self) -> bool:
+        return self.view.area_draft is not None
+
+    def _set_area(self, area: list[tuple[float, float]] | None) -> None:
+        self.view.area = list(area) if area else None
+        self._pitch = PitchArea(area) if area else None
+        self.view.update()
+
+    def start_area(self) -> None:
+        """Draw the pitch area: clicks add points, Enter (or a click on the first point)
+        finishes, Backspace removes the last point, Esc cancels."""
+        if self.video is None or self.annotations is None:
+            return
+        self.view.area_draft = []
+        self.view.setCursor(Qt.CursorShape.CrossCursor)
+        self.statusBar().showMessage(
+            "Click around the pitch, just outside the lines. Enter or a click on the first"
+            " point finishes, Backspace removes the last point, Esc cancels."
+        )
+        self._update_enabled()
+        self.view.update()
+
+    def _area_clicked(self, x: float, y: float) -> None:
+        draft = self.view.area_draft
+        if draft is None:
+            return
+        if len(draft) >= 3 and (x, y) == draft[0]:
+            self.finish_area()
+            return
+        draft.append((x, y))
+        self._update_enabled()
+        self.view.update()
+
+    def remove_area_point(self) -> None:
+        if self.view.area_draft:
+            self.view.area_draft.pop()
+            self._update_enabled()
+            self.view.update()
+
+    def cancel_area(self) -> None:
+        self._end_drawing()
+        self.statusBar().showMessage("Pitch area not changed")
+
+    def _end_drawing(self) -> None:
+        self.view.area_draft = None
+        self.view._hover = None
+        self.view.unsetCursor()
+        self._update_enabled()
+        self.view.update()
+
+    def finish_area(self) -> None:
+        draft = self.view.area_draft
+        if draft is None or self.annotations is None:
+            return
+        if len(draft) < 3:
+            self.statusBar().showMessage("A pitch area needs at least three points")
+            return
+        area = [(round(x, 1), round(y, 1)) for x, y in draft]
+        self._save_area(area)
+        self._end_drawing()
+        self.statusBar().showMessage(
+            f"Pitch area saved ({len(area)} points): people outside it are hidden"
+            " (View > Show people off the pitch) and not tracked"
+        )
+
+    def clear_area(self) -> None:
+        if self.annotations is None or not self.view.area:
+            return
+        self._save_area(None)
+        self.statusBar().showMessage("Pitch area cleared")
+
+    def _save_area(self, area: list[tuple[float, float]] | None) -> None:
+        assert self.annotations is not None
+        old = self.annotations.view(DEFAULT_VIEW)
+        label = old.label if old is not None else None
+        try:
+            self.annotations.put_view(View(id=DEFAULT_VIEW, label=label, area=area))
+        except OSError as exc:
+            QMessageBox.warning(self, "Could not save the pitch area", str(exc))
+            return
+        self._set_area(area)
+        self._update_overlay()
+        self._update_enabled()
 
     def _server_status(self, text: str) -> None:
         self.statusBar().showMessage(text)
@@ -753,6 +976,9 @@ class MainWindow(QMainWindow):
         return event
 
     def cancel_mark(self) -> None:
+        if self.drawing_area:
+            self.cancel_area()
+            return
         self.pending_in = None
         self.timeline.set_pending_in(None)
         if self.selected is not None:
@@ -761,6 +987,9 @@ class MainWindow(QMainWindow):
         self._update_time_label()
 
     def delete_clips(self) -> None:
+        if self.drawing_area:
+            self.remove_area_point()
+            return
         if self.annotations is None:
             return
         ids = self.clip_list.selected_ids() or ([self.selected] if self.selected else [])
@@ -944,11 +1173,30 @@ class MainWindow(QMainWindow):
             Job(detect_video, path, **self.detect_options), label, "Detection", done
         )
 
-    def track(self) -> Job | None:
-        """Track the players of the detection run on screen (CPU), then show the result."""
-        if self.video is None or self.job is not None or self.overlay is None:
+    def _detections_file(self) -> Path | None:
+        """The detection run behind the analysis on screen: itself, or the one a tracked
+        analysis was made from (so that changing the pitch area can track again)."""
+        if self.overlay is None or self.overlay_path is None:
             return None
-        source, path = self.overlay_path, self.video.path
+        params = self.overlay.analysis.header.params
+        if params.get("stage") == "detect":
+            return self.overlay_path
+        if params.get("stage") != "track":
+            return None
+        name = (params.get("detections") or {}).get("file")
+        if name:
+            source = self.overlay_path.with_name(name)
+            if source.exists():
+                return source
+        return None
+
+    def track(self) -> Job | None:
+        """Track the players of the detection run on screen (CPU), only those on the
+        pitch if there is a pitch area, then show the result."""
+        source = self._detections_file()
+        if self.video is None or self.job is not None or source is None:
+            return None
+        path = self.video.path
 
         def done(result) -> None:
             self.statusBar().showMessage(f"{result.tracks} tracks in {result.frames} frames")
@@ -956,7 +1204,8 @@ class MainWindow(QMainWindow):
                 self.loader.load(Path(result.output))
 
         label = f"Tracking players in {source.name}…"
-        return self._run_job(Job(track_analysis, source), label, "Tracking", done)
+        job = Job(track_analysis, source, area=self.view.area)
+        return self._run_job(job, label, "Tracking", done)
 
     def _toggle_proxy(self, checked: bool) -> None:
         self.use_proxy = checked

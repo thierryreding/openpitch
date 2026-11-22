@@ -93,8 +93,18 @@ class), with the track id; between analyzed frames of a strided run the last ana
 frame shows, up to the stride. D toggles them.
 - Analysis > Detect players runs `detect_video` (whole frames, every frame) as a job,
   offered only when a detector backend works here (`available_backends`). Analysis >
-  Track players runs the tracker on the detection run on screen; it is CPU only and
-  always available.
+  Track players runs the tracker on the detection run on screen (or the one a tracked
+  analysis on screen came from, to track again); it is CPU only and always available.
+
+## Pitch area
+Analysis > Draw pitch area: clicks on the picture add points in source pixels, Enter or
+a click on the first point finishes, Backspace removes the last point and Esc cancels
+(while drawing, these keys act on the area, not on clips). The area is saved as the
+view record of the annotations file and drawn as a dashed outline. People outside it
+([pipeline.md](pipeline.md), "Pitch area") are hidden; View > Show people off the pitch
+draws them faint and dotted instead. Track players passes the area to the tracker.
+Since the area is in image coordinates, it is only right for a camera that does not
+move.
 
 ## Jobs
 Export, proxy generation, detection and tracking run as jobs in a worker process
@@ -108,4 +118,5 @@ for passing on, and a read-only card or drive is never a useful default.
 
 ## Still to do
 Audio playback, point events with a sport vocabulary (issue 09), multi-file recordings
-as one timeline (video.md), a pitch area for the analysis, detection settings in the UI.
+as one timeline (video.md), detection settings in the UI, moving vertices of the pitch
+area.

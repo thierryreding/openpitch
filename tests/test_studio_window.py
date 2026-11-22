@@ -272,7 +272,7 @@ def test_detect_from_studio(app, window):
     _until(app, lambda: window.job is None, timeout=120)
     assert job.outcome.kind == "done", job.outcome
     _until(app, lambda: window.overlay.analysis.header.params["stage"] == "track")
-    assert not window.track_action.isEnabled()
+    assert window.track_action.isEnabled()  # again from its detection run (pitch area)
     window.seek(10)
     _until(app, lambda: window.shown == 10)
     assert [d.track_id for d in window.view.detections] == [1]
@@ -349,3 +349,93 @@ def test_read_only_folder_warns_and_exports_elsewhere(app, videos, tmp_path):
 def test_writable_folder_shows_no_warning(app, window):
     assert window.saved_label.isHidden()
     assert window._export_start_dir() == str(window.video.path.parent)
+
+
+def _click_source(app, window, x, y):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    window.view.grab()  # lays out the picture, so source <-> widget mapping is known
+    QTest.mouseClick(
+        window.view, Qt.MouseButton.LeftButton, pos=window.view.to_widget(x, y).toPoint()
+    )
+    app.processEvents()
+
+
+def test_draw_pitch_area(app, window):
+    from openpitch.core.schema.annotations import Annotations
+
+    assert window.area_action.isEnabled() and not window.clear_area_action.isEnabled()
+    window.area_action.trigger()
+    assert window.drawing_area and not window.finish_area_action.isEnabled()
+    for x, y in [(4, 4), (60, 4), (30, 30), (60, 44)]:
+        _click_source(app, window, x, y)
+    assert len(window.view.area_draft) == 4
+    window.delete_clips()  # Backspace: removes the last point, never a clip
+    assert len(window.view.area_draft) == 3
+    _click_source(app, window, 4, 44)
+    assert window.finish_area_action.isEnabled()
+    _click_source(app, window, 4, 4)  # on the first point: finishes
+    assert not window.drawing_area
+    area = window.view.area
+    assert len(area) == 4 and abs(area[0][0] - 4) < 1.5 and abs(area[3][1] - 44) < 1.5
+    saved = Annotations.load(window.annotations.path).view()
+    assert saved.area == area
+    window.view.grab()  # paints the area
+
+    # Esc while drawing cancels and keeps the saved area.
+    window.area_action.trigger()
+    _click_source(app, window, 10, 10)
+    window.cancel_mark()
+    assert not window.drawing_area and window.view.area == area
+
+    # Reopening restores it; clearing removes it.
+    window._reopen()
+    _until(app, lambda: window.video is not None and window.annotations is not None)
+    assert window.view.area == area
+    window.clear_area_action.trigger()
+    assert window.view.area is None
+    assert Annotations.load(window.annotations.path).view().area is None
+
+
+def test_people_off_the_pitch_are_hidden_and_not_tracked(app, window):
+    from openpitch.core.schema.analysis import (
+        Analysis,
+        AnalysisVideo,
+        AnalysisWriter,
+        Detection,
+        Frame,
+        Header,
+        default_analysis_path,
+    )
+
+    index = window.video.index
+    video = AnalysisVideo(
+        content_hash=index.content_hash, width=64, height=48, time_base="1/30", frame_count=90
+    )
+    path = default_analysis_path(window.video.path, index.content_hash)
+    with AnalysisWriter.open(path, Header(video=video, params={"stage": "detect"})) as w:
+        for f in range(90):
+            dets = [
+                Detection(cls="person", conf=0.9, bbox=(10, 10, 16, 30)),  # on the pitch
+                Detection(cls="person", conf=0.9, bbox=(50, 30, 56, 46)),  # beside it
+                Detection(cls="ball", conf=0.5, bbox=(52, 40, 54, 42)),  # balls stay
+            ]
+            w.write(Frame(frame=f, pts=index.pts_of(f), detections=dets))
+    window.loader.load(path)
+    _until(app, lambda: window.overlay is not None)
+    window._save_area([(0, 0), (40, 0), (40, 34), (0, 34)])
+    window.seek(5)
+    _until(app, lambda: window.shown == 5)
+    assert [d.cls for d in window.view.detections] == ["person", "ball"]
+    window.show_off_pitch_action.trigger()
+    assert window.view.off_pitch == [False, True, False]
+    window.view.grab()  # paints them faint
+    window.show_off_pitch_action.trigger()
+
+    job = window.track()
+    _until(app, lambda: window.job is None, timeout=120)
+    assert job.outcome.kind == "done", job.outcome
+    tracked = Analysis.load(job.outcome.value.output)
+    assert tracked.header.params["area"] == [[0, 0], [40, 0], [40, 34], [0, 34]]
+    assert [d.track_id for d in tracked.frames[5].detections] == [1, None, None]

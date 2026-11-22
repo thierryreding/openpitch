@@ -106,9 +106,26 @@ only).
 - **D** shows or hides the boxes. File > Open analysis (Ctrl+Shift+O) opens another
   analysis file of the same video. Studio opens the best one automatically.
 
-The detector has no idea what a football pitch is yet: it also finds spectators,
-coaches and parents, and its "ball" boxes are often leaves or floodlight reflections.
-On cameras that pan, tracks break whenever the camera moves.
+The detector finds everyone in the picture, including spectators, coaches and parents.
+Draw a pitch area (below) to keep only the people on the pitch. Its "ball" boxes are
+often leaves or floodlight reflections, and on cameras that pan, tracks break whenever
+the camera moves.
+
+### Pitch area
+Tell Studio where the pitch is, so people next to it are left out:
+1. Analysis > Draw pitch area.
+2. Click around the pitch, a little outside the lines, so that players on the touchline
+   are inside. Use as many points as you need: wide-angle cameras bend straight lines.
+   Backspace removes the last point, Esc cancels.
+3. Press Enter, or click the first point again.
+
+People whose feet are outside the area are now hidden (View > Show people off the pitch
+shows them faintly), and Track players leaves them out. After changing the area, run
+Track players again. Analysis > Clear pitch area removes it. The area is saved with the
+clips, in the annotations file.
+
+This only works for a camera that stays still (a fixed wide-angle camera). On a camera
+that pans, the pitch moves in the picture.
 
 The command line has more settings, e.g. tiled detection for distant players:
 
