@@ -26,13 +26,21 @@ This is still subject to a capability check: extraction options appear only when
 capable GPU/backend is present. CPU-only stages (re-calibration, projection) are
 available everywhere.
 
-Proposed:
-- **Job API** in core: one entry point (run pipeline with a config, a progress callback
-  and a cancel token) used by both CLI and Studio, which stay thin frontends.
+- **Job API** in core (`openpitch.core.jobs`): a job is a module-level function that
+  takes `progress` (fraction done) and `cancel` (a `CancelToken`) keyword arguments and
+  returns a picklable result. The CLI calls it directly. Studio runs it with `Job`,
+  which starts a worker process with "spawn" on every platform (forking a process with
+  Qt or decoder threads is unsafe), sends progress over a queue (at most 10 updates a
+  second), cancels through an event that the progress callback checks (`Cancelled`),
+  and returns errors as text with the traceback. A worker that dies without a word (a
+  native crash) is reported too.
 - Studio runs jobs in a **separate worker process**, not a thread. That isolates CUDA and
-  native crashes, avoids the GIL, and keeps the UI responsive. Progress and cancel go
-  through the job API. With append-only JSONL, Studio can show partial results while a job
-  runs, and jobs can resume from the last frame written.
+  native crashes, avoids the GIL, and keeps the UI responsive. With append-only JSONL,
+  Studio can show partial results while a job runs, and jobs can resume from the last
+  frame written.
+
+Proposed:
+- A pipeline entry point on top of the job API (run stages with a config).
 - **Capability detection** lives in core (is a usable GPU/inference backend present?).
   Studio only queries it, to enable or disable the extraction UI.
 - **Inference backend abstraction** (PyTorch / ONNX Runtime / TensorRT), so the same
