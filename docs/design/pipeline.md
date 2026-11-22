@@ -112,6 +112,55 @@ real ball among them (`openpitch.core.track.ball`).
 - Detection files grow with the candidates: about 1.7 MB per 10 s tiled at 30
   frames/s, so about 300 MB per half.
 
+## Synthetic benchmark
+Tracking and ball selection are measured on synthetic matches with exact ground truth
+(`openpitch.core.sim`, `tools/benchmarks/synth_tracking.py`). Nothing is rendered:
+players, a referee, spectators and the ball move in pitch coordinates, a camera model
+projects them, and a noise model writes the detections a detector would report,
+following the real footage above: box jitter of 4% of the height, 3% misses plus more
+for small (under 60 px) and covered people, a ball found less often and scored lower
+the smaller it is, and false ball candidates (leaves, two floodlights, a spare ball,
+boots next to the ball, one-offs). The camera is the rig's panorama (cylindrical, the
+Osmo's focal length, 180°) on a 6 m mast 5 m behind the near touchline; spectators stand
+beyond both touchlines. It measures the algorithms, not the detector: detector quality
+still needs real footage.
+
+Scores averaged over 3 seeds of 60 s at 30 frames/s (MOTA and IDF1 over the players and
+the referee; ball recall over frames with the ball in view, "of found" over frames where
+the detector reported the true ball, "in play" without dead balls):
+
+| scenario | MOTA | IDF1 | id switches/min | tracks per person | spectator boxes | ball precision | ball recall | in play | of found | ball segments/min |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 9v9, no pitch area | 0.38 | 0.68 | 49 | 2.2 | 57% | 0.92 | 0.46 | 0.53 | 0.79 | 3.7 |
+| 9v9, pitch area | 0.81 | 0.82 | 49 | 1.8 | 14% | 0.92 | 0.46 | 0.53 | 0.79 | 3.7 |
+| 9v9, pitch area, margin 0.1 | 0.91 | 0.86 | 49 | 1.8 | 3% | 0.92 | 0.46 | 0.53 | 0.79 | 3.7 |
+| 9v9, pitch area, every 2nd frame | 0.80 | 0.79 | 62 | 2.6 | 14% | 0.92 | 0.47 | 0.54 | 0.78 | 13 |
+| 9v9, no false ball candidates | 0.81 | 0.83 | 46 | 1.7 | 14% | 1.00 | 0.45 | 0.52 | 0.82 | 5.7 |
+| 9v9, ball never dead | 0.80 | 0.79 | 52 | 1.9 | 14% | 0.95 | 0.55 | 0.55 | 0.96 | 4.3 |
+| 11v11 (105x68 m, 8 m mast), pitch area | 0.74 | 0.80 | 52 | 1.6 | 9% | 0.86 | 0.33 | 0.36 | 0.83 | 10 |
+
+Findings:
+- The pitch area doubles MOTA (0.38 to 0.81). What remains are spectators standing 2 to
+  4 m behind the far touchline: there the ground is so foreshortened that a few meters
+  of depth are a few pixels, while the margin is 0.3 box heights (about 15 px, several
+  meters of ground). A margin of 0.1 box heights leaves 3% (MOTA 0.91). Cheap fixes: a
+  smaller margin, a margin in meters once the pitch is calibrated, or drawing the far
+  edge of the area right on the line.
+- Identity: about 50 id switches a minute for 19 people, and about 1.8 track ids per
+  person over a minute. With exact boxes (no jitter, no misses) there are 2 switches a
+  minute, so the box noise and the misses cause them, not crossings. Worth tuning the
+  tracker against this benchmark (matching thresholds, the lost-track buffer, the
+  Kalman noise for 4% jitter) before adding appearance features.
+- Ball: precision 0.92 (1.00 without false candidates: the errors are boots and leaves).
+  Recall is bounded by the detector (the ball is reported in about 57% of the frames).
+  Of the frames where it was reported, selection keeps 79%; without dead balls 96%, so
+  most of the loss is the ball lying still, which the static-spot filter drops by
+  design. Restoring a ball that stops where the path ended would recover it.
+- At every 2nd frame the ball path breaks into 3.5 times as many segments: the longest
+  bridged gap (0.27 s) is only 4 frames at 15 frames/s. The gap should scale with the
+  frame interval.
+- 11v11: the smaller, more distant ball lowers recall (0.33) and precision (0.86).
+
 ## Resolution
 Detector input is far smaller than 4K, so distant players can shrink below what the
 detector finds. Tiled (sliced) inference cuts the frame into overlapping tiles that the

@@ -16,6 +16,7 @@ uv run openpitch bench-decode --json VIDEO... > results.json
 | `decode_latency.py VIDEO...` | single-frame latency: frame threads vs slice threads vs draining the decoder |
 | `color_accuracy.py` | YUV -> RGB error of swscale flag sets against reference BT.709/BT.601 math |
 | `encoder_matrix.py SOURCE --work DIR` | VMAF / VMAF NEG curves per encoder configuration on a lossless excerpt (NVENC presets, B-frame references, AQ; x264/x265 presets, with and without psychovisual tuning); resumable, writes `DIR/results.csv` |
+| `synth_tracking.py [--seeds N] [--duration S]` | tracking and ball selection on synthetic matches with exact ground truth (`openpitch.core.sim`): MOTA, IDF1, id switches, tracked spectators, ball precision and recall; about 2 minutes for the default scenarios |
 | `bdrate.py DIR/results.csv` | curves, BD-rates against a baseline, HEVC vs H.264 with equal tuning, and `--target` VMAF -> CRF/CQ per configuration (how the `recode` profiles were set) |
 
 Run them from the repository root with `uv run python tools/benchmarks/<script>`.
