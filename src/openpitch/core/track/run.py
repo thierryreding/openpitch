@@ -105,13 +105,13 @@ def track_analysis(
             classes = np.array([dets[i].cls for i in tracked], dtype=object)
             ids = bt.update(boxes, scores, classes, dt)
             frames += 1
+            seen.update(int(i) for i in ids if i)
             if skip_to is not None and record.frame <= skip_to:
                 continue
             new = list(dets)
             for i, track_id in zip(tracked, ids, strict=True):
                 if track_id:
                     new[i] = dets[i].model_copy(update={"track_id": int(track_id)})
-                    seen.add(int(track_id))
             writer.write(record.model_copy(update={"detections": new}))
             report(frames / max(1, total))
     report(1.0)

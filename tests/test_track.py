@@ -119,7 +119,7 @@ def test_track_analysis_and_resume(tmp_path):
     # Interrupted after 5 frames: the run continues, with the same ids.
     lines = out.read_text().splitlines()
     out.write_text("\n".join(lines[:6]) + "\n")
-    track_analysis(src)
+    assert track_analysis(src).tracks == 2  # also counts the tracks of replayed frames
     again = Analysis.load(out)
     assert sorted(again.frames) == sorted(analysis.frames)
     assert again.frames[38] == analysis.frames[38]
