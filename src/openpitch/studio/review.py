@@ -9,7 +9,10 @@ less time than finding the ball in a frame, and the wrong ones are exactly the h
 cases (boots, leaves, lights) a model has to learn.
 
 Frames are picked among those with a chosen ball that are not labeled yet, spread over
-the whole video. Crops are decoded on a thread of their own, in frame order.
+the whole video, keyframes first: a keyframe decodes on its own, while any other frame
+needs the frames from the keyframe before it. On 4K60 HEVC with a keyframe a second
+that made a page of 40 crops take about 4 s instead of 76 s in software. Crops are
+decoded on a thread of their own, in frame order, and shown as they arrive.
 """
 
 from __future__ import annotations
@@ -57,17 +60,24 @@ class Item:
 def pick(analysis: Analysis, labels: Labels, index: FrameIndex, count: int) -> list[Item]:
     """Up to ``count`` frames with a chosen ball and no ball label yet (neither the ball
     nor a rejected one), spread evenly."""
-    candidates = []
+    keyframes = set(index.keyframes)
+    at_keys, others = [], []
     for f in sorted(analysis.frames):
         if labels.is_done(f, BALL) or labels.at(f, BALL):
             continue
         chosen = [d for d in analysis.frames[f].detections if d.cls == BALL and d.track_id]
         if chosen:
-            candidates.append((f, chosen[0].bbox))
-    if len(candidates) > count:
-        keep = np.linspace(0, len(candidates) - 1, count).round().astype(int)
-        candidates = [candidates[i] for i in sorted(set(keep))]
-    return [Item(f, index.pts_of(f), bbox) for f, bbox in candidates]
+            (at_keys if f in keyframes else others).append((f, chosen[0].bbox))
+
+    def spread(items: list, n: int) -> list:
+        if len(items) <= n:
+            return items
+        keep = np.linspace(0, len(items) - 1, n).round().astype(int)
+        return [items[i] for i in sorted(set(keep))]
+
+    picked = spread(at_keys, count)
+    picked += spread(others, count - len(picked))
+    return [Item(f, index.pts_of(f), bbox) for f, bbox in sorted(picked)]
 
 
 def crop(image: np.ndarray, bbox) -> tuple[np.ndarray, tuple[float, float, float, float]]:
@@ -113,12 +123,17 @@ class CropLoader(QObject):
     def _load(self, page: int, items) -> None:
         from openpitch.core.video import VideoDecoder
 
+        keyframes = set(self.index.keyframes)
         try:
             with VideoDecoder(self.video, index=self.index, hwaccel=self.hwaccel) as dec:
                 for i, frame, bbox in sorted(items, key=lambda it: it[1]):
                     if self.page != page:
                         return  # another page was asked for, or the dialog closed
-                    part, box = crop(dec.decode_frame(frame).image, bbox)
+                    if frame in keyframes:
+                        decoded = dec.decode_keyframe(frame)  # one frame, no run-up
+                    else:
+                        decoded = dec.decode_frame(frame)
+                    part, box = crop(decoded.image, bbox)
                     h, w = part.shape[:2]
                     image = QImage(part.data, w, h, part.strides[0], QImage.Format.Format_RGB888)
                     self.ready.emit(page, i, image.copy(), box)

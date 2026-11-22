@@ -558,6 +558,8 @@ def test_review_pick_and_crop(app, window, tmp_path):
     items = pick(analysis, labels, window.video.index, 10)
     frames = [it.frame for it in items]
     assert len(frames) == 10 and frames[0] == 2 and frames[-1] == 89  # spread, 0 and 1 skipped
+    # Keyframes first (every 30 frames here; 0 is labeled): they decode on their own.
+    assert [it.frame for it in pick(analysis, labels, window.video.index, 2)] == [30, 60]
 
     image = np.zeros((300, 400, 3), np.uint8)
     part, box = crop(image, (390, 5, 398, 13))  # at the corner: shifted inside
