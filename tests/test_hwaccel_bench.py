@@ -219,3 +219,17 @@ def test_cli_bench_decode(videos):
 
     result = runner.invoke(main, ["bench-decode", "--mode", "cuda:2", str(videos["regular"])])
     assert result.exit_code == 1
+
+
+@pytest.mark.gpu
+def test_cuda_decoding_works_next_to_torch(videos):
+    """PyTorch activates the GPU's primary CUDA context with its own flags; ffmpeg must
+    not ask for it, or decoding falls back to software (core.capabilities.hw_accel)."""
+    torch = pytest.importorskip("torch")
+    from openpitch.core.capabilities import check_hw_decode
+
+    torch.zeros(1, device="cuda")
+    assert check_hw_decode(videos["bframes"], "cuda")
+    with VideoDecoder(videos["bframes"], hwaccel="cuda") as dec:
+        assert frame_id(dec.decode_frame(33).image) == 33
+        assert dec.hardware

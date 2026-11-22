@@ -29,8 +29,8 @@ from pathlib import Path
 
 import av
 import numpy as np
-from av.codec.hwaccel import HWAccel
 
+from openpitch.core.capabilities import hw_accel
 from openpitch.core.video.color import OUTPUT_FORMATS, stream_color, to_array
 from openpitch.core.video.index import FrameIndex, load_frame_index
 
@@ -103,7 +103,7 @@ class VideoDecoder:
         #: The hardware device type in use (None: software).
         self.hwaccel = hwaccel
         if hwaccel:
-            accel = HWAccel(hwaccel, allow_software_fallback=True)
+            accel = hw_accel(hwaccel, allow_software_fallback=True)
             self._container = av.open(str(self.path), hwaccel=accel)
         else:
             self._container = av.open(str(self.path))

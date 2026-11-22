@@ -23,6 +23,20 @@ HW_DECODE_PREFERENCE: dict[str, tuple[str, ...]] = {
 }
 
 
+def hw_accel(device: str, **kwargs) -> HWAccel:
+    """An ``HWAccel`` for ``device`` that works next to other CUDA users.
+
+    For CUDA, ffmpeg gets a context of its own (``primary_ctx=0``): by default it takes
+    the GPU's primary context with its own flags, which fails once PyTorch has activated
+    that context with others ("Primary context already active with incompatible
+    flags"), and decoding then silently falls back to software. This happens whenever
+    detection and decoding share a process.
+    """
+    if device == "cuda":
+        kwargs.setdefault("options", {"primary_ctx": "0"})
+    return HWAccel(device, **kwargs)
+
+
 def hw_decode_candidates() -> list[str]:
     """Hardware decoders compiled into ffmpeg for this platform, most preferred first."""
     available = set(hwdevices_available())
@@ -61,7 +75,7 @@ def check_hw_decode(path: str | os.PathLike[str], device: str) -> bool:
     """
     if device not in hwdevices_available():
         return False
-    accel = HWAccel(device, allow_software_fallback=False, is_hw_owned=True)
+    accel = hw_accel(device, allow_software_fallback=False, is_hw_owned=True)
     try:
         with av.open(str(path), hwaccel=accel) as c:
             frame = next(c.decode(c.streams.video[0]))

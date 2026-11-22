@@ -39,6 +39,9 @@
   below the minimum size, e.g. 144x144 for NVDEC HEVC). Frames are copied back to system
   memory and converted like software frames. NVDEC output is bit-identical to the
   software decoder (HEVC 8 and 10 bit, full and limited range).
+  CUDA decoding uses a CUDA context of its own (`hw_accel`, ffmpeg's `primary_ctx=0`):
+  with the default, the GPU's primary context, it fails once PyTorch has activated that
+  context in the same process, and decoding falls back to software without an error.
   VideoToolbox works in the PyAV wheels on macOS (GitHub's Apple Silicon runners decode
   HEVC with it, down to 128x16 frames, with correct colors). D3D11VA on Windows is still
   untested on real hardware.

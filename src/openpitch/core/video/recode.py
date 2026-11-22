@@ -31,11 +31,11 @@ from fractions import Fraction
 from pathlib import Path
 
 import av
-from av.codec.hwaccel import HWAccel
 from av.video.frame import PictureType
 from av.video.reformatter import ColorRange, Colorspace, Interpolation
 from pydantic import BaseModel
 
+from openpitch.core.capabilities import hw_accel
 from openpitch.core.fingerprint import fingerprint
 from openpitch.core.video.color import StreamColor, frame_color, stream_color
 from openpitch.core.video.provenance import add_step, make_step
@@ -294,7 +294,7 @@ def _recode(
     settings: RecodeSettings,
     progress: ProgressCallback | None,
 ) -> tuple[int, int, int, float, str]:
-    accel = HWAccel(hwaccel, allow_software_fallback=True) if hwaccel else None
+    accel = hw_accel(hwaccel, allow_software_fallback=True) if hwaccel else None
     source_color = stream_color(src)
     # The index goes in front (MP4 +faststart, MKV cues), so players can start before
     # the download ends.
