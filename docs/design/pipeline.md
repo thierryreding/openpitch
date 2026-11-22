@@ -91,8 +91,11 @@ real ball among them (`openpitch.core.track.ball`).
   a sign scored up to 0.5. So the score cannot tell them apart; behaviour over time can.
 - Static spots: leaves and lights stay at one spot, even when detected only now and
   then. Candidates at a spot (0.7 ball sizes, on a grid) where candidates show up in at
-  least 10% of the frames within 5 s either side are dropped: 80 to 95% of all
-  candidates. A ball lying still that long (before a free kick) is lost meanwhile.
+  least 10% of the frames within 5 s either side are static: 80 to 95% of all
+  candidates. The ball lies still too (before a free kick), so static candidates are not
+  dropped: one may only continue a path that arrives within 2 ball sizes (the ball came
+  to rest there), never start one, and earns less than a moving candidate, so that a
+  leaf next to the path cannot pull it away from a moving ball.
 - Pitch area: candidates outside are dropped, except above it by up to 10 ball sizes (a
   ball in the air shows above its ground point). This removes the spectators' heads and
   hats in front of the camera and the lights beyond the fence.

@@ -100,3 +100,27 @@ def test_the_gap_limit_follows_the_frame_interval():
     assert set(segment[chosen >= 0]) == {0}
     _, segment = select_ball(times, candidates, BallSpec(max_gap_frames=2))
     assert segment.max() == 1
+
+
+def test_a_ball_coming_to_rest_is_kept_and_a_still_leaf_is_not():
+    # The ball rolls in, lies still for 6 s (a static spot), is kicked away. A leaf lies
+    # still next to its path the whole time, scoring higher than the ball.
+    times = np.arange(600) / FPS
+    candidates, truth = [], []
+    for i in range(600):
+        if i < 150:
+            ball = (100 + 6.0 * i, 600.0)
+        elif i < 330:
+            ball = (100 + 6.0 * 150, 600.0)
+        else:
+            ball = (1000 + 8.0 * (i - 330), 600.0 - 0.5 * (i - 330))
+        rows = [(*ball, 0.08, 12.0)]
+        if i % 3 == 0:
+            rows.append((700.0, 640.0, 0.5, 12.0))  # 40 px off the path
+        candidates.append(np.array(rows))
+        truth.append(0)
+    chosen, segment = select_ball(times, candidates)
+    resting = chosen[160:320]
+    assert (resting == 0).mean() > 0.95  # the ball at rest, not dropped
+    assert (chosen != 1).all()  # never the leaf
+    assert set(segment[chosen >= 0]) == {0}

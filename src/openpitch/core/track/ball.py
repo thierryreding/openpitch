@@ -10,8 +10,11 @@ docs/design/pipeline.md, "Ball"):
 1. **Static spots.** Leaves, lights and spare balls stay at one spot in the picture,
    even if they are detected only now and then. A candidate at a spot where candidates
    show up in at least ``static_share`` of the frames within ``static_window`` seconds is
-   dropped. A ball lying still that long is dropped too (before a free kick); the gap
-   stays open.
+   static. But the ball also lies still (before a free kick), so a static candidate is
+   not dropped: it may only continue a path that arrives within ``rest_reach`` ball
+   sizes of it (the ball came to rest there), never start one, and earns only
+   ``rest_link`` per frame instead of its score, so a leaf the path passes cannot pull
+   it away from a moving ball.
 2. **Pitch area.** With a pitch area, candidates outside it are dropped. A ball in the
    air shows above the point on the ground below it, so a candidate counts as inside if
    it lands in the area when moved down by up to ``area_height`` ball sizes; never
@@ -63,6 +66,10 @@ class BallSpec(BaseModel):
     gap_cost: float = 1.5
     restart: float = 0.6
     min_detections: int = 6
+    #: A static candidate continues a path arriving within this many ball sizes.
+    rest_reach: float = 2.0
+    #: What each frame of a resting ball earns (instead of score and ``link``).
+    rest_link: float = 0.05
     #: How far above the pitch area a ball may show (in the air), in ball sizes.
     area_height: float = 10.0
 
@@ -135,11 +142,13 @@ def select_ball(
     candidates = [np.asarray(c, np.float64).reshape(-1, 4) for c in candidates]
     static = static_candidates(times, candidates, spec)
     usable: list[np.ndarray] = []  # indices into the frame's candidates
+    resting: list[np.ndarray] = []  # per usable candidate: at a static spot
     for i, c in enumerate(candidates):
-        ok = ~static[i]
+        ok = np.ones(len(c), bool)
         if area is not None and len(c):
             ok &= in_area(c, area, spec.area_height)
         usable.append(np.flatnonzero(ok))
+        resting.append(static[i][ok])
 
     step = float(np.median(np.diff(times))) if n > 1 else 0.0
     max_gap = max(spec.max_gap, spec.max_gap_frames * step)
@@ -152,9 +161,12 @@ def select_ball(
         pts = candidates[i][idx]
         score = np.full(len(idx), -np.inf)
         links: list[tuple[int, int] | None] = [ever_at] * len(idx)
+        rest = resting[i]
         if len(idx):
-            emit = pts[:, CONF] - spec.min_conf
-            score = ever - spec.restart + emit
+            emit = np.where(rest, 0.0, pts[:, CONF] - spec.min_conf)
+            bonus = np.where(rest, spec.rest_link, spec.link)[:, None]
+            # A path never starts at a static spot.
+            score = np.where(rest, -np.inf, ever - spec.restart + emit)
             recent = [u for u in recent if times[i] - times[u] <= max_gap + 1e-9]
             for u in recent:
                 prev = candidates[u][usable[u]]
@@ -163,7 +175,9 @@ def select_ball(
                 dist = np.hypot(dx, pts[:, None, Y] - prev[None, :, Y])
                 size = np.maximum(pts[:, None, SIZE], prev[None, :, SIZE])
                 reach = dist <= spec.max_speed * size * dt
-                value = best[u][None, :] + spec.link - spec.gap_cost * max(0.0, dt - step)
+                # Into a static spot only from close by: the ball came to rest there.
+                reach &= ~rest[:, None] | (dist <= spec.rest_reach * size)
+                value = best[u][None, :] + bonus - spec.gap_cost * max(0.0, dt - step)
                 value = np.where(reach, value, -np.inf)
                 j = np.argmax(value, axis=1)
                 v = value[np.arange(len(idx)), j] + emit
