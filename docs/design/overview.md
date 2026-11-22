@@ -16,9 +16,11 @@
   (a) XbotGo Falcon with auto-tracking, for highlights;
   (b) DJI Osmo Action 6 as a tactical recording of the whole pitch. One camera in Ultra
       Wide FOV (155°) did not cover the pitch well enough, so the plan is two of them side
-      by side on a bracket, angled slightly outwards, in Standard FOV. How the two views
-      are synchronized and combined (stitched panorama, per-camera analysis joined in
-      pitch coordinates, or both) is open.
+      by side on a bracket, angled slightly outwards, in Standard FOV. The two recordings
+      are synchronized and stitched into one panorama video at ingest, which Studio and
+      the pipeline treat like a single fixed camera (proposed,
+      [0012](../decisions/0012-two-camera-recordings-become-one-panorama.md),
+      [panorama.md](panorama.md)).
 - Twin mode: in youth football, players often split into two teams each and play two
   games in parallel, each on roughly half a pitch. Tactical video is analyzed as two views
   of one video (virtual crop, see [0003](../decisions/0003-jsonl-analysis-file-principles.md)).
@@ -56,7 +58,9 @@ Phase 1 was accepted on 2026-11-08. Phases 2-5 are still proposed.
    - 1d, Studio timeline (done): preview, playback, timeline with multiple In/Out
      markers shown keyframe-snapped, clips in the annotations file, export as a job;
      preview proxies (DJI LRF, `openpitch proxy`). See [studio.md](studio.md).
-   - Then: installers for Windows/macOS (CI matrix).
+   - Then: installers for Windows/macOS (CI matrix), and the two-camera panorama
+     (`openpitch stitch`, [panorama.md](panorama.md)) once a test recording from the rig
+     exists.
 2. Schema and extraction foundation: pydantic models in core, JSONL read/write, CLI
    detect + track on the static tactical camera (also launchable from Studio via the core
    job API, with progress/cancel), Studio loads JSONL and draws boxes on the video.

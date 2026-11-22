@@ -75,3 +75,4 @@ HFOV − β of overlap. For 180°, β is 76° with stabilization off (28° overl
 the image width at the edge) and 86° with it on (7°, about 11%). Stabilization off gives
 an exact geometry and room for stitching; sway from wind could then be removed in
 software, from the image or from the per-frame IMU orientation in the DJI metadata.
+How the two recordings become one panorama is in [panorama.md](panorama.md).

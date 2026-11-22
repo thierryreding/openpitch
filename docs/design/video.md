@@ -132,7 +132,8 @@ The Osmo Action 6 splits a recording into 16 GiB files (about 28 minutes at 4K60
 30 minute half arrives as two files. Each file's timestamps restart at 0, and the next
 file continues at the next frame. The header `video` may need a list of segments (files
 with hash and offset) forming one virtual timeline, or the ingest pass joins them into
-one game file by stream copy.
+one game file by stream copy. For the two-camera rig, `openpitch stitch` reads the
+segments of each camera as one stream ([panorama.md](panorama.md)).
 
 ## Clip export
 `openpitch clip` (`openpitch.core.video.clip`) exports ranges by stream copy, without
@@ -321,5 +322,5 @@ DJI Osmo Action 6, measured on a real match recording from one camera (4:3 4K mo
   Software decoding is not real time even on this laptop, because of the tiles (see
   "Threading" above). Coach laptops need a hardware decoder or the LRF proxy.
 - Still open (issue): calibrations of the other FOV settings if they are ever used, other
-  recording modes (8K, log), the unidentified metadata fields, and how two cameras are
-  synchronized and combined.
+  recording modes (8K, log), and the unidentified metadata fields. Two cameras: see
+  [panorama.md](panorama.md).
