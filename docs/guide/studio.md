@@ -175,6 +175,25 @@ uv run openpitch eval game.mp4.tracks.analysis.jsonl
 
 prints how often the detector found the ball and how often the chosen ball was right.
 
+### Labeling your first match
+1. Open the video (for DJI cameras the `.MP4`; the `.LRF` next to it makes it play
+   smoothly).
+2. Draw the pitch area (Analysis > Draw pitch area), along the bottom of the boards or
+   fences around the pitch, so that lights and people beyond them are left out.
+3. Analysis > Detection settings: *Tiles* and *Every 2nd frame*. Then Analysis > Detect
+   players. A half takes a few hours on a laptop GPU; you can cancel and continue later,
+   or run it on the command line instead:
+   `uv run openpitch detect game.mp4 --stride 2`. Studio continues a run with the same
+   settings either way.
+4. When detection is done, tracking and the choice of the ball follow on their own (on
+   the command line: `uv run openpitch track game.mp4.analysis.jsonl`). The yellow box
+   is the ball Studio chose.
+5. Analysis > Review the chosen ball: judge pages of 40 close-ups, a few seconds each to
+   load. Ten pages make a good first set.
+6. Analysis > Label the ball (B) for frames the review cannot cover: where Studio chose
+   nothing or the wrong thing. Click the ball, or N if there is none.
+7. Measure: `uv run openpitch eval game.mp4.tracks.analysis.jsonl`.
+
 ## Privacy
 Footage of youth teams shows minors. Analysis files hold the positions of every person
 in the video, and annotations may name players: share them like the footage itself.
