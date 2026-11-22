@@ -8,6 +8,14 @@ below may still change. Eventually these definitions live in pydantic models in
 `src/openpitch/core` (the models are the source of truth). Once they exist, this doc is
 replaced by docs generated from them.
 
+Implemented (`openpitch.core.schema.analysis`, `schema_version` 0): `header`,
+`calibration` and `frame` with detections. The header also records `params` (stage,
+detector, tiling, stride, frame range): a run resumes only a file with the same header
+(ignoring `created_at` and `openpitch_version`), and never overwrites another analysis.
+Detections are written with bbox and foot to 0.1 px and conf to 3 decimals. Default file
+name: `<video file name>.analysis.jsonl` next to the video
+(`<video file name>.<view id>.analysis.jsonl` for other views).
+
 ## Principles
 - One JSONL file per analyzed *view* (video + optional crop + pitch model). Twin mode = two files, same video.
 - Append-only: first line is the header, then records are appended as analysis progresses. Studio can tail a growing file (live capture later).
