@@ -42,7 +42,8 @@ available everywhere.
 Proposed:
 - A pipeline entry point on top of the job API (run stages with a config).
 - **Capability detection** lives in core (is a usable GPU/inference backend present?).
-  Studio only queries it, to enable or disable the extraction UI.
+  Studio only queries it, to enable or disable the extraction UI
+  (`openpitch.core.detect.available_backends()`).
 - **Inference backend abstraction** (PyTorch / ONNX Runtime / TensorRT), so the same
   pipeline runs on the 4090, the laptop and the Jetson (aarch64). The detector backend
   isolates Ultralytics ([0007](../decisions/0007-ultralytics-as-baseline-detector.md)).

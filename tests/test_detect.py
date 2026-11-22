@@ -1,0 +1,151 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Tiled detection and the detection job, with fake backends (no GPU)."""
+
+import numpy as np
+import pytest
+from click.testing import CliRunner
+
+import detect_fake
+from openpitch.cli import main
+from openpitch.core.detect import Detections, DetectorSpec, TileSpec, make_detector, tile_grid
+from openpitch.core.detect.base import available_backends
+from openpitch.core.detect.run import detect_frame, detect_video
+from openpitch.core.detect.tiling import nms
+from openpitch.core.jobs import Cancelled, CancelToken
+from openpitch.core.schema.analysis import Analysis, Crop, View
+from openpitch.core.video import load_frame_index
+
+RED = DetectorSpec(backend="detect_fake:red")
+WHOLE = DetectorSpec(backend="detect_fake:whole")
+
+
+@pytest.mark.parametrize("size", [(3840, 2160), (1000, 600), (1280, 1280), (500, 300)])
+def test_tile_grid_covers_with_overlap(size):
+    spec = TileSpec(size=400, overlap=100)
+    width, height = size
+    tiles = tile_grid(width, height, spec)
+    covered = np.zeros((height, width), bool)
+    for x1, y1, x2, y2 in tiles:
+        assert x2 - x1 <= 400 and y2 - y1 <= 400
+        covered[y1:y2, x1:x2] = True
+    assert covered.all()
+    xs = sorted({t[0] for t in tiles})
+    ends = sorted({t[2] for t in tiles})
+    assert all(end - start >= 100 for start, end in zip(xs[1:], ends[:-1], strict=False))
+
+
+def test_nms_by_iou_and_by_containment():
+    det = Detections(
+        np.array(
+            [[0, 0, 10, 10], [1, 1, 11, 11], [2, 2, 6, 6], [50, 50, 60, 60], [0, 0, 10, 10]],
+            np.float32,
+        ),
+        np.array([0.9, 0.8, 0.7, 0.6, 0.5], np.float32),
+        np.array(["person", "person", "person", "person", "ball"], dtype=object),
+    )
+    kept = nms(det)
+    # The overlapping box and the fragment inside go; another class is kept.
+    assert kept.boxes.tolist() == [[0, 0, 10, 10], [50, 50, 60, 60], [0, 0, 10, 10]]
+    assert kept.classes.tolist() == ["person", "person", "ball"]
+
+
+def _scene(width=1000, height=600, boxes=()):
+    image = np.full((height, width, 3), 40, np.uint8)
+    for x1, y1, x2, y2 in boxes:
+        image[y1:y2, x1:x2] = (255, 0, 0)
+    return image
+
+
+def test_tiles_find_cut_objects_once():
+    truth = [(390, 100, 420, 180), (10, 10, 40, 60), (580, 280, 640, 330), (100, 400, 900, 450)]
+    image = _scene(boxes=truth)
+    spec = TileSpec(size=400, overlap=120)
+    detector = make_detector(RED)
+    detect_fake.CALLS.clear()
+    det = detect_frame(image, detector, spec)
+    got = sorted(tuple(int(v) for v in b) for b in det.boxes)
+    assert got == sorted(truth)  # the wide box comes from the full-frame pass
+    (sizes,) = detect_fake.CALLS
+    assert len(sizes) == len(tile_grid(1000, 600, spec)) + 1 and sizes[-1] == (1000, 600)
+
+
+def test_without_full_frame_a_box_wider_than_the_overlap_is_lost():
+    image = _scene(boxes=[(100, 400, 900, 450)])
+    det = detect_frame(image, make_detector(RED), TileSpec(size=400, overlap=120, full_frame=False))
+    assert len(det) == 0
+
+
+def test_detect_video_with_stride_crop_and_resume(videos, tmp_path):
+    src = videos["regular"]  # 90 frames, 64x48
+    out = tmp_path / "a.analysis.jsonl"
+    view = View(id="left", crop=Crop(x=8, y=4, w=32, h=40))
+
+    token = CancelToken()
+    seen = []
+
+    def stop_after_some(fraction):
+        seen.append(fraction)
+        if len(seen) == 5:
+            token.cancel()
+
+    with pytest.raises(Cancelled):
+        detect_video(
+            src, out, detector=WHOLE, stride=3, view=view, progress=stop_after_some, cancel=token
+        )
+    partial = Analysis.load(out)
+    assert 0 < len(partial.frames) < 30
+
+    result = detect_video(src, out, detector=WHOLE, stride=3, view=view)
+    assert result.resumed and result.frames == 30 - len(partial.frames)
+    analysis = Analysis.load(out)
+    index = load_frame_index(src)
+    assert sorted(analysis.frames) == list(range(0, 90, 3))
+    frame = analysis.frames[42]
+    assert frame.pts == index.pts_of(42)
+    (det,) = frame.detections
+    assert det.bbox == (8.0, 4.0, 40.0, 44.0)  # source pixels, not crop pixels
+    header = analysis.header
+    assert header.view == view and header.video.content_hash == index.content_hash
+    assert header.params["stride"] == 3 and header.models[0].name == "fake-whole"
+
+    with pytest.raises(ValueError, match="another analysis"):
+        detect_video(src, out, detector=WHOLE, stride=2, view=view)
+
+
+def test_detect_cli(videos, tmp_path):
+    out = tmp_path / "x.jsonl"
+    args = ["detect", str(videos["regular"]), "-o", str(out), "--backend", "detect_fake:whole"]
+    result = CliRunner().invoke(main, [*args, "--tile", "0", "--start", "1", "--duration", "1"])
+    assert result.exit_code == 0, result.output
+    assert sorted(Analysis.load(out).frames) == list(range(30, 60))
+    again = CliRunner().invoke(main, [*args, "--tile", "0", "--start", "1", "--duration", "1"])
+    assert "0 frames (continued)" in again.output
+
+
+def test_available_backends_reports_reasons():
+    backends = available_backends()
+    assert set(backends) == {"ultralytics"}
+    reason = backends["ultralytics"]
+    assert reason is None or "not installed" in reason
+
+
+@pytest.mark.gpu
+def test_ultralytics_backend_runs():
+    detector = make_detector(DetectorSpec(weights="yolo26n.pt", imgsz=640))
+    (det,) = detector.detect([np.zeros((480, 640, 3), np.uint8)])
+    assert len(det) == 0
+    assert detector.model_ref().version.startswith("sha256:")
+
+
+def test_frames_are_decoded_in_the_detectors_channel_order(tmp_path):
+    from videogen import VideoSpec, make_video
+
+    # Patches content: a red patch must be found by an RGB and a BGR detector alike.
+    src = make_video(tmp_path / "p.mp4", VideoSpec(frames=3, content="patches", lossless=True))
+    a = detect_video(src, tmp_path / "a.jsonl", detector=RED)
+    b = detect_video(
+        src, tmp_path / "b.jsonl", detector=DetectorSpec(backend="detect_fake:red_bgr")
+    )
+    boxes_a = [d.bbox for d in Analysis.load(a.output).frames[0].detections]
+    boxes_b = [d.bbox for d in Analysis.load(b.output).frames[0].detections]
+    assert boxes_a and boxes_a == boxes_b
