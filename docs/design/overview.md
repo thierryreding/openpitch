@@ -53,8 +53,10 @@ Phase 1 was accepted on 2026-11-08. Phases 2-5 are still proposed.
      sequential reader for extraction, and correct full-range BT.709 YUV -> RGB.
    - 1c, export (done): `openpitch recode` for sharing, stream-copy clip export
      `openpitch clip` (core + CLI).
-   - Then: the Studio timeline with multiple In/Out markers and a preview, a proxy
-     generation CLI, and installers for Windows/macOS (CI matrix).
+   - 1d, Studio timeline (done): preview, playback, timeline with multiple In/Out
+     markers shown keyframe-snapped, clips in the annotations file, export as a job;
+     preview proxies (DJI LRF, `openpitch proxy`). See [studio.md](studio.md).
+   - Then: installers for Windows/macOS (CI matrix).
 2. Schema and extraction foundation: pydantic models in core, JSONL read/write, CLI
    detect + track on the static tactical camera (also launchable from Studio via the core
    job API, with progress/cancel), Studio loads JSONL and draws boxes on the video.

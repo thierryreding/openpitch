@@ -1,0 +1,334 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The timeline: time ruler, keyframes, clips and the playhead.
+
+Positions are frames of the frame index; the x axis is time (seconds from the first
+frame), so variable frame rate footage is drawn true to time. Each clip is drawn twice:
+the range as marked, and around it the keyframe-snapped range that the export copies
+(docs/decisions/0006).
+
+Mouse: click or drag to seek (``scrubbed``), clicking a clip also selects it. Dragging
+the edge of a clip's marked range moves its In or Out (``edgeDragged``). Wheel zooms
+around the pointer, Shift+wheel (or a horizontal wheel) pans.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+import numpy as np
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QMouseEvent, QPainter, QPaintEvent, QPen, QWheelEvent
+from PySide6.QtWidgets import QSizePolicy, QWidget
+
+from openpitch.core.video import FrameIndex
+
+RULER_H = 22
+CLIP_LANE_H = 26
+KEY_LANE_H = 10
+#: Keyframe ticks are drawn only when they are at least this far apart (pixels).
+MIN_KEY_SPACING = 4.0
+#: Smallest visible span (seconds).
+MIN_SPAN = 1.0
+#: How close (pixels) the pointer must be to a clip edge to drag it.
+EDGE_GRAB = 5.0
+
+_STEPS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600]
+
+
+def format_time(seconds: float, millis: bool = True) -> str:
+    """``H:MM:SS.mmm`` (hours only when needed)."""
+    sign = "-" if seconds < 0 else ""
+    ms_total = round(abs(seconds) * 1000)
+    s, ms = divmod(ms_total, 1000)
+    h, s = divmod(s, 3600)
+    m, s = divmod(s, 60)
+    text = f"{h}:{m:02d}:{s:02d}" if h else f"{m:02d}:{s:02d}"
+    return sign + (f"{text}.{ms:03d}" if millis else text)
+
+
+def tick_step(span: float, width: float, min_px: float = 70.0) -> float:
+    """The smallest step in ``_STEPS`` that keeps labels ``min_px`` apart."""
+    for step in _STEPS:
+        if step / span * width >= min_px:
+            return step
+    return _STEPS[-1]
+
+
+@dataclass(frozen=True)
+class ClipMark:
+    """A clip as the timeline draws it: frames, half-open."""
+
+    id: str
+    start: int
+    end: int
+    snapped_start: int
+    snapped_end: int
+
+
+class Timeline(QWidget):
+    #: (frame, dragging): seek there; ``dragging`` is true while the button is held.
+    scrubbed = Signal(int, bool)
+    clipClicked = Signal(str)
+    #: (clip id, "in" or "out", position 0 .. n, final): an edge dragged to a boundary
+    #: position (In: the first frame, Out: one past the last); final on release.
+    edgeDragged = Signal(str, str, int, bool)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setMinimumHeight(RULER_H + CLIP_LANE_H + KEY_LANE_H + 8)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setMouseTracking(True)  # for the edge cursor
+        self.index: FrameIndex | None = None
+        self._times = np.zeros(1)  # seconds from the first frame, one per frame + end
+        self.duration = 0.0
+        self.view = (0.0, 1.0)
+        self.playhead = 0
+        self.pending_in: int | None = None
+        self.clips: list[ClipMark] = []
+        self.selected: str | None = None
+        self._dragging = False
+        self._edge_drag: tuple[str, str] | None = None
+
+    # -- model ------------------------------------------------------------------------
+
+    def set_index(self, index: FrameIndex | None) -> None:
+        self.index = index
+        if index is None:
+            self._times = np.zeros(1)
+            self.duration = 0.0
+        else:
+            bounds = np.append(index.pts, index.end_pts).astype(np.int64) - int(index.pts[0])
+            self._times = bounds * float(index.time_base)
+            self.duration = float(self._times[-1])
+        self.view = (0.0, max(self.duration, MIN_SPAN))
+        self.playhead = 0
+        self.pending_in = None
+        self.clips = []
+        self.selected = None
+        self.update()
+
+    def set_playhead(self, frame: int) -> None:
+        if frame != self.playhead:
+            self.playhead = frame
+            self.ensure_visible(frame)
+            self.update()
+
+    def set_clips(self, clips: list[ClipMark], selected: str | None) -> None:
+        self.clips = clips
+        self.selected = selected
+        self.update()
+
+    def set_pending_in(self, frame: int | None) -> None:
+        self.pending_in = frame
+        self.update()
+
+    def time_of(self, frame: int) -> float:
+        return float(self._times[frame])
+
+    def frame_at_time(self, t: float) -> int:
+        """Frame on screen at ``t`` (clamped to the stream)."""
+        n = len(self._times) - 1
+        i = int(np.searchsorted(self._times, t, side="right")) - 1
+        return max(0, min(i, n - 1))
+
+    # -- view -------------------------------------------------------------------------
+
+    @property
+    def span(self) -> float:
+        return self.view[1] - self.view[0]
+
+    def x_of(self, t: float) -> float:
+        return (t - self.view[0]) / self.span * self.width()
+
+    def t_of(self, x: float) -> float:
+        return self.view[0] + x / max(1, self.width()) * self.span
+
+    def set_view(self, start: float, span: float) -> None:
+        total = max(self.duration, MIN_SPAN)
+        span = min(max(span, MIN_SPAN), total)
+        start = min(max(start, 0.0), total - span)
+        self.view = (start, start + span)
+        self.update()
+
+    def zoom(self, factor: float, around: float | None = None) -> None:
+        """``factor`` > 1 zooms in, around time ``around`` (default: the playhead)."""
+        if around is None:
+            around = self.time_of(self.playhead)
+        rel = (around - self.view[0]) / self.span
+        span = self.span / factor
+        self.set_view(around - rel * span, span)
+
+    def fit(self) -> None:
+        self.set_view(0.0, max(self.duration, MIN_SPAN))
+
+    def ensure_visible(self, frame: int) -> None:
+        """Page the view when the playhead leaves it (keeps the view stable otherwise)."""
+        t = self.time_of(frame)
+        if not self.view[0] <= t <= self.view[1]:
+            self.set_view(t - 0.1 * self.span, self.span)
+
+    # -- input ------------------------------------------------------------------------
+
+    def _seek_to(self, x: float, dragging: bool) -> None:
+        if self.index is None:
+            return
+        frame = self.frame_at_time(self.t_of(x))
+        self.scrubbed.emit(frame, dragging)
+
+    def _clip_at(self, pos: QPointF) -> str | None:
+        if not RULER_H <= pos.y() < RULER_H + CLIP_LANE_H:
+            return None
+        t = self.t_of(pos.x())
+        for clip in reversed(self.clips):
+            if self.time_of(clip.snapped_start) <= t < self.time_of(clip.snapped_end):
+                return clip.id
+        return None
+
+    def edge_at(self, pos: QPointF) -> tuple[str, str] | None:
+        """``(clip id, "in" | "out")`` of a marked clip edge under ``pos``; the selected
+        clip wins where edges overlap."""
+        if not RULER_H <= pos.y() < RULER_H + CLIP_LANE_H:
+            return None
+        clips = sorted(self.clips, key=lambda c: c.id == self.selected, reverse=True)
+        for clip in clips:
+            for edge, frame in (("in", clip.start), ("out", clip.end)):
+                if abs(self.x_of(self.time_of(frame)) - pos.x()) <= EDGE_GRAB:
+                    return clip.id, edge
+        return None
+
+    def _boundary_at(self, x: float) -> int:
+        """The frame boundary (0 .. n) nearest to ``x``."""
+        t = self.t_of(x)
+        i = int(np.searchsorted(self._times, t))
+        candidates = [j for j in (i - 1, i) if 0 <= j < len(self._times)]
+        return min(candidates, key=lambda j: abs(self._times[j] - t))
+
+    def _drag_edge(self, x: float, final: bool) -> None:
+        assert self._edge_drag is not None
+        clip_id, edge = self._edge_drag
+        self.edgeDragged.emit(clip_id, edge, self._boundary_at(x), final)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() != Qt.MouseButton.LeftButton or self.index is None:
+            return
+        edge = self.edge_at(event.position())
+        if edge is not None:
+            self.clipClicked.emit(edge[0])
+            self._edge_drag = edge
+            return
+        clip = self._clip_at(event.position())
+        if clip is not None:
+            self.clipClicked.emit(clip)
+        self._dragging = True
+        self._seek_to(event.position().x(), True)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self._edge_drag is not None:
+            self._drag_edge(event.position().x(), False)
+        elif self._dragging:
+            self._seek_to(event.position().x(), True)
+        else:
+            on_edge = self.index is not None and self.edge_at(event.position()) is not None
+            cursor = Qt.CursorShape.SizeHorCursor if on_edge else Qt.CursorShape.ArrowCursor
+            self.setCursor(cursor)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        if self._edge_drag is not None:
+            self._drag_edge(event.position().x(), True)
+            self._edge_drag = None
+        elif self._dragging:
+            self._dragging = False
+            self._seek_to(event.position().x(), False)
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        delta = event.angleDelta()
+        horizontal = delta.x() if delta.x() else 0
+        if event.modifiers() & Qt.KeyboardModifier.ShiftModifier and not horizontal:
+            horizontal = delta.y()
+        if horizontal:
+            self.set_view(self.view[0] - horizontal / 120 * 0.1 * self.span, self.span)
+        elif delta.y():
+            self.zoom(1.25 ** (delta.y() / 120), self.t_of(event.position().x()))
+        event.accept()
+
+    # -- painting ---------------------------------------------------------------------
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        p = QPainter(self)
+        pal = self.palette()
+        width, height = self.width(), self.height()
+        p.fillRect(self.rect(), pal.base())
+        p.fillRect(QRectF(0, 0, width, RULER_H), pal.alternateBase())
+        if self.index is None:
+            return
+        text = pal.text().color()
+
+        # Ruler.
+        font = QFont(self.font())
+        font.setPointSizeF(max(7.0, font.pointSizeF() * 0.85))
+        p.setFont(font)
+        step = tick_step(self.span, width)
+        millis = step < 1
+        t = math.floor(self.view[0] / step) * step
+        p.setPen(QPen(text, 1))
+        while t <= self.view[1]:
+            x = self.x_of(t)
+            p.drawLine(QPointF(x, RULER_H - 6), QPointF(x, RULER_H))
+            label = format_time(t, millis)
+            if not millis:
+                label = label.split(".")[0]
+            p.drawText(QPointF(x + 3, RULER_H - 8), label)
+            t += step
+        minor = step / 5
+        t = math.floor(self.view[0] / minor) * minor
+        while t <= self.view[1]:
+            x = self.x_of(t)
+            p.drawLine(QPointF(x, RULER_H - 3), QPointF(x, RULER_H))
+            t += minor
+
+        # Keyframes, when zoomed in enough to tell them apart.
+        keys = self.index.keyframes
+        key_top = RULER_H + CLIP_LANE_H + 2
+        if len(keys) > 1:
+            spacing = (self.duration / len(keys)) / self.span * width
+            if spacing >= MIN_KEY_SPACING:
+                lo = int(np.searchsorted(self._times[keys], self.view[0])) - 1
+                hi = int(np.searchsorted(self._times[keys], self.view[1])) + 1
+                p.setPen(QPen(pal.mid().color(), 1))
+                for k in keys[max(0, lo) : hi]:
+                    x = self.x_of(self.time_of(int(k)))
+                    p.drawLine(QPointF(x, key_top), QPointF(x, key_top + KEY_LANE_H))
+
+        # Clips: snapped range (what is exported) behind the marked range.
+        highlight = pal.highlight().color()
+        lane = QRectF(0, RULER_H + 2, width, CLIP_LANE_H - 4)
+        for clip in self.clips:
+            selected = clip.id == self.selected
+            color = QColor(highlight if selected else QColor("#4a90d9"))
+            snapped = QColor(color)
+            snapped.setAlpha(70)
+            x0, x1 = (
+                self.x_of(self.time_of(clip.snapped_start)),
+                self.x_of(self.time_of(clip.snapped_end)),
+            )
+            p.fillRect(QRectF(x0, lane.top(), max(1.0, x1 - x0), lane.height()), snapped)
+            x0, x1 = self.x_of(self.time_of(clip.start)), self.x_of(self.time_of(clip.end))
+            inner = QRectF(x0, lane.top() + 4, max(1.0, x1 - x0), lane.height() - 8)
+            p.fillRect(inner, color)
+            if selected:
+                p.setPen(QPen(text, 1))
+                p.drawRect(inner)
+
+        if self.pending_in is not None:
+            x = self.x_of(self.time_of(self.pending_in))
+            p.setPen(QPen(QColor("#2e9d4f"), 2))
+            p.drawLine(QPointF(x, RULER_H), QPointF(x, height))
+            p.drawText(QPointF(x + 3, RULER_H + CLIP_LANE_H - 6), "In")
+
+        # Playhead: the frame on screen spans [start, next start).
+        x = self.x_of(self.time_of(self.playhead))
+        p.setPen(QPen(QColor("#d9534f"), 2))
+        p.drawLine(QPointF(x, 0), QPointF(x, height))

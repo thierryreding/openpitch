@@ -9,6 +9,7 @@
   - [camera.md](design/camera.md): camera calibration (lens, field of view), camera profiles
   - [pipeline.md](design/pipeline.md): extraction stages, calibration, homography, teams
   - [workflows.md](design/workflows.md): ingest pass and coach pass
+  - [studio.md](design/studio.md): the Studio window, decoding, proxies, playback
   - [sharing.md](design/sharing.md): uploading footage for coaches, destinations, privacy
   - [schema.md](design/schema.md): JSONL schema draft (replaced by generated docs later)
   - [models.md](design/models.md): models and references to evaluate

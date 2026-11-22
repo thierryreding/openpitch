@@ -12,6 +12,12 @@ from pathlib import Path
 
 def _parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="openpitch-studio", description="OpenPitch Studio")
+    parser.add_argument("video", nargs="?", type=Path, help="Video to open.")
+    parser.add_argument(
+        "--software-decode",
+        action="store_true",
+        help="Decode the preview in software even when a hardware decoder works.",
+    )
     parser.add_argument(
         "--calibration-board",
         action="store_true",
@@ -34,7 +40,7 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(sys.argv[1:] if argv is None else argv)
     try:
-        from PySide6.QtWidgets import QApplication, QLabel
+        from PySide6.QtWidgets import QApplication
     except ImportError:
         print("OpenPitch Studio needs the 'studio' extra: uv sync --extra studio", file=sys.stderr)
         return 1
@@ -44,8 +50,12 @@ def main(argv: list[str] | None = None) -> int:
 
         return show_board(args.board_output, args.board_rows)
 
+    from openpitch.studio.window import MainWindow
+
     app = QApplication(sys.argv[:1])
-    label = QLabel("OpenPitch Studio")
-    label.resize(480, 120)
-    label.show()
+    app.setApplicationName("OpenPitch Studio")
+    window = MainWindow(hwaccel=None if args.software_decode else "auto")
+    window.show()
+    if args.video is not None:
+        window.open(args.video)
     return app.exec()

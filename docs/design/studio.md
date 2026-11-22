@@ -1,0 +1,98 @@
+# Studio
+
+The PySide6 desktop application (`openpitch-studio`, `openpitch.studio`). Today it does
+the clipping MVP: open a video, play and scrub it, mark clips on a timeline, export them
+by stream copy. Analysis views come later ([architecture.md](architecture.md)).
+
+## Window
+- Preview on top, a transport row (play, time, frame), the timeline below, the clip list
+  on the right. Videos open from File > Open, the command line, or drag and drop.
+- Timeline (`studio/timeline.py`): x is time from the first frame, so variable frame
+  rate footage is drawn true to time. A ruler with adaptive ticks, keyframe ticks once
+  they are at least 4 px apart, the clips, the pending In marker and the playhead. Wheel
+  zooms around the pointer, Shift+wheel pans, +/-/0 zoom in, out, whole video. Click or
+  drag to seek (keyframe preview while dragging, the exact frame on release). Dragging
+  the edge of a clip moves its In or Out: the snapped range follows while dragging, the
+  preview shows the clip's first or last frame, and the change is saved on release.
+- Each clip is drawn twice: the range as marked, and around it the keyframe-snapped
+  range that the export copies, so the preview matches the export
+  ([0006](../decisions/0006-clip-markers-snap-to-keyframes.md)). The clip list shows
+  In, Out, length and the exported range. Titles are edited in place.
+- Keys: Space play/pause; Left/Right one frame; Shift+Left/Right previous/next keyframe;
+  Ctrl+Left/Right 10 s; Home/End. I marks In and O marks Out of a new clip; Out includes
+  the frame on screen. Shift+I and Shift+O move the selected clip's In or Out to the
+  frame on screen (plain I/O never change an existing clip: an earlier version did that
+  for the selected clip, and since a new clip is selected, marking the next one changed
+  the last one instead). Esc cancels a pending In and deselects. Delete or Backspace deletes the selected clips. Ctrl+E exports the
+  selected clips (all if none is selected).
+
+## Clips are annotations
+A clip is an `event` with `pts_start`/`pts_end` in the video's annotations file
+([0005](../decisions/0005-per-video-annotations-file.md), [schema.md](schema.md)). Each
+edit appends one line at once, so a crash loses nothing. The file sits next to the video,
+or in the user data directory when the video's folder is read-only
+([0011](../decisions/0011-annotations-file-location.md)). In that case a warning stays
+in the status bar, with the file's path as its tooltip: copying the video does not
+copy the clips.
+
+## Decoding
+The UI thread never decodes. A frame server (`studio/frames.py`) owns one
+`VideoDecoder` on a `QThread` of its own. The UI posts requests and the server always
+serves the newest one, dropping the rest, so neither scrubbing nor playback queue up
+behind a slow decode. Frames are decoded at most 1280x960 (the conversion to RGB is much
+cheaper than at 4K), with hardware decoding when it works.
+- Modes: `keyframe` (the keyframe at or before, while dragging), `exact` (stepping,
+  after a drag) and `play` (exact, without caching the frames decoded on the way).
+- The decoder keeps the 8 frames before a requested one (`keep_before`), so stepping
+  back that far is free without converting a whole GOP on every random access, and
+  decodes on across a keyframe instead of seeking when that is cheaper
+  (`forward_slack`, one GOP), which playback needs.
+- Every request carries a generation number, so frames of a previously opened video are
+  dropped.
+
+## Proxies
+With a proxy ([video.md](video.md), "Proxies") the preview decodes the proxy and maps
+frames through time; the timeline, markers and export stay on the original. Opening a
+camera proxy (`x.LRF`) opens its original (`x.MP4`) when it is next to it, so a
+recording has one set of annotations, in the original's pts. A lone LRF opens as a video
+of its own. A second
+frame server on the original decodes the exact frame once the playhead has rested for
+200 ms, on its own thread so scrubbing never waits for it; the frame label says "proxy"
+until it arrives. Proxies always decode in software: on a small H.264 stream that is
+faster than NVDEC. View > Preview from proxy turns it off. File > Make proxy runs
+`make_proxy` as a job and switches to it.
+
+## Playback
+Playback follows the wall clock, never more than 0.25 s ahead of the frame on screen and
+never backwards. A decoder that cannot keep up plays in slow motion, showing every frame
+it decodes, instead of skipping ahead: a seek costs far more than decoding on (2.2 s
+against 45 ms per frame on 4K60 Osmo footage in software), so skipping made it fall
+further behind. After repeated slow-downs the status bar suggests making a proxy. No
+audio yet.
+
+Measured through Studio on the RTX 3080 laptop (16 threads), medians:
+
+| footage | preview | scrub | exact frame | playback |
+|---|---|---|---|---|
+| Osmo 4K60 10-bit, LRF proxy, software | 960x720 | 17 ms | 32 ms (proxy), original after 2.2 s | real time |
+| Osmo, no proxy, software | 1280x960 | 91 ms | 2.25 s | about 10 frames/s |
+| Osmo, no proxy, NVDEC | 1280x960 | 28 ms | 0.6 s | about 25 frames/s |
+| Falcon 4K30 HEVC, software | 1280x720 | 97 ms | 0.31 s | real time |
+| Falcon, NVDEC | 1280x720 | 22 ms | 0.16 s | real time |
+
+The first open of a 17 GB Osmo file from a USB disk took 20 s (the frame index,
+[0009](../decisions/0009-frame-index-disk-cache.md)); later opens take well under a
+second. Coach laptops are untested (issue 06).
+
+## Jobs
+Export and proxy generation run as jobs in a worker process
+(`openpitch.core.jobs`, [architecture.md](architecture.md)). Progress and Cancel are in
+the status bar, so Studio stays usable during long jobs. Cancelling leaves no partial file.
+
+Export always asks for the output folder. The dialog starts in the last export folder,
+else in the video's folder if it is writable, else in the home folder: exports are
+for passing on, and a read-only card or drive is never a useful default.
+
+## Still to do
+Audio playback, point events with a sport vocabulary (issue 09), multi-file recordings
+as one timeline (video.md), analysis overlays (phase 2).

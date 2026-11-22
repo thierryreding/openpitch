@@ -1,0 +1,870 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The Studio main window: preview, transport, timeline, clips and clip export.
+
+Clips are events with a time span in the video's annotations file
+(docs/decisions/0005), written as soon as they change. They are stored as marked; the
+timeline and the clip list also show the keyframe-snapped range that the export copies
+(docs/decisions/0006). Export runs as a job in a worker process (``openpitch.core.jobs``).
+"""
+
+from __future__ import annotations
+
+import os
+import time
+from pathlib import Path
+
+from PySide6.QtCore import QRectF, Qt, QTimer
+from PySide6.QtGui import (
+    QAction,
+    QColor,
+    QDragEnterEvent,
+    QDropEvent,
+    QImage,
+    QKeySequence,
+    QPainter,
+    QPaintEvent,
+)
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QFileDialog,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QMainWindow,
+    QMessageBox,
+    QProgressBar,
+    QSplitter,
+    QToolButton,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from openpitch.core.jobs import Job
+from openpitch.core.schema.annotations import Annotations, AnnotationsError, Event, open_for_video
+from openpitch.core.video import FrameIndex, plan_clip, snap_frames
+from openpitch.core.video.clip import ClipRequest, export_clips, unique_outputs
+from openpitch.core.video.proxy import camera_original, make_proxy
+from openpitch.studio.frames import FrameServer, OpenedVideo, Shown
+from openpitch.studio.timeline import ClipMark, Timeline, format_time
+
+VIDEO_FILTER = "Videos (*.mp4 *.MP4 *.m4v *.mov *.MOV *.mkv *.LRF *.lrf);;All files (*)"
+#: Playback timer period (ms). The frame shown follows the wall clock, so a slow
+#: decoder drops frames instead of slowing down.
+PLAY_TICK_MS = 10
+#: With a proxy, the exact frame of the original is decoded once the user has stayed on
+#: a frame this long (ms).
+EXACT_AFTER_MS = 200
+#: Playback never runs further ahead of the frame on screen than this (seconds). A
+#: decoder slower than real time then plays slower instead of seeking (a seek costs
+#: more than decoding on, so skipping ahead would make it fall further behind), and
+#: shows every frame it decodes.
+MAX_PLAY_LAG = 0.25
+#: Slow-downs in one playback before Studio suggests a proxy.
+SLOW_HINT_AFTER = 20
+
+
+class VideoView(QWidget):
+    """Shows the current preview frame, scaled to fit, with its aspect ratio."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.image: QImage | None = None
+        self.placeholder = "Open a video: File > Open (Ctrl+O), or drop a file here"
+        self.setMinimumSize(320, 180)
+
+    def set_image(self, image: QImage | None) -> None:
+        self.image = image
+        self.update()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor("black"))
+        if self.image is None or self.image.isNull():
+            p.setPen(QColor("#aaaaaa"))
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.placeholder)
+            return
+        w, h = self.width(), self.height()
+        scale = min(w / self.image.width(), h / self.image.height())
+        dw, dh = self.image.width() * scale, self.image.height() * scale
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        target = QRectF((w - dw) / 2, (h - dh) / 2, dw, dh)
+        p.drawImage(target, self.image)
+
+
+class ClipList(QTreeWidget):
+    COLUMNS = ("Title", "In", "Out", "Length", "Exported")
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setColumnCount(len(self.COLUMNS))
+        self.setHeaderLabels(self.COLUMNS)
+        self.setRootIsDecorated(False)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.setEditTriggers(
+            QAbstractItemView.EditTrigger.DoubleClicked
+            | QAbstractItemView.EditTrigger.EditKeyPressed
+        )
+        # Keys belong to the transport (Space, arrows, I/O); editing a title still works.
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for column in range(1, len(self.COLUMNS)):
+            self.header().setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
+
+    def selected_ids(self) -> list[str]:
+        return [item.data(0, Qt.ItemDataRole.UserRole) for item in self.selectedItems()]
+
+
+def _clip_events(annotations: Annotations | None) -> list[Event]:
+    if annotations is None:
+        return []
+    return sorted((e for e in annotations.events if e.is_span), key=lambda e: e.pts_start)
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, hwaccel: str | None = "auto") -> None:
+        super().__init__()
+        self.setWindowTitle("OpenPitch Studio")
+        self.resize(1280, 860)
+        self.setAcceptDrops(True)
+
+        self.video: OpenedVideo | None = None
+        self.annotations: Annotations | None = None
+        #: The frame the user is on (requested); ``shown`` is what the preview shows.
+        self.current = 0
+        self.shown: int | None = None
+        self.pending_in: int | None = None
+        self.selected: str | None = None
+        self.job: Job | None = None
+        self._job_done = None  # called with the job's result
+        self._job_title = ""
+        self._reopen_at = 0
+        self.use_proxy = True
+        #: The frame whose exact (original) image is on screen, if any.
+        self._exact_for: int | None = None
+        self._play_from: tuple[float, float] | None = None
+        self._slowdowns = 0  # (wall clock, video time)
+
+        self.server = FrameServer(hwaccel=hwaccel)
+        self.server.opened.connect(self._opened)
+        self.server.failed.connect(self._open_failed)
+        # Bound methods, never lambdas: a lambda has no receiver, so Qt would call it on
+        # the server's thread instead of queueing it to the UI thread.
+        self.server.status.connect(self._server_status)
+        self.server.frameReady.connect(self._frame_ready)
+        self.server.start()
+        # Decodes exact frames of the original while the preview shows a proxy, on a
+        # thread of its own, so a slow 4K decode never holds up scrubbing.
+        self.full = FrameServer(hwaccel=hwaccel, name="full")
+        self.full.frameReady.connect(self._full_ready)
+        self.full.status.connect(self._server_status)
+        self.full.start()
+        self.exact_timer = QTimer(self, singleShot=True, interval=EXACT_AFTER_MS)
+        self.exact_timer.timeout.connect(self._request_exact)
+
+        self.view = VideoView()
+        self.timeline = Timeline()
+        self.timeline.scrubbed.connect(self._scrubbed)
+        self.timeline.clipClicked.connect(self._select_clip)
+        self.timeline.edgeDragged.connect(self._edge_dragged)
+        self.clip_list = ClipList()
+        self.clip_list.itemSelectionChanged.connect(self._list_selection_changed)
+        self.clip_list.itemChanged.connect(self._title_edited)
+
+        self.play_button = QToolButton()
+        self.play_button.setText("Play")
+        self.play_button.clicked.connect(self.toggle_play)
+        self.time_label = QLabel("--:--.---")
+        self.time_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.frame_label = QLabel("")
+
+        transport = QHBoxLayout()
+        transport.addWidget(self.play_button)
+        transport.addWidget(self.time_label)
+        transport.addStretch(1)
+        transport.addWidget(self.frame_label)
+
+        left = QWidget()
+        column = QVBoxLayout(left)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.addWidget(self.view, 1)
+        column.addLayout(transport)
+        column.addWidget(self.timeline)
+
+        splitter = QSplitter()
+        splitter.addWidget(left)
+        splitter.addWidget(self.clip_list)
+        splitter.setStretchFactor(0, 3)
+        splitter.setStretchFactor(1, 1)
+        splitter.setSizes([900, 480])
+        self.setCentralWidget(splitter)
+
+        self.play_timer = QTimer(self, interval=PLAY_TICK_MS)
+        self.play_timer.timeout.connect(self._play_tick)
+        self.job_timer = QTimer(self, interval=100)
+        self.job_timer.timeout.connect(self._poll_job)
+        # Job progress lives in the status bar, so Studio stays usable during long jobs.
+        self.job_label = QLabel()
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 1000)
+        self.progress.setMaximumWidth(220)
+        self.cancel_button = QToolButton()
+        self.cancel_button.setText("Cancel")
+        self.cancel_button.clicked.connect(self.cancel_job)
+        for widget in (self.job_label, self.progress, self.cancel_button):
+            self.statusBar().addPermanentWidget(widget)
+            widget.hide()
+        # Stays visible while clips are saved away from the video (docs/decisions/0011):
+        # whoever copies the footage on must know the clips are not next to it.
+        self.saved_label = QLabel()
+        self.saved_label.setStyleSheet("color: #b35c00; font-weight: bold;")
+        self.statusBar().addPermanentWidget(self.saved_label)
+        self.saved_label.hide()
+        #: The folder of the last export, offered again for the next one.
+        self.export_dir: Path | None = None
+
+        self._make_actions()
+        self._update_enabled()
+
+    # -- actions ----------------------------------------------------------------------
+
+    def _action(self, menu, text: str, keys, slot, *, video: bool = True) -> QAction:
+        action = QAction(text, self)
+        if keys:
+            shortcuts = keys if isinstance(keys, list) else [keys]
+            action.setShortcuts([QKeySequence(k) for k in shortcuts])
+        action.triggered.connect(slot)
+        action.setProperty("needs_video", video)
+        menu.addAction(action)
+        self.addAction(action)  # shortcuts work with the menu bar hidden too
+        return action
+
+    def _make_actions(self) -> None:
+        bar = self.menuBar()
+        file = bar.addMenu("&File")
+        self._action(
+            file, "&Open video…", QKeySequence.StandardKey.Open, self.open_dialog, video=False
+        )
+        file.addSeparator()
+        self.export_action = self._action(file, "&Export clips…", "Ctrl+E", self.export_dialog)
+        self.proxy_action = self._action(file, "Make &proxy", None, self.make_proxy)
+        file.addSeparator()
+        self._action(file, "&Quit", QKeySequence.StandardKey.Quit, self.close, video=False)
+
+        play = bar.addMenu("&Playback")
+        self._action(play, "Play / pause", "Space", self.toggle_play)
+        self._action(play, "Next frame", "Right", lambda: self.step(1))
+        self._action(play, "Previous frame", "Left", lambda: self.step(-1))
+        self._action(play, "Next keyframe", "Shift+Right", lambda: self.jump_keyframe(1))
+        self._action(play, "Previous keyframe", "Shift+Left", lambda: self.jump_keyframe(-1))
+        self._action(play, "Forward 10 s", "Ctrl+Right", lambda: self.skip(10.0))
+        self._action(play, "Back 10 s", "Ctrl+Left", lambda: self.skip(-10.0))
+        self._action(play, "Start", "Home", lambda: self.seek(0))
+        self._action(play, "End", "End", lambda: self.seek(self._frames() - 1))
+
+        clips = bar.addMenu("&Clips")
+        self._action(clips, "Mark &In", "I", self.mark_in)
+        self._action(clips, "Mark &Out", "O", self.mark_out)
+        self._action(clips, "Move clip In here", "Shift+I", self.move_in)
+        self._action(clips, "Move clip Out here", "Shift+O", self.move_out)
+        self._action(clips, "Cancel In / deselect", "Escape", self.cancel_mark)
+        self._action(
+            clips, "&Delete clip", [QKeySequence.StandardKey.Delete, "Backspace"], self.delete_clips
+        )
+
+        view = bar.addMenu("&View")
+        self._action(view, "Zoom in", ["+", "="], lambda: self.timeline.zoom(2.0))
+        self._action(view, "Zoom out", "-", lambda: self.timeline.zoom(0.5))
+        self._action(view, "Whole video", "0", self.timeline.fit)
+        view.addSeparator()
+        self.use_proxy_action = self._action(view, "Preview from proxy", None, self._toggle_proxy)
+        self.use_proxy_action.setCheckable(True)
+        self.use_proxy_action.setChecked(True)
+
+    def _update_enabled(self) -> None:
+        has_video = self.video is not None
+        for action in self.actions():
+            if action.property("needs_video"):
+                action.setEnabled(has_video)
+        self.play_button.setEnabled(has_video)
+        busy = self.job is not None
+        self.export_action.setEnabled(
+            has_video and not busy and bool(_clip_events(self.annotations))
+        )
+        self.proxy_action.setEnabled(has_video and not busy)
+
+    # -- opening ----------------------------------------------------------------------
+
+    def open_dialog(self) -> None:
+        start = str(self.video.path.parent) if self.video else ""
+        path, _ = QFileDialog.getOpenFileName(self, "Open video", start, VIDEO_FILTER)
+        if path:
+            self.open(Path(path))
+
+    def open(self, path: Path) -> None:
+        # A camera proxy is the same recording: open the original, preview the proxy.
+        original = camera_original(path)
+        if original is not None:
+            path = original
+        self.pause()
+        self.video = None
+        self.annotations = None
+        self.view.set_image(None)
+        self.view.placeholder = f"Opening {path.name}…"
+        self.timeline.set_index(None)
+        self._exact_for = None
+        self.exact_timer.stop()
+        self._show_saved_location()
+        self._refresh_clips()
+        self._update_enabled()
+        self.server.open(path, use_proxy=self.use_proxy)
+
+    def _opened(self, video: OpenedVideo) -> None:
+        self.video = video
+        self.current, self.shown, self.pending_in, self.selected = 0, None, None, None
+        self.timeline.set_index(video.index)
+        if video.proxy is not None:
+            self.full.attach(video.path, video.index)
+        decoder = video.hwaccel or "software"
+        if video.proxy is not None:
+            decoder += f", preview from the {video.proxy.kind} proxy {video.proxy.path.name}"
+        fps = f"{float(video.info.fps_avg):.3g} fps" if video.info.fps_avg else "VFR"
+        self.setWindowTitle(f"{video.path.name} — OpenPitch Studio")
+        try:
+            self.annotations = open_for_video(video.path, video.index)
+        except (AnnotationsError, OSError) as exc:
+            self.annotations = None
+            QMessageBox.warning(
+                self, "Clips cannot be saved", f"{exc}\n\nClips cannot be marked for this video."
+            )
+        skipped = self.annotations.skipped if self.annotations else []
+        note = f"; skipped a damaged line {skipped[0]} in the annotations" if skipped else ""
+        self._show_saved_location()
+        self.statusBar().showMessage(
+            f"{video.info.width}x{video.info.height} {video.info.codec}, {fps},"
+            f" {len(video.index)} frames, {len(video.index.keyframes)} keyframes,"
+            f" decoding: {decoder}{note}"
+        )
+        self._refresh_clips()
+        self._update_enabled()
+        frame, self._reopen_at = self._reopen_at, 0
+        self.seek(min(frame, len(video.index) - 1))
+
+    def _server_status(self, text: str) -> None:
+        self.statusBar().showMessage(text)
+
+    def _open_failed(self, message: str) -> None:
+        self.view.placeholder = "Could not open the video"
+        self.view.update()
+        QMessageBox.critical(self, "Could not open the video", message)
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        for url in event.mimeData().urls():
+            if url.isLocalFile():
+                self.open(Path(url.toLocalFile()))
+                break
+
+    # -- position ---------------------------------------------------------------------
+
+    @property
+    def index(self) -> FrameIndex | None:
+        return self.video.index if self.video else None
+
+    def _frames(self) -> int:
+        return len(self.index) if self.index is not None else 0
+
+    def seek(self, frame: int, mode: str = "exact") -> None:
+        if self.index is None:
+            return
+        frame = max(0, min(frame, self._frames() - 1))
+        self.current = frame
+        self.timeline.set_playhead(frame)
+        self._update_time_label()
+        self.server.request(frame, mode)  # type: ignore[arg-type]
+        if self.video is not None and self.video.proxy is not None:
+            if mode != "keyframe" and not self.playing:
+                self.exact_timer.start()
+            else:
+                self.exact_timer.stop()
+
+    def _request_exact(self) -> None:
+        if self.showing_proxy and not self.playing:
+            self.full.request(self.current, "exact")
+
+    def step(self, delta: int) -> None:
+        self.pause()
+        self.seek(self.current + delta)
+
+    def skip(self, seconds: float) -> None:
+        self.pause()
+        t = self.timeline.time_of(self.current) + seconds
+        self.seek(self.timeline.frame_at_time(t))
+
+    def jump_keyframe(self, direction: int) -> None:
+        index = self.index
+        if index is None:
+            return
+        self.pause()
+        if direction > 0:
+            target = index.keyframe_at_or_after(self.current + 1)
+            if target >= len(index):
+                return
+        else:
+            target = index.keyframe_at_or_before(self.current - 1) if self.current else None
+            if target is None:
+                return
+        self.seek(target)
+
+    def _scrubbed(self, frame: int, dragging: bool) -> None:
+        self.pause()
+        self.seek(frame, "keyframe" if dragging else "exact")
+
+    def _frame_ready(self, shown: Shown) -> None:
+        if self.video is None or shown.generation != self.server.generation:
+            return
+        if self._exact_for is not None and self._exact_for == shown.requested == self.current:
+            return  # the exact frame is already on screen
+        self._exact_for = None
+        self.shown = shown.frame
+        self.view.set_image(shown.image)
+        self._update_time_label()
+
+    def _full_ready(self, shown: Shown) -> None:
+        if (
+            self.video is None
+            or shown.generation != self.full.generation
+            or shown.requested != self.current
+            or self.playing
+        ):
+            return
+        self._exact_for = shown.frame
+        self.shown = shown.frame
+        self.view.set_image(shown.image)
+        self._update_time_label()
+
+    @property
+    def showing_proxy(self) -> bool:
+        return (
+            self.video is not None
+            and self.video.proxy is not None
+            and self._exact_for != self.current
+        )
+
+    def _update_time_label(self) -> None:
+        index = self.index
+        if index is None:
+            self.time_label.setText("--:--.---")
+            self.frame_label.setText("")
+            return
+        now = format_time(self.timeline.time_of(self.current))
+        total = format_time(self.timeline.duration)
+        self.time_label.setText(f"{now} / {total}")
+        key = " (keyframe)" if index.keyframe[self.current] else ""
+        text = f"frame {self.current}{key}"
+        if self.shown is not None and self.shown != self.current and not self.playing:
+            text += f", showing keyframe {self.shown}"
+        if self.showing_proxy:
+            text += " · proxy"
+        if self.pending_in is not None:
+            text += f"  ·  In at {format_time(self.timeline.time_of(self.pending_in))}"
+        self.frame_label.setText(text)
+
+    # -- playback ---------------------------------------------------------------------
+
+    @property
+    def playing(self) -> bool:
+        return self._play_from is not None
+
+    def toggle_play(self) -> None:
+        if self.playing:
+            self.pause()
+        elif self.index is not None:
+            if self.current >= self._frames() - 1:
+                self.seek(0)
+            self._play_from = (time.monotonic(), self.timeline.time_of(self.current))
+            self._slowdowns = 0
+            self.play_button.setText("Pause")
+            self.play_timer.start()
+
+    def pause(self) -> None:
+        if self._play_from is not None:
+            self._play_from = None
+            self.play_timer.stop()
+            self.play_button.setText("Play")
+
+    def _play_tick(self) -> None:
+        if self._play_from is None or self.index is None:
+            return
+        wall, start = self._play_from
+        t = start + (time.monotonic() - wall)
+        if t >= self.timeline.duration:
+            self.pause()
+            self.seek(self._frames() - 1)
+            return
+        on_screen = self.timeline.time_of(self.shown if self.shown is not None else self.current)
+        if t - on_screen > MAX_PLAY_LAG:
+            # Behind: go on from the next frame, so every decoded frame is shown (smooth
+            # slow motion instead of jumps).
+            assert self.index is not None
+            t = on_screen + self.index.seconds(self.index.frame_interval)
+            self._play_from = (time.monotonic(), t)
+            self._slowdowns += 1
+            if self._slowdowns == SLOW_HINT_AFTER:
+                proxy = self.video is not None and self.video.proxy is not None
+                hint = "a faster disk" if proxy else "File > Make proxy"
+                self.statusBar().showMessage(
+                    f"Playback is slower than real time on this computer; {hint} makes it smooth"
+                )
+        frame = self.timeline.frame_at_time(t)
+        # Never backwards: the frame asked for last may still be decoding, and asking for
+        # an earlier one would seek.
+        if frame > self.current:
+            self.seek(frame, "play")
+
+    # -- clips ------------------------------------------------------------------------
+
+    def _pts(self, frame: int) -> int:
+        assert self.index is not None
+        return self.index.pts_of(frame)
+
+    def _frame_of(self, pts: int) -> int:
+        """Position of a stored marker pts (0 .. n)."""
+        assert self.index is not None
+        return self.index.boundary(pts)
+
+    def mark_in(self) -> None:
+        """Start a new clip at the frame on screen."""
+        if self.annotations is None:
+            return
+        self.pending_in = self.current
+        self.timeline.set_pending_in(self.current)
+        self._update_time_label()
+
+    def mark_out(self) -> None:
+        """End the clip started with In; it includes the frame on screen."""
+        if self.annotations is None:
+            return
+        if self.pending_in is None:
+            self.statusBar().showMessage("Mark In first (I)")
+            return
+        if self.current < self.pending_in:
+            self.statusBar().showMessage("Out must be after In")
+            return
+        start, end = self._pts(self.pending_in), self._out_pts()
+        self.pending_in = None
+        self.timeline.set_pending_in(None)
+        event = self._put(Event(event_type="clip", pts_start=start, pts_end=end))
+        self.selected = event.id
+        self._refresh_clips()
+        self._update_time_label()
+
+    def _out_pts(self) -> int:
+        """Out at the frame on screen: the start of the next frame (Out is exclusive)."""
+        return self._pts(self.current + 1)
+
+    def move_in(self) -> None:
+        """Move the selected clip's In to the frame on screen."""
+        event = self._selected_event()
+        if event is None:
+            return
+        start = self._pts(self.current)
+        if start >= event.pts_end:
+            self.statusBar().showMessage("In must be before the clip's Out")
+            return
+        self._put(event.model_copy(update={"pts_start": start}))
+
+    def move_out(self) -> None:
+        """Move the selected clip's Out to the frame on screen (included)."""
+        event = self._selected_event()
+        if event is None:
+            return
+        end = self._out_pts()
+        if end <= event.pts_start:
+            self.statusBar().showMessage("Out must be after the clip's In")
+            return
+        self._put(event.model_copy(update={"pts_end": end}))
+
+    def _edge_dragged(self, clip_id: str, edge: str, position: int, final: bool) -> None:
+        """A clip edge dragged on the timeline: preview while dragging, save on release."""
+        event = self.annotations.get(clip_id) if self.annotations else None
+        if event is None or self.index is None:
+            return
+        start, end = self._frame_of(event.pts_start), self._frame_of(event.pts_end)
+        if edge == "in":
+            start = max(0, min(position, end - 1))
+        else:
+            end = min(self._frames(), max(position, start + 1))
+        self.pause()
+        # Show the frame at the edge: the first frame of the clip, or its last.
+        self.seek(start if edge == "in" else end - 1, "exact" if final else "keyframe")
+        if final:
+            pts_start, pts_end = self._pts(start), self._pts(end)
+            if (pts_start, pts_end) != (event.pts_start, event.pts_end):
+                self._put(event.model_copy(update={"pts_start": pts_start, "pts_end": pts_end}))
+            else:
+                self._refresh_clips()
+            return
+        try:
+            snapped = snap_frames(self.index, start, end).snapped
+            snap = snapped.start, snapped.end
+        except ValueError:
+            snap = start, end
+        marks = [
+            ClipMark(m.id, start, end, *snap) if m.id == clip_id else m for m in self.timeline.clips
+        ]
+        self.timeline.set_clips(marks, clip_id)
+
+    def _selected_event(self) -> Event | None:
+        event = self.annotations.get(self.selected) if self.annotations and self.selected else None
+        if event is None:
+            self.statusBar().showMessage("Select a clip first")
+        return event
+
+    def cancel_mark(self) -> None:
+        self.pending_in = None
+        self.timeline.set_pending_in(None)
+        if self.selected is not None:
+            self.selected = None
+            self._refresh_clips()
+        self._update_time_label()
+
+    def delete_clips(self) -> None:
+        if self.annotations is None:
+            return
+        ids = self.clip_list.selected_ids() or ([self.selected] if self.selected else [])
+        for event_id in ids:
+            self.annotations.delete(event_id)
+        self.selected = None
+        self._refresh_clips()
+
+    def _put(self, event: Event) -> Event:
+        assert self.annotations is not None
+        try:
+            stored = self.annotations.put(event)
+        except OSError as exc:
+            QMessageBox.critical(self, "Could not save the clip", str(exc))
+            return event
+        self._refresh_clips()
+        return stored
+
+    def _select_clip(self, event_id: str) -> None:
+        self.selected = event_id
+        self._refresh_clips()
+
+    def _list_selection_changed(self) -> None:
+        ids = self.clip_list.selected_ids()
+        if len(ids) == 1 and ids[0] != self.selected and self.annotations is not None:
+            self.selected = ids[0]
+            event = self.annotations.get(ids[0])
+            if event is not None:
+                self.pause()
+                self.seek(self._frame_of(event.pts_start))
+            self.timeline.set_clips(self.timeline.clips, self.selected)
+        elif not ids and self.selected is not None:
+            self.selected = None
+            self.timeline.set_clips(self.timeline.clips, None)
+
+    def _title_edited(self, item: QTreeWidgetItem, column: int) -> None:
+        if column != 0 or self.annotations is None:
+            return
+        event = self.annotations.get(item.data(0, Qt.ItemDataRole.UserRole))
+        title = item.text(0).strip() or None
+        if event is not None and title != event.title:
+            self._put(event.model_copy(update={"title": title}))
+
+    def snapped_frames(self, event: Event) -> tuple[int, int]:
+        """The frames the export copies for a clip (docs/decisions/0006)."""
+        assert self.index is not None and event.pts_start is not None
+        snapped = plan_clip(self.index, event.pts_start, event.pts_end).snapped
+        return snapped.start, snapped.end
+
+    def _refresh_clips(self) -> None:
+        events = _clip_events(self.annotations)
+        marks: list[ClipMark] = []
+        self.clip_list.blockSignals(True)
+        self.clip_list.clear()
+        for number, event in enumerate(events, 1):
+            start, end = self._frame_of(event.pts_start), self._frame_of(event.pts_end)
+            try:
+                snap_start, snap_end = self.snapped_frames(event)
+                t0, t1 = self.timeline.time_of(snap_start), self.timeline.time_of(snap_end)
+                exported = f"{format_time(t0)} – {format_time(t1)}"
+            except ValueError as exc:
+                snap_start, snap_end, exported = start, end, f"not exportable: {exc}"
+            marks.append(ClipMark(event.id, start, end, snap_start, snap_end))
+            t_in, t_out = self.timeline.time_of(start), self.timeline.time_of(end)
+            item = QTreeWidgetItem(
+                [
+                    event.title or f"Clip {number}",
+                    format_time(t_in),
+                    format_time(t_out),
+                    format_time(t_out - t_in),
+                    exported,
+                ]
+            )
+            item.setData(0, Qt.ItemDataRole.UserRole, event.id)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsEditable)
+            self.clip_list.addTopLevelItem(item)
+            if event.id == self.selected:
+                item.setSelected(True)
+        self.clip_list.blockSignals(False)
+        if self.selected is not None and self.selected not in {m.id for m in marks}:
+            self.selected = None
+        self.timeline.set_clips(marks, self.selected)
+        self._update_enabled()
+
+    # -- export -----------------------------------------------------------------------
+
+    def export_dialog(self) -> None:
+        if self.video is None or self.job is not None:
+            return
+        events = _clip_events(self.annotations)
+        chosen = set(self.clip_list.selected_ids())
+        if chosen:
+            events = [e for e in events if e.id in chosen]
+        if not events:
+            return
+        directory = QFileDialog.getExistingDirectory(
+            self, f"Export {len(events)} clip(s) to", self._export_start_dir()
+        )
+        if directory:
+            self.export_dir = Path(directory)
+            self.export(events, self.export_dir)
+
+    def export(self, events: list[Event], directory: Path) -> Job:
+        """Export clips by stream copy in a worker process; returns the running job."""
+        assert self.video is not None and self.index is not None
+        ranges = [(e.pts_start, e.pts_end) for e in events]
+        outputs = unique_outputs(self.video.path, self.index, ranges, directory)  # type: ignore[arg-type]
+        requests = [
+            ClipRequest(dst, pts_in, pts_out)
+            for dst, (pts_in, pts_out) in zip(outputs, ranges, strict=True)
+        ]
+        return self._run_job(
+            Job(export_clips, self.video.path, requests),
+            f"Exporting {len(requests)} clip(s)…",
+            "Export",
+            self._exported,
+        )
+
+    def _export_start_dir(self) -> str:
+        """Where the export dialog starts: the last export folder, else the video's folder
+        if clips can be written there, else the home folder."""
+        if self.export_dir is not None and self.export_dir.is_dir():
+            return str(self.export_dir)
+        if self.video is not None and os.access(self.video.path.parent, os.W_OK):
+            return str(self.video.path.parent)
+        return str(Path.home())
+
+    def _show_saved_location(self) -> None:
+        video, annotations = self.video, self.annotations
+        away = (
+            video is not None
+            and annotations is not None
+            and annotations.path.parent != video.path.parent
+        )
+        self.saved_label.setVisible(away)
+        if away:
+            self.saved_label.setText("Clips saved outside the video's folder")
+            self.saved_label.setToolTip(
+                f"The video's folder is read-only, so clips are saved in\n{annotations.path}"
+                "\nThey are not next to the video: copying the video does not copy them."
+            )
+
+    def _exported(self, results) -> None:
+        folder = Path(results[0].output).parent if results else ""
+        self.statusBar().showMessage(f"Exported {len(results)} clip(s) to {folder}")
+
+    def make_proxy(self) -> Job | None:
+        """Make a preview proxy of the open video in a worker process, then use it."""
+        if self.video is None or self.job is not None:
+            return None
+        path = self.video.path
+
+        def done(_proxy_path) -> None:
+            self.statusBar().showMessage(f"Made a proxy for {path.name}")
+            self.use_proxy = True
+            self.use_proxy_action.setChecked(True)
+            if self.video is not None and self.video.path == path:
+                self._reopen()
+
+        return self._run_job(
+            Job(make_proxy, path), f"Making a proxy of {path.name}…", "Proxy", done
+        )
+
+    def _toggle_proxy(self, checked: bool) -> None:
+        self.use_proxy = checked
+        self._reopen()
+
+    def _reopen(self) -> None:
+        """Open the current video again (e.g. with or without its proxy), keeping the
+        position."""
+        if self.video is None:
+            return
+        frame, path = self.current, self.video.path
+        self._reopen_at = frame
+        self.open(path)
+
+    # -- jobs -------------------------------------------------------------------------
+
+    def cancel_job(self) -> None:
+        if self.job is not None:
+            self.job.cancel()
+            self.job_label.setText(f"{self._job_title}: cancelling…")
+
+    def _run_job(self, job: Job, label: str, title: str, on_done) -> Job:
+        """Start ``job`` with progress in the status bar; ``on_done(result)`` when it
+        succeeds."""
+        self.job = job.start()
+        self._job_title = title
+        self._job_done = on_done
+        self.job_label.setText(label)
+        self.progress.setValue(0)
+        for widget in (self.job_label, self.progress, self.cancel_button):
+            widget.show()
+        self.job_timer.start()
+        self._update_enabled()
+        return self.job
+
+    def _poll_job(self) -> None:
+        job = self.job
+        if job is None:
+            self.job_timer.stop()
+            return
+        for update in job.poll():
+            if update.kind == "progress":
+                self.progress.setValue(int(update.value * 1000))
+        if not job.finished:
+            return
+        self.job_timer.stop()
+        self.job = None
+        for widget in (self.job_label, self.progress, self.cancel_button):
+            widget.hide()
+        outcome = job.outcome
+        assert outcome is not None
+        done, self._job_done = self._job_done, None
+        if outcome.kind == "done":
+            if done is not None:
+                done(outcome.value)
+        elif outcome.kind == "cancelled":
+            self.statusBar().showMessage(f"{self._job_title} cancelled")
+        else:
+            QMessageBox.critical(self, f"{self._job_title} failed", outcome.value)
+        self._update_enabled()
+
+    # -- closing ----------------------------------------------------------------------
+
+    def closeEvent(self, event) -> None:
+        self.pause()
+        if self.job is not None:
+            self.job.cancel()
+            if self.job.wait(timeout=10) is None:
+                self.job.terminate()
+        self.server.stop()
+        self.full.stop()
+        super().closeEvent(event)

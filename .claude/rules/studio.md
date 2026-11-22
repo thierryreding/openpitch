@@ -15,3 +15,5 @@ paths:
 - Show keyframe-snapped clip positions, so the preview matches the export
   (docs/decisions/0006).
 - Yards are a display conversion only. Data stays metric.
+- Connect signals from frame servers or other threads to bound methods of a QObject,
+  never to lambdas: a lambda has no receiver, so Qt runs it on the emitting thread.

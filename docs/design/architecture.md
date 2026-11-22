@@ -50,7 +50,8 @@ Proposed:
   append-only JSONL output, so the file-based and live pipelines share code.
 
 ## Studio features
-- Clip creation: a timeline with multiple In/Out markers and a preview of the footage.
+- Clip creation: a timeline with multiple In/Out markers and a preview of the footage
+  (done, see [studio.md](studio.md)).
 - With a capable GPU, Studio offers to extract information. Otherwise it expects
   extracted info from a separate JSONL file and, if one is present, provides the
   analysis/visualization controls. The goal is that coaches can do analysis on laptops

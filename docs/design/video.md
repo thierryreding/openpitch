@@ -95,8 +95,8 @@
   constant-rate timeline: small values are jitter, large ones mean VFR.
 
 ## Scrubbing
-Implemented by `decode_keyframe` and `decode_frame` (above). The Studio side is still
-to come.
+Implemented by `decode_keyframe` and `decode_frame` (above); how Studio uses them is in
+[studio.md](studio.md).
 - Fast mode shows keyframes only: seek to a keyframe and decode just that frame. PyAV can
   also skip non-key frames in the codec context. Since markers snap to keyframes, clip
   editing never needs more precision than this.
