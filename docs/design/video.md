@@ -104,6 +104,12 @@ to come.
   most one GOP), with a small frame cache. It is needed mainly for viewing analysis
   overlays.
 - The Studio use case picks fast or precise mode, not the file.
+- Two `VideoDecoder` options, off by default, tune `decode_frame` for previews:
+  `keep_before` limits how many frames before the requested one are converted and
+  cached on the way (at preview size the cache holds a whole GOP, and converting all of
+  it on every random access is wasted), and `forward_slack` lets it decode on across a
+  keyframe instead of seeking when that decodes at most that many frames more
+  (playback asks for frames in order but skips some).
 
 ## Proxies (proposed)
 - 8K and high-bitrate HEVC will not decode in real time on weak laptops. An optional

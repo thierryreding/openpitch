@@ -68,6 +68,27 @@ def test_cache_capacity_is_bounded(videos):
         assert dec.stats.seeks == seeks + 1
 
 
+def test_keep_before_limits_conversion(videos):
+    with VideoDecoder(videos["regular"], keep_before=2) as dec:
+        dec.decode_frame(20)
+        assert dec.stats.converted == 3  # 18, 19, 20
+        assert frame_id(dec.decode_frame(18).image) == 18
+        assert dec.stats.cache_hits == 1
+
+
+def test_forward_slack_continues_across_keyframes(videos):
+    with VideoDecoder(videos["regular"], forward_slack=10) as dec:  # keyframes every 30
+        for n in (25, 28, 33, 38):  # 33 is in the next GOP, 5 frames on: continue
+            assert frame_id(dec.decode_frame(n).image) == n
+        assert dec.stats.seeks == 1
+        dec.decode_frame(70)  # 32 frames on, a seek decodes 10: seek
+        assert dec.stats.seeks == 2
+    with VideoDecoder(videos["regular"]) as dec:  # no slack: a seek per GOP
+        for n in (25, 28, 33):
+            dec.decode_frame(n)
+        assert dec.stats.seeks == 2
+
+
 def test_keyframe_then_frame(videos):
     """After keyframe-only decoding the decoder must not continue sequentially."""
     with VideoDecoder(videos["irregular"]) as dec:

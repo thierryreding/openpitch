@@ -73,6 +73,8 @@ class VideoDecoder:
         cache_bytes: int = DEFAULT_CACHE_BYTES,
         threads: int = 0,
         hwaccel: str | None = None,
+        keep_before: int | None = None,
+        forward_slack: int = 0,
     ) -> None:
         """Open ``path`` for decoding.
 
@@ -82,6 +84,17 @@ class VideoDecoder:
         (``openpitch.core.capabilities``), or None for software decoding. A device
         that cannot decode this file falls back to software; ``self.hwaccel`` says
         which device is in use.
+
+        ``decode_frame`` converts and caches the frames it decodes on the way to the
+        one asked for, so that stepping back is free. ``keep_before`` limits that to
+        this many frames before it (None: as many as the cache holds). With a small
+        output size the cache holds a whole GOP, and converting all of it can cost
+        more than the decode (random access in a preview).
+
+        ``forward_slack``: ``decode_frame`` keeps decoding forward instead of seeking
+        when that decodes at most this many frames more than a seek to the keyframe
+        would (default 0: only within the GOP). For playback, where frames are
+        asked for in order but some are skipped, so a seek per GOP is avoided.
         """
         if format not in OUTPUT_FORMATS:
             raise ValueError(f"unsupported output format {format!r}, use one of {OUTPUT_FORMATS}")
@@ -120,6 +133,8 @@ class VideoDecoder:
         bytes_per_frame = max(1, out_w * out_h * (6 if format == "rgb48le" else 3))
         self._cache_capacity = max(1, cache_bytes // bytes_per_frame)
         self._cache: OrderedDict[int, DecodedFrame] = OrderedDict()
+        self.keep_before = keep_before
+        self.forward_slack = max(0, forward_slack)
 
         # Sequential decode state: the live frame generator and the last frame it produced.
         self._frames: Iterator[av.VideoFrame] | None = None
@@ -193,9 +208,18 @@ class VideoDecoder:
         if key is None:
             raise ValueError(f"frame {frame} is before the first keyframe and cannot be decoded")
         # Keep only the frames that will still fit in the cache once ``frame`` is reached.
-        keep_from = frame - self._cache_capacity + 1
+        keep = self._cache_capacity
+        if self.keep_before is not None:
+            keep = min(keep, self.keep_before + 1)
+        keep_from = frame - keep + 1
 
-        if self._frames is not None and self._last is not None and key <= self._last < frame:
+        last = self._last
+        if (
+            self._frames is not None
+            and last is not None
+            and last < frame
+            and frame - last <= frame - key + self.forward_slack
+        ):
             source = self._continue()
         else:
             source = self._raw_from(key)
