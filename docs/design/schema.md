@@ -119,7 +119,18 @@ union, append-only. Small files that coaches can send around.
 {"type":"frame","frame":0,"pts":0,"calibration_id":"c1","homography":[1,0,0,0,1,0,0,0,1],"detections":[{"track_id":7,"cls":"player","conf":0.91,"bbox":[100,200,160,330],"team":0}]}
 ```
 
-## Open points
+## Labels file (per video, ground truth), PROPOSED
+[0013](../decisions/0013-labels-file-for-ground-truth.md); implemented as
+`openpitch.core.schema.labels`, `schema_version` 0. `<video file name>.labels.jsonl`,
+located like the annotations file. Coordinates only, never images.
+
+| type | fields |
+|---|---|
+| `header` | `kind: "labels"`, `video: {content_hash, path_hint, time_base}` |
+| `label` | `id`, `frame`, `pts`, `cls`, `bbox` (source pixels), `verdict: object\|not` (`not`: a negative, e.g. a rejected ball candidate), `source: manual\|verified`, `author`, `created_at`. A later label with the same id supersedes it. |
+| `done` | `frame`, `pts`, `classes`: every object of these classes in the frame is labeled (no label means none there). A later `done` for the frame replaces it. |
+| `delete` | `id` of a label to hide |
+
 Tracked as issues (drafts in [docs/issues/](../issues/)): pitch coordinate conventions per
 sport, optional pose keypoints, how team assignment is computed, and
 `.jsonl` vs `.jsonl.zst` compression. Decided: metric internally, yards only for display;

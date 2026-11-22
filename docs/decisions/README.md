@@ -34,3 +34,4 @@ Template:
 | [0010](0010-video-files-carry-provenance.md) | Derived video files carry their provenance | proposed |
 | [0011](0011-annotations-file-location.md) | Where the annotations file lives | accepted |
 | [0012](0012-two-camera-recordings-become-one-panorama.md) | Two-camera recordings become one panorama video | proposed |
+| [0013](0013-labels-file-for-ground-truth.md) | Ground truth lives in a per-video labels file | proposed |
