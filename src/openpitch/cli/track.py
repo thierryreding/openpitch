@@ -19,10 +19,10 @@ from openpitch.core.track import TrackerSpec
     help="Tracked analysis (default: <input>.tracks.analysis.jsonl).",
 )
 @click.option(
-    "--buffer",
-    default=TrackerSpec().buffer,
+    "--lost-for",
+    default=TrackerSpec().lost_for,
     show_default=True,
-    help="Frames a lost track is kept to pick it up again.",
+    help="Seconds a lost track is kept to pick it up again.",
 )
 @click.option(
     "--high",
@@ -52,7 +52,7 @@ from openpitch.core.track import TrackerSpec
 def track_cmd(
     detections: Path,
     output: Path | None,
-    buffer: int,
+    lost_for: float,
     high: float,
     area: str,
     ball: bool,
@@ -67,7 +67,7 @@ def track_cmd(
     from openpitch.core.schema.analysis import AnalysisError
     from openpitch.core.track.run import track_analysis
 
-    spec = TrackerSpec(buffer=buffer, high=high)
+    spec = TrackerSpec(lost_for=lost_for, high=high)
     polygon = _area(area, detections)
     if polygon is not None:
         click.echo(f"pitch area: {len(polygon)} points")

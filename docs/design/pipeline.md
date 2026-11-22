@@ -51,7 +51,10 @@ since files are append-only) whose header names the tracker and the detection ru
   compared by its last observed box as well as its prediction (after OC-SORT). On 100 s
   of real tiled detections before a kick-off (about 42 people on the pitch, many
   standing close together) these two cut the number of tracks from 494 to 349 and
-  nearly doubled the median track length; the synthetic benchmark did not change.
+  nearly doubled the median track length; keeping lost tracks 2 s instead of 0.5 s
+  brought it to 220 tracks. The synthetic benchmark barely changed. These numbers come
+  from the 155° Ultra Wide view, where distant players are small; the narrower lenses of
+  the two-camera rig will show them larger.
   Frame gaps from a stride are part of the motion
   model. The ball is chosen separately ("Ball" below).
 - CPU only, about 300 to 400 frames/s (synthetic benchmark below): it runs on a coach laptop from a detection file, and
@@ -152,13 +155,13 @@ the detector reported the true ball, "in play" without dead balls), after tuning
 
 | scenario | MOTA | IDF1 | id switches/min | tracks per person | spectator boxes | ball precision | ball recall | in play | of found | ball segments/min |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 9v9, no pitch area | 0.38 | 0.70 | 40 | 1.7 | 57% | 0.93 | 0.55 | 0.54 | 0.95 | 1.7 |
-| 9v9, pitch area | 0.91 | 0.90 | 40 | 1.3 | 3% | 0.93 | 0.55 | 0.54 | 0.95 | 1.7 |
-| 9v9, pitch area, margin 0.3 (old default) | 0.81 | 0.85 | 40 | 1.3 | 14% | 0.93 | 0.55 | 0.54 | 0.95 | 1.7 |
-| 9v9, pitch area, every 2nd frame | 0.91 | 0.86 | 40 | 1.6 | 3% | 0.93 | 0.56 | 0.56 | 0.93 | 2.7 |
-| 9v9, no false ball candidates | 0.91 | 0.91 | 38 | 1.3 | 3% | 1.00 | 0.55 | 0.53 | 1.00 | 4.3 |
-| 9v9, ball never dead | 0.91 | 0.87 | 35 | 1.4 | 3% | 0.95 | 0.56 | 0.56 | 0.98 | 3.3 |
-| 11v11 (105x68 m, 8 m mast), pitch area | 0.79 | 0.83 | 42 | 1.4 | 4% | 0.86 | 0.33 | 0.36 | 0.83 | 9.3 |
+| 9v9, no pitch area | 0.38 | 0.71 | 43 | 1.6 | 57% | 0.93 | 0.55 | 0.54 | 0.95 | 1.7 |
+| 9v9, pitch area | 0.91 | 0.90 | 43 | 1.2 | 3% | 0.93 | 0.55 | 0.54 | 0.95 | 1.7 |
+| 9v9, pitch area, margin 0.3 (old default) | 0.81 | 0.86 | 43 | 1.2 | 14% | 0.93 | 0.55 | 0.54 | 0.95 | 1.7 |
+| 9v9, pitch area, every 2nd frame | 0.91 | 0.87 | 36 | 1.3 | 3% | 0.93 | 0.56 | 0.56 | 0.93 | 2.7 |
+| 9v9, no false ball candidates | 0.91 | 0.90 | 42 | 1.2 | 3% | 1.00 | 0.55 | 0.53 | 1.00 | 4.3 |
+| 9v9, ball never dead | 0.91 | 0.87 | 47 | 1.2 | 3% | 0.95 | 0.56 | 0.56 | 0.98 | 3.3 |
+| 11v11 (105x68 m, 8 m mast), pitch area | 0.79 | 0.83 | 44 | 1.2 | 4% | 0.86 | 0.33 | 0.36 | 0.83 | 9.3 |
 
 Before tuning, 9v9 with the pitch area scored MOTA 0.81, IDF1 0.82, 49 id switches a
 minute, ball recall 0.46 and 79% of the detected ball frames kept; every 2nd frame broke
@@ -175,9 +178,13 @@ the ball path into 13 segments a minute. What changed, each measured on its own:
   IoU: 40 id switches a minute instead of 49, IDF1 0.86 to 0.90. The matching
   thresholds, the lost-track buffer and heavier Kalman measurement noise changed little
   or made it worse.
+- Lost tracks matchable by weak detections and by their last observed box, and kept 2 s
+  instead of 30 frames (0.5 s at 60 fps): little change here, where occlusions are
+  short (1.2 tracks per person instead of 1.3), but on real footage with people
+  standing close together 494 tracks in 100 s became 220 (see "Tracking").
 
 Still open:
-- Identity: 40 switches a minute for 19 people (9 with perfect boxes before the change,
+- Identity: about 43 switches a minute for 19 people (9 with perfect boxes before the change,
   3 after). Box jitter causes most of them; without appearance (shirt colours, team
   assignment) a tracker cannot do much better on crowded, jittery boxes.
 - Ball: the remaining errors are boots and leaves next to the ball (precision 1.00

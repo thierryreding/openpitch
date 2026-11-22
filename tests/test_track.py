@@ -97,9 +97,9 @@ def test_lost_track_is_picked_up_within_the_buffer():
     frames = [[(box(100 + 2 * t, 200), 0.9)] for t in range(10)]
     frames += [[] for _ in range(10)]  # not detected at all
     frames += [[(box(100 + 2 * t, 200), 0.9)] for t in range(20, 30)]
-    ids = _run(ByteTracker(TrackerSpec(buffer=30)), frames)
+    ids = _run(ByteTracker(TrackerSpec(lost_for=1.0), fps=30), frames)
     assert {i for row in ids for i in row} == {1}
-    ids = _run(ByteTracker(TrackerSpec(buffer=5)), frames)
+    ids = _run(ByteTracker(TrackerSpec(lost_for=5 / 30), fps=30), frames)
     assert ids[-1] == [0] or ids[-1][0] > 1  # dropped: a new track
 
 
@@ -290,3 +290,20 @@ def test_a_grown_detection_file_is_tracked_again(tmp_path):
     tracked = Analysis.load(second.output)
     assert tracked.header.params["detections"]["frames"] == 150
     assert len(tracked.frames) == 150
+
+
+def test_the_lost_track_limit_is_in_seconds():
+    # Hidden for 40 frames: 0.67 s at 60 fps (kept with 1 s), 1.33 s at 30 fps (dropped).
+    frames = [[(box(100, 200), 0.9)] for _ in range(10)]
+    frames += [[] for _ in range(40)]
+    frames += [[(box(100, 200), 0.9)] for _ in range(5)]
+    spec = TrackerSpec(lost_for=1.0)
+    assert _run(ByteTracker(spec, fps=60), frames)[-1] == [1]
+    assert _run(ByteTracker(spec, fps=30), frames)[-1] != [1]
+
+
+def test_tracking_uses_the_frame_rate_of_the_video(tmp_path):
+    from openpitch.core.track.run import _fps
+
+    src = _detections_file(tmp_path / "g.mp4.analysis.jsonl")  # pts = frame, 1/30
+    assert _fps(src, Analysis.load(src).header) == 30.0

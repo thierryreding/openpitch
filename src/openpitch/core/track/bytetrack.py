@@ -13,7 +13,7 @@ aspect ratio, height and their velocities). Per frame:
    ``high`` for a while, could only get their track back from a confident detection.
 4. Unmatched confident detections (score >= ``new``) start new tracks, which are
    confirmed after ``confirm`` frames in a row (or at once in the first frame).
-5. Tracks unmatched for longer than ``buffer`` frames are removed.
+5. Tracks unmatched for longer than ``lost_for`` seconds are removed.
 
 Matching is an optimal assignment (Hungarian method, in NumPy: no SciPy) on a buffered
 IoU: both boxes are enlarged by ``iou_buffer`` of their size before the IoU is taken
@@ -25,8 +25,8 @@ last velocity while the player may have stopped. On the synthetic benchmark
 40 per minute and raised IDF1 from 0.86 to 0.90 against greedy plain IoU. Pure NumPy,
 so tracking runs on a coach laptop from a detection file.
 
-Frame gaps (a detection run with a stride) are given as ``dt`` in frames, so motion
-models and the buffer stay in frames of the video.
+Frame gaps (a detection run with a stride) are given as ``dt`` in frames, so the motion
+model stays in frames of the video; ``fps`` turns ``lost_for`` into frames.
 """
 
 from __future__ import annotations
@@ -52,8 +52,11 @@ class TrackerSpec(BaseModel):
     match_iou: float = 0.2
     #: Minimum IoU in the second (low-score) round.
     low_iou: float = 0.5
-    #: Frames a lost track is kept for re-identification by position.
-    buffer: int = 30
+    #: Seconds a lost track is kept for re-identification by position. People standing
+    #: close together hide each other for longer than a player running past someone:
+    #: on real footage before a kick-off, 0.5 s gave 349 tracks for about 42 people in
+    #: 100 s, 2 s gave 220 (docs/design/pipeline.md).
+    lost_for: float = 2.0
     #: Frames in a row a new track must be matched before it gets an id.
     confirm: int = 2
     #: Boxes are enlarged by this share of their width and height for matching.
@@ -224,8 +227,12 @@ def greedy_match(iou: np.ndarray, threshold: float) -> list[tuple[int, int]]:
 class ByteTracker:
     """Online tracker: call ``update`` once per analyzed frame, in order."""
 
-    def __init__(self, spec: TrackerSpec | None = None, first_id: int = 1) -> None:
+    def __init__(
+        self, spec: TrackerSpec | None = None, first_id: int = 1, fps: float = 30.0
+    ) -> None:
         self.spec = spec or TrackerSpec()
+        #: Frames a lost track is kept.
+        self.max_missed = self.spec.lost_for * fps
         self.tracks: list[_Track] = []
         self._next_id = first_id
         self._frames = 0
@@ -293,7 +300,7 @@ class ByteTracker:
             else:
                 t.missed += dt
                 # Tentative tracks die at the first miss; confirmed ones are kept a while.
-                if t.id is not None and t.missed <= spec.buffer:
+                if t.id is not None and t.missed <= self.max_missed:
                     alive.append(t)
         self.tracks = alive
 

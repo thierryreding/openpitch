@@ -129,7 +129,7 @@ def track_analysis(
     started = time.perf_counter()
     ball_ids = _ball_ids(detections, source, ball, pitch, total) if ball is not None else {}
     segments = len({t for ids in ball_ids.values() for t in ids.values()})
-    bt = ByteTracker(tracker, first_id=segments + 1)
+    bt = ByteTracker(tracker, first_id=segments + 1, fps=_fps(detections, source))
     frames = 0
     seen: set[int] = set()
     with AnalysisWriter.open(out, header) as writer:
@@ -207,3 +207,23 @@ def _ball_ids(
         keys[f][0]: {keys[f][1][int(chosen[f])]: int(segment[f]) + 1}
         for f in np.flatnonzero(chosen >= 0)
     }
+
+
+def _fps(detections: Path, header: Header) -> float:
+    """Frames per second of the analyzed video: nominal, else from the first two frames."""
+    from fractions import Fraction
+
+    if header.video.fps_nominal:
+        return float(header.video.fps_nominal)
+    first = None
+    for record in iter_records(detections):
+        if not isinstance(record, Frame):
+            continue
+        if first is None:
+            first = record
+            continue
+        seconds = (record.pts - first.pts) * Fraction(header.video.time_base)
+        if seconds > 0:
+            return float((record.frame - first.frame) / seconds)
+        break
+    return 30.0
