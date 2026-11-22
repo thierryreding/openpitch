@@ -34,8 +34,8 @@ it is done; running it again continues an interrupted run. Studio draws them
   `person` and `ball` (COCO cannot tell players, goalkeepers and referees apart).
 - Decoding runs on its own thread, ahead of the detector, and the tiles of 4 frames go
   to the detector together.
-- Defaults: `yolo26m.pt`, 1280 px network input, confidence 0.25, every frame, tiles
-  of 1280 px with 256 px overlap plus the whole frame.
+- Defaults: `yolo26m.pt`, 1280 px network input, confidence 0.25 (0.05 for the ball,
+  see "Ball"), every frame, tiles of 1280 px with 256 px overlap plus the whole frame.
 
 ## Tracking (stage 1, second part)
 `openpitch track DETECTIONS` (`openpitch.core.track`, a job) links the detections of a

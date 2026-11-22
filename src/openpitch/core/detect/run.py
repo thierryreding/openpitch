@@ -79,6 +79,9 @@ def detect_frames(
             part = raw[i * per_frame : (i + 1) * per_frame]
             full = part[len(grid)] if tiles.full_frame else None
             results.append(merge(part[: len(grid)], grid, width, height, tiles, full))
+    spec = getattr(detector, "spec", None)
+    if spec is not None:
+        results = [spec.keep(det) for det in results]
     if offset != (0, 0):
         results = [det.shifted(*offset) for det in results]
     return results

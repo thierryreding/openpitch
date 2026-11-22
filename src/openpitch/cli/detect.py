@@ -26,7 +26,15 @@ from openpitch.core.detect.tiling import TileSpec
     help="Model weights: a known model name (downloaded to the cache) or a file.",
 )
 @click.option("--imgsz", default=DetectorSpec().imgsz, show_default=True, help="Network size.")
-@click.option("--conf", default=DetectorSpec().conf, show_default=True, help="Min confidence.")
+@click.option(
+    "--conf", default=DetectorSpec().conf, show_default=True, help="Min confidence of people."
+)
+@click.option(
+    "--ball-conf",
+    default=DetectorSpec().class_conf["ball"],
+    show_default=True,
+    help="Min confidence of the ball (low: 'openpitch track' picks the real one).",
+)
 @click.option(
     "--tile",
     "tile_size",
@@ -49,6 +57,7 @@ def detect_cmd(
     weights: str,
     imgsz: int,
     conf: float,
+    ball_conf: float,
     tile_size: int,
     overlap: int,
     stride: int,
@@ -68,7 +77,13 @@ def detect_cmd(
     from openpitch.core.video import load_frame_index
 
     spec = DetectorSpec(
-        backend=backend, weights=weights, imgsz=imgsz, conf=conf, device=device, batch=batch
+        backend=backend,
+        weights=weights,
+        imgsz=imgsz,
+        conf=conf,
+        class_conf={"ball": ball_conf},
+        device=device,
+        batch=batch,
     )
     tiles = TileSpec(size=tile_size, overlap=overlap) if tile_size > 0 else None
     index = load_frame_index(video)

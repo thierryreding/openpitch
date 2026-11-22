@@ -149,3 +149,17 @@ def test_frames_are_decoded_in_the_detectors_channel_order(tmp_path):
     boxes_a = [d.bbox for d in Analysis.load(a.output).frames[0].detections]
     boxes_b = [d.bbox for d in Analysis.load(b.output).frames[0].detections]
     assert boxes_a and boxes_a == boxes_b
+
+
+def test_class_confidence():
+    spec = DetectorSpec(conf=0.25, class_conf={"ball": 0.05})
+    assert spec.min_conf == 0.05
+    det = Detections(
+        np.zeros((4, 4), np.float32),
+        np.array([0.3, 0.1, 0.1, 0.03], np.float32),
+        np.array(["person", "person", "ball", "ball"], dtype=object),
+    )
+    kept = spec.keep(det)
+    assert kept.classes.tolist() == ["person", "ball"]
+    assert kept.scores.tolist() == pytest.approx([0.3, 0.1])
+    assert DetectorSpec(class_conf={}).min_conf == 0.25

@@ -68,12 +68,28 @@ class DetectorSpec(BaseModel):
     imgsz: int = 1280
     #: Minimum confidence kept.
     conf: float = 0.25
+    #: Per-class minimum confidence, overriding ``conf``. The ball is kept down to 0.05:
+    #: a distant ball scores low, and ball selection over time
+    #: (``openpitch.core.track.ball``) sorts out the false candidates.
+    class_conf: dict[str, float] = {"ball": 0.05}
     #: OpenPitch classes to keep (None: everything the model knows).
     classes: tuple[str, ...] | None = ("person", "ball")
     #: "auto" (the first GPU if there is one), "cpu", "cuda:0", ...
     device: str = "auto"
     #: Images per inference call.
     batch: int = 8
+
+    @property
+    def min_conf(self) -> float:
+        """The lowest confidence any class keeps: what the backend has to return."""
+        return min([self.conf, *self.class_conf.values()])
+
+    def keep(self, det: Detections) -> Detections:
+        """``det`` without detections below their class's confidence."""
+        if not self.class_conf or len(det) == 0:
+            return det
+        thresholds = np.array([self.class_conf.get(c, self.conf) for c in det.classes])
+        return det.select(det.scores >= thresholds)
 
 
 class Detector(Protocol):

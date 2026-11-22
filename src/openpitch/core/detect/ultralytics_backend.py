@@ -94,7 +94,7 @@ class UltralyticsDetector:
             results = self.model.predict(
                 chunk,
                 imgsz=self.spec.imgsz,
-                conf=self.spec.conf,
+                conf=self.spec.min_conf,
                 classes=self._ids,
                 device=self.device,
                 quantize=16 if self._half else 32,
