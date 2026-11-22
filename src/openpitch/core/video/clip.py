@@ -238,13 +238,15 @@ def _copy(
                 if packet.pts < k_in:
                     continue  # leading picture of the first keyframe
                 if at_end or packet.pts < k_out:
+                    # Before muxing: mux_video shifts the packet's timestamps.
+                    done = (packet.pts - k_in) / max(1, k_out - k_in)
                     if pending_key is not None:
                         leading.append(packet)
                     else:
                         mux_video(packet)
                         frames += 1
                     if progress is not None:
-                        progress(min(0.999, (packet.pts - k_in) / max(1, k_out - k_in)))
+                        progress(min(0.999, done))
                 elif packet.pts == k_out and packet.is_keyframe:
                     pending_key = packet
             else:

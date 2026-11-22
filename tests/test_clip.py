@@ -166,6 +166,17 @@ def test_interrupted_export_leaves_nothing(with_audio, tmp_path):
     assert list(out.iterdir()) == []
 
 
+def test_progress_of_a_clip_in_the_middle(with_audio, tmp_path):
+    # Progress is measured on the source's timestamps, before muxing shifts them. It is
+    # in presentation order, so B-frames make it step back a little.
+    index = build_frame_index(with_audio)
+    seen = []
+    export_clip(
+        with_audio, tmp_path / "c.mp4", index.pts_of(20), index.pts_of(40), progress=seen.append
+    )
+    assert all(0 <= f <= 1 for f in seen) and max(seen) >= 0.9
+
+
 def test_rejects_bad_outputs_and_ranges(with_audio, tmp_path):
     index = build_frame_index(with_audio)
     with pytest.raises(ValueError, match="extension"):
