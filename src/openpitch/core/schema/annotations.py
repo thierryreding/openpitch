@@ -17,15 +17,15 @@ Not implemented yet: ``view`` and ``review`` records.
 from __future__ import annotations
 
 import datetime as _dt
-import json
 import os
 import uuid
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from openpitch import __version__
+from openpitch.core.schema import userfile
 from openpitch.core.schema.analysis import DEFAULT_VIEW
 from openpitch.core.video.index import FrameIndex
 from openpitch.core.video.provenance import ProvenanceStep
@@ -151,56 +151,30 @@ def parse_record(line: str) -> Header | Event | View | Delete:
     return _RECORD.validate_json(line)
 
 
+FOLDER = "annotations"
+
+
 def annotations_path(video: str | os.PathLike[str]) -> Path:
     """The annotations file next to ``video``, named after it."""
-    video = Path(video)
-    return video.with_name(video.name + SUFFIX)
+    return userfile.beside_path(video, SUFFIX)
 
 
 def fallback_path(content_hash: str) -> Path:
     """The annotations file of a video in the user data directory, by fingerprint: for
     videos whose folder is read-only (camera cards, shared drives, USB sticks)."""
-    from openpitch.core.datadir import data_dir
-
-    scheme, _, digest = content_hash.partition(":")
-    return data_dir() / "annotations" / f"{scheme}-{digest}{SUFFIX}"
+    return userfile.fallback_path(content_hash, SUFFIX, FOLDER)
 
 
 def locate(video: str | os.PathLike[str], content_hash: str) -> Path:
-    """Where to read and write the annotations of ``video``.
-
-    Next to the video when that works (the file travels with the footage), else in the
-    user data directory (``fallback_path``). A copy in the data directory wins: it only
-    exists because the file next to the video could not be written. A read-only file
-    next to the video (shared by another coach) is copied there first.
-    """
-    beside = annotations_path(video)
-    fallback = fallback_path(content_hash)
-    if fallback.exists():
-        return fallback
-    if beside.exists():
-        if os.access(beside, os.W_OK):
-            return beside
-        fallback.parent.mkdir(parents=True, exist_ok=True)
-        tmp = fallback.with_name(f".{fallback.name}.partial")
-        tmp.write_bytes(beside.read_bytes())
-        os.replace(tmp, fallback)
-        return fallback
-    if os.access(beside.parent, os.W_OK):
-        return beside
-    fallback.parent.mkdir(parents=True, exist_ok=True)
-    return fallback
+    """Where to read and write the annotations of ``video``: next to it, else in the user
+    data directory (``openpitch.core.schema.userfile.locate``)."""
+    return userfile.locate(video, content_hash, SUFFIX, FOLDER)
 
 
 def find_annotations(content_hash: str, video: str | os.PathLike[str] | None = None) -> Path | None:
     """The existing annotations file of a video, without creating one: the copy in the
     data directory (it wins, see ``locate``), else the file next to ``video``."""
-    fallback = fallback_path(content_hash)
-    if fallback.exists():
-        return fallback
-    if video is not None and annotations_path(video).exists():
-        return annotations_path(video)
-    return None
+    return userfile.find(content_hash, video, SUFFIX, FOLDER)
 
 
 def pitch_area(content_hash: str, video=None, view_id: str = DEFAULT_VIEW):
@@ -239,7 +213,7 @@ class Annotations:
         self._views = views or {}
         #: Lines that could not be read (a torn last line after a crash).
         self.skipped: list[int] = []
-        self._valid_size: int | None = None
+        self._log = userfile.AppendOnly(path)
 
     @property
     def events(self) -> list[Event]:
@@ -275,13 +249,7 @@ class Annotations:
         return view
 
     def _append(self, record: Event | View | Delete) -> None:
-        with self.path.open("r+b") as f:
-            if self._valid_size is not None:
-                # Only ever cuts an unfinished last line: complete lines stay as written.
-                f.truncate(self._valid_size)
-                self._valid_size = None
-            f.seek(0, os.SEEK_END)
-            f.write(dump_record(record).encode() + b"\n")
+        self._log.append(dump_record(record))
 
     # -- opening ----------------------------------------------------------------------
 
@@ -290,30 +258,17 @@ class Annotations:
         """Read a file. An unreadable *last* line (torn write) is skipped and reported in
         ``skipped``; an unreadable line anywhere else is an error."""
         path = Path(path)
-        raw = path.read_bytes()
-        lines = raw.split(b"\n")
-        torn_tail = not raw.endswith(b"\n")
+        lines = userfile.read(path, parse_record, AnnotationsError)
         header: Header | None = None
         events: dict[str, Event] = {}
         views: dict[str, View] = {}
-        skipped: list[int] = []
-        last = max(i for i, line in enumerate(lines) if line.strip()) if raw.strip() else -1
-        for i, line in enumerate(lines):
-            if not line.strip():
-                continue
-            try:
-                record = parse_record(line.decode())
-            except (ValidationError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-                if i == last and torn_tail:
-                    skipped.append(i + 1)
-                    continue
-                raise AnnotationsError(f"{path}:{i + 1}: {exc}") from exc
+        for number, record in lines:
             if header is None:
                 if not isinstance(record, Header):
                     raise AnnotationsError(f"{path}: the first line is not a header")
                 header = record
             elif isinstance(record, Header):
-                raise AnnotationsError(f"{path}:{i + 1}: a second header")
+                raise AnnotationsError(f"{path}:{number}: a second header")
             elif isinstance(record, Event):
                 events.pop(record.id, None)
                 events[record.id] = record
@@ -330,11 +285,9 @@ class Annotations:
                 f" OpenPitch ({SCHEMA_VERSION})"
             )
         result = cls(path, header, events, views)
-        result.skipped = skipped
-        if torn_tail:
-            # Bytes of a write that never finished: cut on the next append. Loading
-            # itself never writes, so read-only files load fine.
-            result._valid_size = len(raw) - len(lines[-1])
+        result.skipped = lines.skipped
+        # Bytes of a write that never finished are cut on the next append.
+        result._log = userfile.AppendOnly(path, lines.valid_size)
         return result
 
     @classmethod
@@ -358,9 +311,7 @@ class Annotations:
                 )
             return result
         header = Header(video=video, derived_from=derived_from or [])
-        tmp = path.with_name(f".{path.name}.partial")
-        tmp.write_bytes(dump_record(header).encode() + b"\n")
-        os.replace(tmp, path)
+        userfile.create(path, dump_record(header))
         return cls(path, header, {})
 
 

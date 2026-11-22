@@ -1,0 +1,129 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""What the per-video files people write have in common (annotations, labels).
+
+Such a file is user data that cannot be rebuilt, so:
+- **Location** (docs/decisions/0011): next to the video as ``<video file name><suffix>``
+  when that works (the file travels with the footage), else in the user data directory
+  under ``<folder>/<scheme>-<digest><suffix>``, by the video's fingerprint. A copy in the
+  data directory wins: it only exists because the file next to the video could not be
+  written. A read-only file next to the video (from someone else) is copied there first.
+- **Crash safety**: JSONL, append-only, one line per change, written at once. A torn last
+  line (a crash during a write) is skipped on load and cut off by the next append; a
+  damaged line anywhere else is an error. Loading never writes, so read-only files load.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+from pydantic import ValidationError
+
+
+def beside_path(video: str | os.PathLike[str], suffix: str) -> Path:
+    """The file next to ``video``, named after it."""
+    video = Path(video)
+    return video.with_name(video.name + suffix)
+
+
+def fallback_path(content_hash: str, suffix: str, folder: str) -> Path:
+    """The file of a video in the user data directory, by its fingerprint."""
+    from openpitch.core.datadir import data_dir
+
+    scheme, _, digest = content_hash.partition(":")
+    return data_dir() / folder / f"{scheme}-{digest}{suffix}"
+
+
+def locate(video: str | os.PathLike[str], content_hash: str, suffix: str, folder: str) -> Path:
+    """Where to read and write the file of ``video`` (see the module docstring)."""
+    beside = beside_path(video, suffix)
+    fallback = fallback_path(content_hash, suffix, folder)
+    if fallback.exists():
+        return fallback
+    if beside.exists():
+        if os.access(beside, os.W_OK):
+            return beside
+        fallback.parent.mkdir(parents=True, exist_ok=True)
+        tmp = fallback.with_name(f".{fallback.name}.partial")
+        tmp.write_bytes(beside.read_bytes())
+        os.replace(tmp, fallback)
+        return fallback
+    if os.access(beside.parent, os.W_OK):
+        return beside
+    fallback.parent.mkdir(parents=True, exist_ok=True)
+    return fallback
+
+
+def find(
+    content_hash: str, video: str | os.PathLike[str] | None, suffix: str, folder: str
+) -> Path | None:
+    """The existing file of a video, without creating one."""
+    fallback = fallback_path(content_hash, suffix, folder)
+    if fallback.exists():
+        return fallback
+    if video is not None and beside_path(video, suffix).exists():
+        return beside_path(video, suffix)
+    return None
+
+
+class Lines:
+    """The records of a file as read, with what ``AppendOnly`` needs to know."""
+
+    def __init__(self, records: list[tuple[int, Any]], skipped: list[int], valid: int | None):
+        #: (line number, record), the header first.
+        self.records = records
+        #: Line numbers that could not be read (a torn last line).
+        self.skipped = skipped
+        #: The size up to the last complete line if the file ends in a torn line.
+        self.valid_size = valid
+
+    def __iter__(self) -> Iterator[tuple[int, Any]]:
+        return iter(self.records)
+
+
+def read(path: Path, parse: Callable[[str], Any], error: type[Exception]) -> Lines:
+    """Parse every line of ``path``; a torn last line is skipped, others raise ``error``."""
+    raw = path.read_bytes()
+    lines = raw.split(b"\n")
+    torn_tail = not raw.endswith(b"\n")
+    last = max(i for i, line in enumerate(lines) if line.strip()) if raw.strip() else -1
+    records: list[tuple[int, Any]] = []
+    skipped: list[int] = []
+    for i, line in enumerate(lines):
+        if not line.strip():
+            continue
+        try:
+            records.append((i + 1, parse(line.decode())))
+        except (ValidationError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            if i == last and torn_tail:
+                skipped.append(i + 1)
+                continue
+            raise error(f"{path}:{i + 1}: {exc}") from exc
+    return Lines(records, skipped, len(raw) - len(lines[-1]) if torn_tail else None)
+
+
+def create(path: Path, header_line: str) -> None:
+    """Write a new file holding only its header line, atomically."""
+    tmp = path.with_name(f".{path.name}.partial")
+    tmp.write_bytes(header_line.encode() + b"\n")
+    os.replace(tmp, path)
+
+
+class AppendOnly:
+    """Appends lines to a file, first cutting off a torn last line if loading found one."""
+
+    def __init__(self, path: Path, valid_size: int | None = None) -> None:
+        self.path = path
+        self._valid_size = valid_size
+
+    def append(self, line: str) -> None:
+        with self.path.open("r+b") as f:
+            if self._valid_size is not None:
+                # Only ever cuts an unfinished last line: complete lines stay as written.
+                f.truncate(self._valid_size)
+                self._valid_size = None
+            f.seek(0, os.SEEK_END)
+            f.write(line.encode() + b"\n")
