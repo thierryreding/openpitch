@@ -68,6 +68,10 @@ Phase 1 was accepted on 2026-11-08. Phases 2-5 are still proposed.
    `openpitch track` (ByteTrack in NumPy), Studio overlay and both stages as Studio
    jobs, a pitch area drawn in Studio that limits tracking to the pitch, and the ball
    chosen among the detector's candidates (both for static cameras).
+   Measured on synthetic matches with ground truth (`openpitch.core.sim`) and on real
+   footage against labels made in Studio (`openpitch eval`,
+   [0013](../decisions/0013-labels-file-for-ground-truth.md)). Next: training a ball
+   model on those labels.
 3. Pitch model and calibration: manual calibration UI (overlay file), derived pitch
    positions, top-down pitch diagram view. Done ahead of it: camera calibration (lens and
    field of view, `openpitch camera`, a full-screen board in Studio; see
