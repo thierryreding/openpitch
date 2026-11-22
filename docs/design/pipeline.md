@@ -48,7 +48,7 @@ since files are append-only) whose header names the tracker and the detection ru
   no SciPy) on IoU of boxes enlarged by 30% (buffered IoU, after C-BIoU), which holds
   matches through jittery boxes better than greedy plain IoU. Frame gaps from a stride are part of the motion
   model. The ball is chosen separately ("Ball" below).
-- CPU only, about 1000 frames/s: it runs on a coach laptop from a detection file, and
+- CPU only, about 300 to 400 frames/s (synthetic benchmark below): it runs on a coach laptop from a detection file, and
   can be redone with other settings without detecting again. Studio prefers a tracked
   analysis over a detection run and colors boxes by track.
 - On 10 s of real footage: the static Osmo view kept 21 of about 33 people in one track
@@ -134,39 +134,44 @@ still needs real footage.
 
 Scores averaged over 3 seeds of 60 s at 30 frames/s (MOTA and IDF1 over the players and
 the referee; ball recall over frames with the ball in view, "of found" over frames where
-the detector reported the true ball, "in play" without dead balls):
+the detector reported the true ball, "in play" without dead balls), after tuning:
 
 | scenario | MOTA | IDF1 | id switches/min | tracks per person | spectator boxes | ball precision | ball recall | in play | of found | ball segments/min |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 9v9, no pitch area | 0.38 | 0.68 | 49 | 2.2 | 57% | 0.92 | 0.46 | 0.53 | 0.79 | 3.7 |
-| 9v9, pitch area | 0.81 | 0.82 | 49 | 1.8 | 14% | 0.92 | 0.46 | 0.53 | 0.79 | 3.7 |
-| 9v9, pitch area, margin 0.1 | 0.91 | 0.86 | 49 | 1.8 | 3% | 0.92 | 0.46 | 0.53 | 0.79 | 3.7 |
-| 9v9, pitch area, every 2nd frame | 0.80 | 0.79 | 62 | 2.6 | 14% | 0.92 | 0.47 | 0.54 | 0.78 | 13 |
-| 9v9, no false ball candidates | 0.81 | 0.83 | 46 | 1.7 | 14% | 1.00 | 0.45 | 0.52 | 0.82 | 5.7 |
-| 9v9, ball never dead | 0.80 | 0.79 | 52 | 1.9 | 14% | 0.95 | 0.55 | 0.55 | 0.96 | 4.3 |
-| 11v11 (105x68 m, 8 m mast), pitch area | 0.74 | 0.80 | 52 | 1.6 | 9% | 0.86 | 0.33 | 0.36 | 0.83 | 10 |
+| 9v9, no pitch area | 0.38 | 0.70 | 40 | 1.7 | 57% | 0.93 | 0.55 | 0.54 | 0.95 | 1.7 |
+| 9v9, pitch area | 0.91 | 0.90 | 40 | 1.3 | 3% | 0.93 | 0.55 | 0.54 | 0.95 | 1.7 |
+| 9v9, pitch area, margin 0.3 (old default) | 0.81 | 0.85 | 40 | 1.3 | 14% | 0.93 | 0.55 | 0.54 | 0.95 | 1.7 |
+| 9v9, pitch area, every 2nd frame | 0.91 | 0.86 | 40 | 1.6 | 3% | 0.93 | 0.56 | 0.56 | 0.93 | 2.7 |
+| 9v9, no false ball candidates | 0.91 | 0.91 | 38 | 1.3 | 3% | 1.00 | 0.55 | 0.53 | 1.00 | 4.3 |
+| 9v9, ball never dead | 0.91 | 0.87 | 35 | 1.4 | 3% | 0.95 | 0.56 | 0.56 | 0.98 | 3.3 |
+| 11v11 (105x68 m, 8 m mast), pitch area | 0.79 | 0.83 | 42 | 1.4 | 4% | 0.86 | 0.33 | 0.36 | 0.83 | 9.3 |
 
-Findings:
-- The pitch area doubles MOTA (0.38 to 0.81). What remains are spectators standing 2 to
-  4 m behind the far touchline: there the ground is so foreshortened that a few meters
-  of depth are a few pixels, while the margin is 0.3 box heights (about 15 px, several
-  meters of ground). A margin of 0.1 box heights leaves 3% (MOTA 0.91). Cheap fixes: a
-  smaller margin, a margin in meters once the pitch is calibrated, or drawing the far
-  edge of the area right on the line.
-- Identity: about 50 id switches a minute for 19 people, and about 1.8 track ids per
-  person over a minute. With exact boxes (no jitter, no misses) there are 2 switches a
-  minute, so the box noise and the misses cause them, not crossings. Worth tuning the
-  tracker against this benchmark (matching thresholds, the lost-track buffer, the
-  Kalman noise for 4% jitter) before adding appearance features.
-- Ball: precision 0.92 (1.00 without false candidates: the errors are boots and leaves).
-  Recall is bounded by the detector (the ball is reported in about 57% of the frames).
-  Of the frames where it was reported, selection keeps 79%; without dead balls 96%, so
-  most of the loss is the ball lying still, which the static-spot filter drops by
-  design. Restoring a ball that stops where the path ended would recover it.
-- At every 2nd frame the ball path breaks into 3.5 times as many segments: the longest
-  bridged gap (0.27 s) is only 4 frames at 15 frames/s. The gap should scale with the
-  frame interval.
-- 11v11: the smaller, more distant ball lowers recall (0.33) and precision (0.86).
+Before tuning, 9v9 with the pitch area scored MOTA 0.81, IDF1 0.82, 49 id switches a
+minute, ball recall 0.46 and 79% of the detected ball frames kept; every 2nd frame broke
+the ball path into 13 segments a minute. What changed, each measured on its own:
+- Pitch area margin 0.3 to 0.1 box heights. At the far side a box height covers several
+  meters of ground, so 0.3 let in spectators standing 2 to 4 m behind the far line (14%
+  of the tracked boxes, 3% with 0.1). An area drawn right on the lines loses almost no
+  players at 0.1 (MOTA 0.94). A margin in meters needs pitch calibration.
+- Ball gap limit 0.27 s or 8 analyzed frames, whichever is longer: every 2nd frame gives
+  as few segments as every frame.
+- A ball coming to rest is kept (static candidates may continue a path, never start
+  one): 95% of the detected ball frames kept instead of 79%, recall 0.46 to 0.55.
+- Tracks matched by an optimal assignment on buffered IoU instead of greedily on plain
+  IoU: 40 id switches a minute instead of 49, IDF1 0.86 to 0.90. The matching
+  thresholds, the lost-track buffer and heavier Kalman measurement noise changed little
+  or made it worse.
+
+Still open:
+- Identity: 40 switches a minute for 19 people (9 with perfect boxes before the change,
+  3 after). Box jitter causes most of them; without appearance (shirt colours, team
+  assignment) a tracker cannot do much better on crowded, jittery boxes.
+- Ball: the remaining errors are boots and leaves next to the ball (precision 1.00
+  without false candidates); recall is bounded by the detector (the ball is reported in
+  about 57% of the frames). 11v11 is harder: a smaller, more distant ball.
+- Speed: optimal matching halves tracking speed, to about 400 frames/s for the players
+  and 320 with the ball on the development laptop: a half at 30 frames/s in about 3
+  minutes.
 
 ## Resolution
 Detector input is far smaller than 4K, so distant players can shrink below what the

@@ -50,7 +50,7 @@ def scenarios(duration: float) -> list[Scenario]:
     return [
         Scenario("9v9, no pitch area", nine, area=False),
         Scenario("9v9, pitch area", nine),
-        Scenario("9v9, pitch area, margin 0.1", nine, area_margin=0.1),
+        Scenario("9v9, pitch area, margin 0.3 (old default)", nine, area_margin=0.3),
         Scenario("9v9, pitch area, every 2nd frame", nine, stride=2),
         Scenario("9v9, no false ball candidates", nine, noise=clean),
         Scenario("9v9, ball never dead", replace(nine, dead_balls=False)),
