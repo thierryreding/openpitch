@@ -100,26 +100,34 @@ def track_analysis(
         raise AnalysisError(
             f"{detections}: not a detection run (stage {source.params.get('stage')})"
         )
+    # The frames there are now: a detection run may still be writing the file. Both
+    # passes (ball selection, tracking) read exactly these, and the count is part of the
+    # header, so a tracked file of a shorter detection file is tracked again instead of
+    # resumed (its ball path was chosen without the newer frames).
+    total = sum(1 for r in iter_records(detections) if isinstance(r, Frame))
     header = source.model_copy(
         update={
             "models": [*source.models, TRACKER],
             "params": {
                 "stage": "track",
                 "tracker": tracker.model_dump(),
-                "detections": {"file": detections.name, "params": source.params},
+                "detections": {
+                    "file": detections.name,
+                    "params": source.params,
+                    "frames": total,
+                },
                 **({"area": pitch.as_list(), "area_margin": margin} if pitch is not None else {}),
                 **({"ball": ball.model_dump()} if ball is not None else {}),
             },
         }
     )
-    total = sum(1 for r in iter_records(detections) if isinstance(r, Frame))
     out = Path(output) if output is not None else tracked_path(detections)
     existing = read_header(out) if out.exists() else None
     stale = existing is not None and existing.params.get("stage") == "track"
     if stale and not existing.same_run(header):  # type: ignore[union-attr]
         out.unlink()  # other settings: derived data, track again
     started = time.perf_counter()
-    ball_ids = _ball_ids(detections, source, ball, pitch) if ball is not None else {}
+    ball_ids = _ball_ids(detections, source, ball, pitch, total) if ball is not None else {}
     segments = len({t for ids in ball_ids.values() for t in ids.values()})
     bt = ByteTracker(tracker, first_id=segments + 1)
     frames = 0
@@ -132,6 +140,8 @@ def track_analysis(
         for record in records:
             if not isinstance(record, Frame):
                 continue
+            if frames == total:
+                break  # written after tracking started
             dets = record.detections
             dt = 1.0 if previous is None else float(record.frame - previous)
             previous = record.frame
@@ -166,7 +176,9 @@ def track_analysis(
     )
 
 
-def _ball_ids(detections: Path, header: Header, spec: BallSpec, pitch) -> dict[int, dict[int, int]]:
+def _ball_ids(
+    detections: Path, header: Header, spec: BallSpec, pitch, total: int
+) -> dict[int, dict[int, int]]:
     """The chosen ball candidates: frame -> {detection index: track id (segment + 1)}."""
     from fractions import Fraction
 
@@ -177,6 +189,8 @@ def _ball_ids(detections: Path, header: Header, spec: BallSpec, pitch) -> dict[i
     for record in iter_records(detections):
         if not isinstance(record, Frame):
             continue
+        if len(keys) == total:
+            break
         index = [i for i, d in enumerate(record.detections) if d.cls == BALL]
         rows = []
         for i in index:

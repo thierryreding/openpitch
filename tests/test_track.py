@@ -240,3 +240,32 @@ def test_the_ball_gets_its_own_track_ids(tmp_path):
 
     out = CliRunner().invoke(main, ["track", str(src)])
     assert "ball: in 150 frames, 1 segments" in out.output
+
+
+def test_a_grown_detection_file_is_tracked_again(tmp_path):
+    # A detection run still writing: tracking a part, then the whole, must not resume
+    # the part (its ball path was chosen without the later frames).
+    header = Header(video=VIDEO, params={"stage": "detect"})
+    src = tmp_path / "b.mp4.analysis.jsonl"
+
+    def frame(f):
+        return Frame(
+            frame=f,
+            pts=f,
+            detections=[Detection(cls="ball", conf=0.08, bbox=box(20 + 4 * f, 300, 8, 8))],
+        )
+
+    with AnalysisWriter.open(src, header) as w:
+        for f in range(60):
+            w.write(frame(f))
+    first = track_analysis(src)
+    assert first.frames == 60
+    assert Analysis.load(first.output).header.params["detections"]["frames"] == 60
+    with AnalysisWriter.open(src, header) as w:  # resumes: appends
+        for f in range(60, 150):
+            w.write(frame(f))
+    second = track_analysis(src)
+    assert second.frames == 150 and second.ball_frames == 150
+    tracked = Analysis.load(second.output)
+    assert tracked.header.params["detections"]["frames"] == 150
+    assert len(tracked.frames) == 150
