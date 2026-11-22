@@ -7,6 +7,13 @@
 - Build tools that analyze the footage: player positions, homography to a pitch model, etc.
 - Possibly later: live capture from the sideline for near-realtime feedback and half-time
   analysis.
+- Longer term: a starting point for clubs and coaches who want to build their own setup.
+  Commercial sports video systems are often expensive and tie access to your own footage
+  to a subscription. OpenPitch aims to show that consumer cameras, a laptop and open
+  software can do much of the same, with the footage and everything derived from it
+  staying with the people who recorded it. That means local processing without accounts
+  or cloud services, open and documented file formats, ordinary hardware, and docs
+  (setup, camera settings, the camera rig) that others can follow.
 
 ## Scope
 - Sports: football (soccer) first, American football second. The design must allow both,
