@@ -32,3 +32,4 @@ Template:
 | [0008](0008-sampled-content-fingerprint.md) | Sampled content fingerprint identifies video files | accepted |
 | [0009](0009-frame-index-disk-cache.md) | The frame index is cached on disk | accepted |
 | [0010](0010-video-files-carry-provenance.md) | Derived video files carry their provenance | proposed |
+| [0011](0011-annotations-file-location.md) | Where the annotations file lives | accepted |

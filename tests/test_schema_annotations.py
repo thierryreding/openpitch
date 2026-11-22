@@ -1,0 +1,179 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The annotations file (docs/decisions/0005): records, superseding, crash safety."""
+
+import json
+import os
+
+import pytest
+from pydantic import ValidationError
+
+from openpitch.core.schema.annotations import (
+    Annotations,
+    AnnotationsError,
+    Delete,
+    Event,
+    Header,
+    VideoRef,
+    annotations_path,
+    dump_record,
+    open_for_video,
+    parse_record,
+)
+from openpitch.core.video import load_frame_index
+from openpitch.core.video.provenance import ProvenanceStep, SourceRef
+
+VIDEO = VideoRef(content_hash="opfp1:" + "ab" * 32, path_hint="game.mp4", time_base="1/30000")
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        Header(video=VIDEO),
+        Header(
+            video=VIDEO,
+            derived_from=[
+                ProvenanceStep(
+                    op="clip",
+                    source=SourceRef(
+                        content_hash="opfp1:" + "cd" * 32,
+                        file_name="raw.mp4",
+                        width=3840,
+                        height=2160,
+                        time_base="1/1000000",
+                    ),
+                    pts_offset=1234,
+                    created_at="2026-11-22T10:00:00+00:00",
+                    tool="openpitch 0.1",
+                )
+            ],
+        ),
+        Event(pts_start=0, pts_end=3000, title="Corner", tags=["set piece"], note="far post"),
+        Event(event_type="goal", pts=9000, author="coach"),
+        Delete(id="abc"),
+    ],
+)
+def test_record_round_trip(record):
+    line = dump_record(record)
+    assert "\n" not in line
+    assert json.loads(line)["type"] == record.type
+    assert parse_record(line) == record
+
+
+def test_event_time_must_be_a_point_or_a_span():
+    with pytest.raises(ValidationError):
+        Event()
+    with pytest.raises(ValidationError):
+        Event(pts=1, pts_start=0, pts_end=2)
+    with pytest.raises(ValidationError):
+        Event(pts_start=5)
+    with pytest.raises(ValidationError):
+        Event(pts_start=5, pts_end=5)
+    assert Event(pts_start=0, pts_end=1).is_span and not Event(pts=3).is_span
+
+
+def test_put_supersedes_and_delete_hides(tmp_path):
+    path = tmp_path / "game.mp4.annotations.jsonl"
+    a = Annotations.open(path, VIDEO)
+    first = a.put(Event(pts_start=0, pts_end=100))
+    second = a.put(Event(pts_start=200, pts_end=300))
+    a.put(first.model_copy(update={"title": "Kickoff"}))
+    a.delete(second.id)
+
+    lines = path.read_text().splitlines()
+    assert [json.loads(line)["type"] for line in lines] == [
+        "header",
+        "event",
+        "event",
+        "event",
+        "delete",
+    ]
+    again = Annotations.load(path)
+    assert [(e.id, e.title) for e in again.events] == [(first.id, "Kickoff")]
+    assert [(e.id, e.title) for e in a.events] == [(first.id, "Kickoff")]
+    with pytest.raises(KeyError):
+        a.delete(second.id)
+
+
+def test_torn_last_line_is_skipped_and_cut_on_append(tmp_path):
+    path = tmp_path / "a.jsonl"
+    a = Annotations.open(path, VIDEO)
+    kept = a.put(Event(pts_start=0, pts_end=100))
+    with path.open("ab") as f:
+        f.write(b'{"type":"event","pts_sta')  # crash in the middle of a write
+
+    b = Annotations.load(path)
+    assert b.skipped == [3]
+    assert [e.id for e in b.events] == [kept.id]
+    later = b.put(Event(pts_start=500, pts_end=600))
+    c = Annotations.load(path)
+    assert [e.id for e in c.events] == [kept.id, later.id]
+    assert c.skipped == []
+
+
+def test_damaged_line_in_the_middle_is_an_error(tmp_path):
+    path = tmp_path / "a.jsonl"
+    Annotations.open(path, VIDEO).put(Event(pts_start=0, pts_end=100))
+    text = path.read_text().splitlines()
+    path.write_text("\n".join([text[0], "{nonsense", text[1]]) + "\n")
+    with pytest.raises(AnnotationsError, match=":2:"):
+        Annotations.load(path)
+
+
+def test_header_rules(tmp_path):
+    path = tmp_path / "a.jsonl"
+    path.write_text(dump_record(Event(pts=1)) + "\n")
+    with pytest.raises(AnnotationsError, match="not a header"):
+        Annotations.load(path)
+    newer = Header(video=VIDEO).model_copy(update={"schema_version": 99})
+    path.write_text(dump_record(newer) + "\n")
+    with pytest.raises(AnnotationsError, match="newer"):
+        Annotations.load(path)
+
+
+def test_file_of_another_video_is_refused(tmp_path):
+    path = tmp_path / "a.jsonl"
+    Annotations.open(path, VIDEO)
+    other = VIDEO.model_copy(update={"content_hash": "opfp1:" + "00" * 32})
+    with pytest.raises(AnnotationsError, match="another video"):
+        Annotations.open(path, other)
+
+
+def test_open_for_video(videos, tmp_path):
+    src = tmp_path / "game.mp4"
+    src.write_bytes(videos["regular"].read_bytes())
+    index = load_frame_index(src)
+    a = open_for_video(src, index)
+    assert a.path == annotations_path(src) == tmp_path / "game.mp4.annotations.jsonl"
+    assert a.header.video.content_hash == index.content_hash
+    assert a.header.video.time_base == str(index.time_base)
+    assert a.header.video.path_hint == "game.mp4"
+    event = a.put(Event(pts_start=index.pts_of(10), pts_end=index.pts_of(20)))
+    assert [e.id for e in open_for_video(src, index).events] == [event.id]
+
+
+def test_locate_falls_back_for_read_only_folders(tmp_path, monkeypatch):
+    from openpitch.core.schema.annotations import fallback_path, locate
+
+    folder = tmp_path / "card"
+    folder.mkdir()
+    video = folder / "game.mp4"
+    video.touch()
+    h = VIDEO.content_hash
+    assert locate(video, h) == folder / "game.mp4.annotations.jsonl"
+
+    writable = {str(folder): False}
+    real_access = os.access
+    monkeypatch.setattr(
+        "openpitch.core.schema.annotations.os.access",
+        lambda p, mode: writable.get(str(p), real_access(p, mode)),
+    )
+    target = locate(video, h)
+    assert target == fallback_path(h) and target.is_relative_to(tmp_path / "data")
+
+    # A read-only file next to the video (from another coach) is copied, then edited.
+    Annotations.open(folder / "game.mp4.annotations.jsonl", VIDEO).put(Event(pts=5))
+    writable[str(folder / "game.mp4.annotations.jsonl")] = False
+    copy = locate(video, h)
+    assert copy == fallback_path(h)
+    assert copy.read_bytes() == (folder / "game.mp4.annotations.jsonl").read_bytes()
+    assert locate(video, h) == copy  # the copy wins from now on

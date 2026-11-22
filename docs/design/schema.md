@@ -77,6 +77,14 @@ computes them on load (or per displayed frame) from the image-space foot point a
 (overlay manual calibration wins over analysis calibration). Can be added back as an optional cache later if needed.
 
 ## Annotations file (per video, human-authored), PROPOSED
+Implemented so far (`openpitch.core.schema.annotations`, `schema_version` 0): `header`
+(with `video: {content_hash, path_hint, time_base}`), `event` and `delete`; `view` and
+`review` are still to come. The file is
+`<video file name>.annotations.jsonl` next to the video, or in the user data directory
+for videos in read-only folders ([0011](../decisions/0011-annotations-file-location.md)).
+A torn last line (a crash during a write) is skipped on load and cut off by the next
+append; a damaged line anywhere else is an error.
+
 Coach annotations (goals, corners, notes) and clips. Tied to a *video*, not to a view or analysis, so it
 works on a laptop that has no analysis JSONL at all. Same conventions: JSONL, `type`-discriminated pydantic
 union, append-only. Small files that coaches can send around.
