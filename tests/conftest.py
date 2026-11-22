@@ -35,8 +35,9 @@ SPECS: dict[str, VideoSpec] = {
 
 @pytest.fixture(autouse=True)
 def _isolated_cache(tmp_path, monkeypatch):
-    """Never touch the user's real cache directory."""
+    """Never touch the user's real cache directory or config file."""
     monkeypatch.setenv("OPENPITCH_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("OPENPITCH_CONFIG", str(tmp_path / "config" / "config.toml"))
 
 
 @pytest.fixture(scope="session")

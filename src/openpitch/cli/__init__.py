@@ -9,6 +9,7 @@ from openpitch.cli.camera import camera_cmd
 from openpitch.cli.clip import clip_cmd
 from openpitch.cli.probe import probe_cmd
 from openpitch.cli.recode import recode_cmd
+from openpitch.cli.upload import upload_cmd
 
 
 @click.group()
@@ -22,3 +23,4 @@ main.add_command(bench_decode_cmd)
 main.add_command(recode_cmd)
 main.add_command(clip_cmd)
 main.add_command(camera_cmd)
+main.add_command(upload_cmd)
