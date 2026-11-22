@@ -51,8 +51,11 @@ class BallSpec(BaseModel):
     static_radius: float = 0.7
     #: Fastest plausible ball, in ball sizes per second (100 is about 22 m/s).
     max_speed: float = 105.0
-    #: Longest gap (seconds) a segment bridges.
+    #: Longest gap a segment bridges: this many seconds, or ``max_gap_frames`` analyzed
+    #: frames if that is longer (a run with a stride misses the ball for as many frames
+    #: as one without, but they are further apart).
     max_gap: float = 0.27
+    max_gap_frames: int = 8
     #: Scores below this count against a candidate.
     min_conf: float = 0.05
     link: float = 0.15
@@ -139,6 +142,7 @@ def select_ball(
         usable.append(np.flatnonzero(ok))
 
     step = float(np.median(np.diff(times))) if n > 1 else 0.0
+    max_gap = max(spec.max_gap, spec.max_gap_frames * step)
     best: list[np.ndarray] = []
     back: list[list[tuple[int, int] | None]] = []
     ever, ever_at = 0.0, None  # best total of a path ending before this frame
@@ -151,7 +155,7 @@ def select_ball(
         if len(idx):
             emit = pts[:, CONF] - spec.min_conf
             score = ever - spec.restart + emit
-            recent = [u for u in recent if times[i] - times[u] <= spec.max_gap + 1e-9]
+            recent = [u for u in recent if times[i] - times[u] <= max_gap + 1e-9]
             for u in recent:
                 prev = candidates[u][usable[u]]
                 dt = times[i] - times[u]
@@ -188,7 +192,7 @@ def select_ball(
     frames = np.flatnonzero(chosen >= 0)
     groups: list[list[int]] = []
     for i in frames:
-        if groups and times[i] - times[groups[-1][-1]] <= spec.max_gap + 1e-9:
+        if groups and times[i] - times[groups[-1][-1]] <= max_gap + 1e-9:
             groups[-1].append(int(i))
         else:
             groups.append([int(i)])

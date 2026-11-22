@@ -84,3 +84,19 @@ def test_pitch_area_allows_a_ball_in_the_air_but_not_below_or_beside():
 def test_no_candidates():
     chosen, segment = select_ball(np.arange(3) / FPS, [np.zeros((0, 4))] * 3)
     assert (chosen == -1).all() and (segment == -1).all()
+
+
+def test_the_gap_limit_follows_the_frame_interval():
+    # Every 3rd frame of 30 fps (0.1 s apart): the ball missed for 5 analyzed frames
+    # (0.6 s) is still one segment, as it would be at every frame.
+    times = np.arange(120) * 0.1
+    candidates = []
+    for i in range(120):
+        seen = not (50 <= i < 55)
+        row = [(100 + 30.0 * i, 500, 0.1, 12.0)] if seen else []
+        candidates.append(np.array(row).reshape(-1, 4))
+    chosen, segment = select_ball(times, candidates)
+    assert (chosen[:50] == 0).all() and (chosen[55:] == 0).all()
+    assert set(segment[chosen >= 0]) == {0}
+    _, segment = select_ball(times, candidates, BallSpec(max_gap_frames=2))
+    assert segment.max() == 1

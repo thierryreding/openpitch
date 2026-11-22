@@ -98,7 +98,7 @@ real ball among them (`openpitch.core.track.ball`).
   hats in front of the camera and the lights beyond the fence.
 - One path: dynamic programming over the frames picks at most one candidate per frame.
   Linking to a candidate a ball could have reached (up to 105 ball sizes per second,
-  about 22 m/s, within 0.27 s) earns a bonus, gaps cost per second, and starting a new
+  about 22 m/s, within 0.27 s or 8 analyzed frames, whichever is longer) earns a bonus, gaps cost per second, and starting a new
   segment costs more than an isolated false candidate earns. Segments shorter than 6
   detections are dropped. All in seconds and ball sizes, so it holds for any resolution
   and frame rate.
