@@ -446,3 +446,61 @@ def test_people_off_the_pitch_are_hidden_and_not_tracked(app, window):
     window.seek(6)
     _until(app, lambda: window.shown == 6)
     assert [d.cls for d in window.view.detections] == ["person"]
+
+
+def test_label_the_ball(app, window):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    from openpitch.core.schema.analysis import (
+        AnalysisVideo,
+        AnalysisWriter,
+        Detection,
+        Frame,
+        Header,
+        default_analysis_path,
+    )
+    from openpitch.core.schema.labels import Labels
+
+    index = window.video.index
+    video = AnalysisVideo(
+        content_hash=index.content_hash, width=64, height=48, time_base="1/30", frame_count=90
+    )
+    path = default_analysis_path(window.video.path, index.content_hash)
+    header = Header(video=video, params={"stage": "track", "ball": {}})
+    with AnalysisWriter.open(path, header) as w:
+        for f in range(90):
+            ball = Detection(cls="ball", conf=0.1, bbox=(30, 20, 34, 24), track_id=1)
+            w.write(Frame(frame=f, pts=index.pts_of(f), detections=[ball]))
+    window.loader.load(path)
+    _until(app, lambda: window.overlay is not None)
+
+    window.label_action.trigger()
+    assert window.labeler is not None and window.view.labeling
+    assert not window.area_action.isEnabled()
+    step = window.labeler.step
+    _until(app, lambda: window.shown == 0)
+    window.view.grab()
+    pos = window.view.to_widget(33, 21).toPoint()  # near the candidate: snaps to it
+    QTest.mouseClick(window.view, Qt.MouseButton.LeftButton, pos=pos)
+    app.processEvents()
+    assert window.current == step
+    QTest.keyClick(window, Qt.Key.Key_N)  # no ball in this frame
+    assert window.current == 2 * step
+    QTest.keyClick(window, Qt.Key.Key_Return)  # accept the chosen ball
+    assert window.current == 3 * step
+
+    labels = Labels.load(window.labeler.labels.path)
+    assert labels.done_frames("ball") == [0, step, 2 * step]
+    assert [b.bbox for b in labels.at(0, "ball")] == [(30, 20, 34, 24)]
+    assert labels.at(step, "ball") == []
+
+    window.seek(0)
+    _until(app, lambda: window.shown == 0)
+    assert window.view.ball_label == (30, 20, 34, 24)
+    window.view.grab()  # paints the label
+    window.delete_clips()  # Backspace while labeling: clears the frame, never a clip
+    assert window.view.ball_label is None and "not labeled" in window.view.label_caption
+    window.cancel_mark()  # Esc ends labeling
+    assert window.labeler is None and not window.view.labeling
+    assert Labels.load(labels.path).done_frames("ball") == [step, 2 * step]

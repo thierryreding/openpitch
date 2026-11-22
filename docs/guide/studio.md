@@ -139,6 +139,26 @@ uv run openpitch detect game.mp4 --help
 uv run openpitch track game.mp4.analysis.jsonl
 ```
 
+### Label the ball
+Labels are the ground truth that tell how well detection and ball selection work on
+your footage (and, later, what a model trains on). Analysis > Label the ball (**B**):
+- **Click the ball.** Studio saves it and moves on half a second. A click near one of
+  the detector's ball boxes takes that box exactly.
+- **N** if there is no ball in the picture (out of play, hidden).
+- **Enter** accepts the ball Studio chose (after Track players), if it is right.
+- **Backspace** clears the frame, **Esc** or **B** ends.
+
+A few hundred frames, spread over different parts of the game, are enough to measure.
+Labels are saved in `game.mp4.labels.jsonl` next to the video (or in the data folder).
+They hold positions only, no pictures. Then, on the command line:
+
+```sh
+uv run openpitch eval game.mp4.tracks.analysis.jsonl
+```
+
+prints how often the detector found the ball and how often the chosen ball was right.
+
 ## Privacy
 Footage of youth teams shows minors. Analysis files hold the positions of every person
 in the video, and annotations may name players: share them like the footage itself.
+The same goes for labels.

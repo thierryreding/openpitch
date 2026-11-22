@@ -216,6 +216,12 @@ class Labels:
         self._done[frame] = done
         return done
 
+    def undo_done(self, frame: int, pts: int, cls: str) -> None:
+        """``cls`` is no longer fully labeled in ``frame``."""
+        done = self._done.get(frame)
+        if done is not None and cls in done.classes:
+            self.mark_done(frame, pts, [c for c in done.classes if c != cls])
+
     def set_ball(
         self, frame: int, pts: int, bbox: tuple[float, float, float, float] | None, **kw
     ) -> Label | None:

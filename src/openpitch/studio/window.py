@@ -60,6 +60,7 @@ from openpitch.core.video import FrameIndex, plan_clip, snap_frames
 from openpitch.core.video.clip import ClipRequest, export_clips, unique_outputs
 from openpitch.core.video.proxy import camera_original, make_proxy
 from openpitch.studio.frames import FrameServer, OpenedVideo, Shown
+from openpitch.studio.labeling import BallLabeler
 from openpitch.studio.overlay import AnalysisLoader, Overlay
 from openpitch.studio.timeline import ClipMark, Timeline, format_time
 
@@ -95,6 +96,9 @@ class VideoView(QWidget):
 
     #: (x, y) in source pixels.
     areaClicked = Signal(float, float)
+    #: (x, y) in source pixels: a click while labeling the ball.
+    labelClicked = Signal(float, float)
+    LABEL_COLOR = "#40ff40"
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -109,6 +113,10 @@ class VideoView(QWidget):
         #: The pitch area in source pixels, and the one being drawn.
         self.area: list[tuple[float, float]] | None = None
         self.area_draft: list[tuple[float, float]] | None = None
+        #: While labeling the ball: the label of the frame on screen and a caption.
+        self.labeling = False
+        self.ball_label: tuple[float, float, float, float] | None = None
+        self.label_caption = ""
         self._target: QRectF | None = None
         self._hover: QPointF | None = None
         self.setMouseTracking(True)
@@ -149,6 +157,11 @@ class VideoView(QWidget):
         return (first - pos).manhattanLength() <= self.CLOSE_DISTANCE
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
+        if self.labeling and event.button() == Qt.MouseButton.LeftButton:
+            point = self.to_source(event.position())
+            if point is not None:
+                self.labelClicked.emit(*point)
+            return
         if self.area_draft is not None and event.button() == Qt.MouseButton.LeftButton:
             pos = event.position()
             if self.closes_area(pos):
@@ -185,6 +198,30 @@ class VideoView(QWidget):
             self._paint_detections(p, target)
         if self.source_size is not None and (self.area or self.area_draft is not None):
             self._paint_area(p)
+        if self.labeling and self.source_size is not None:
+            self._paint_label(p, target)
+
+    def _paint_label(self, p: QPainter, target: QRectF) -> None:
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        color = QColor(self.LABEL_COLOR)
+        if self.ball_label is not None:
+            x1, y1, x2, y2 = self.ball_label
+            a, b = self.to_widget(x1, y1), self.to_widget(x2, y2)
+            center = (a + b) / 2
+            radius = max(6.0, (b.x() - a.x()) / 2 + 3)
+            p.setPen(QPen(color, 2.0))
+            p.drawEllipse(center, radius, radius)
+        if self.label_caption:
+            metrics = p.fontMetrics()
+            box = QRectF(
+                target.left() + 6,
+                target.top() + 6,
+                metrics.horizontalAdvance(self.label_caption) + 12,
+                metrics.height() + 6,
+            )
+            p.fillRect(box, QColor(0, 0, 0, 160))
+            p.setPen(color)
+            p.drawText(box, Qt.AlignmentFlag.AlignCenter, self.label_caption)
 
     def _paint_area(self, p: QPainter) -> None:
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -331,6 +368,8 @@ class MainWindow(QMainWindow):
 
         self.view = VideoView()
         self.view.areaClicked.connect(self._area_clicked)
+        self.view.labelClicked.connect(self._label_clicked)
+        self.labeler: BallLabeler | None = None
         self._pitch: PitchArea | None = None
         self.timeline = Timeline()
         self.timeline.scrubbed.connect(self._scrubbed)
@@ -457,6 +496,15 @@ class MainWindow(QMainWindow):
             analysis, "Finish pitch area", ["Return", "Enter"], self.finish_area
         )
         self.clear_area_action = self._action(analysis, "Clear pitch area", None, self.clear_area)
+        analysis.addSeparator()
+        self.label_action = self._action(analysis, "&Label the ball", "B", self.toggle_labeling)
+        self.label_action.setCheckable(True)
+        self.no_ball_action = self._action(
+            analysis, "No ball in this frame", "N", self.label_no_ball
+        )
+        self.accept_ball_action = self._action(
+            analysis, "Accept the chosen ball", ["Return", "Enter"], self.accept_ball
+        )
         analysis.setToolTipsVisible(True)
 
         view = bar.addMenu("&View")
@@ -491,7 +539,14 @@ class MainWindow(QMainWindow):
         self.detect_action.setEnabled(has_video and not busy and not self.detect_reason)
         self.track_action.setEnabled(has_video and not busy and self._detections_file() is not None)
         drawing = self.drawing_area
-        self.area_action.setEnabled(has_video and self.annotations is not None and not drawing)
+        labeling = self.labeler is not None
+        self.label_action.setEnabled(has_video and not drawing)
+        self.label_action.setChecked(labeling)
+        self.no_ball_action.setEnabled(labeling)
+        self.accept_ball_action.setEnabled(labeling)
+        self.area_action.setEnabled(
+            has_video and self.annotations is not None and not drawing and not labeling
+        )
         self.finish_area_action.setEnabled(drawing and len(self.view.area_draft or []) >= 3)
         self.clear_area_action.setEnabled(has_video and not drawing and bool(self.view.area))
 
@@ -518,6 +573,7 @@ class MainWindow(QMainWindow):
         self.view.set_detections([])
         self.view.area_draft = None
         self._set_area(None)
+        self._stop_labeling()
         self._exact_for = None
         self.exact_timer.stop()
         self._show_saved_location()
@@ -603,6 +659,7 @@ class MainWindow(QMainWindow):
             detections = [d for d, o in zip(detections, off, strict=True) if not o]
             off = [False] * len(detections)
         self.view.set_detections(detections, off)
+        self._update_label_view()
 
     def _ball_shown(self, detections: list[Detection]) -> list[Detection]:
         """Detection runs keep weak ball candidates for ball selection (dozens a frame);
@@ -626,6 +683,114 @@ class MainWindow(QMainWindow):
         for i, inside in zip(people, on, strict=True):
             off[i] = not inside
         return off
+
+    # -- ball labels ------------------------------------------------------------------
+
+    def toggle_labeling(self) -> None:
+        """Label the ball (docs/decisions/0013): click it, N if there is none, Enter to
+        accept the chosen ball; each moves on half a second. Backspace clears the frame,
+        Esc or B ends."""
+        if self.labeler is not None:
+            self._stop_labeling()
+            return
+        video = self.video
+        if video is None:
+            return
+        from openpitch.core.schema.labels import LabelsError, open_for_video
+
+        try:
+            labels = open_for_video(video.path, video.index)
+        except (LabelsError, OSError) as exc:
+            QMessageBox.warning(self, "Labels cannot be saved", str(exc))
+            self._update_enabled()
+            return
+        fps = float(video.info.fps_avg) if video.info.fps_avg else 30.0
+        self.labeler = BallLabeler(labels, video.info.height, fps)
+        self.view.labeling = True
+        self.view.setCursor(Qt.CursorShape.CrossCursor)
+        self.statusBar().showMessage(
+            "Labeling the ball: click it, N if there is none, Enter accepts the chosen ball;"
+            " Backspace clears the frame, Esc ends."
+            f" {self.labeler.done} frames labeled, in {labels.path.name}"
+        )
+        self._update_enabled()
+        self._update_label_view()
+
+    def _stop_labeling(self) -> None:
+        if self.labeler is None:
+            return
+        done = self.labeler.done
+        self.labeler = None
+        self.view.labeling = False
+        self.view.ball_label = None
+        self.view.label_caption = ""
+        self.view.unsetCursor()
+        self.view.update()
+        self.statusBar().showMessage(f"Ball labeled in {done} frames")
+        self._update_enabled()
+
+    def _update_label_view(self) -> None:
+        if self.labeler is None:
+            return
+        frame = self.current
+        label = self.labeler.ball(frame)
+        self.view.ball_label = label.bbox if label is not None else None
+        if label is not None:
+            state = "ball labeled"
+        elif self.labeler.is_done(frame):
+            state = "no ball"
+        else:
+            state = "not labeled"
+        self.view.label_caption = f"{state} · {self.labeler.done} frames labeled"
+        self.view.update()
+
+    def _analyzed(self, frame: int) -> list[Detection]:
+        """The detections of exactly this frame (no stride fill-in), if analyzed."""
+        if self.overlay is None:
+            return []
+        record = self.overlay.analysis.frames.get(frame)
+        return record.detections if record is not None else []
+
+    def _pts(self, frame: int) -> int:
+        assert self.video is not None
+        return self.video.index.pts_of(frame)
+
+    def _label_step(self) -> None:
+        assert self.labeler is not None
+        self._update_label_view()
+        nxt = self.current + self.labeler.step
+        if nxt < self._frames():
+            self.seek(nxt)
+
+    def _label_clicked(self, x: float, y: float) -> None:
+        if self.labeler is None or self.video is None:
+            return
+        frame = self.current
+        self.labeler.click(frame, self._pts(frame), x, y, self._analyzed(frame))
+        self._label_step()
+
+    def label_no_ball(self) -> None:
+        if self.labeler is None or self.video is None:
+            return
+        self.labeler.no_ball(self.current, self._pts(self.current))
+        self._label_step()
+
+    def accept_ball(self) -> None:
+        if self.labeler is None or self.video is None:
+            return
+        frame = self.current
+        chosen = [d for d in self._analyzed(frame) if d.cls == "ball" and d.track_id is not None]
+        if not chosen:
+            self.statusBar().showMessage("No chosen ball in this frame: click the ball or N")
+            return
+        self.labeler.accept(frame, self._pts(frame), chosen[0])
+        self._label_step()
+
+    def clear_ball_label(self) -> None:
+        if self.labeler is None or self.video is None:
+            return
+        self.labeler.clear(self.current, self._pts(self.current))
+        self._update_label_view()
 
     # -- pitch area -------------------------------------------------------------------
 
@@ -991,6 +1156,9 @@ class MainWindow(QMainWindow):
         return event
 
     def cancel_mark(self) -> None:
+        if self.labeler is not None:
+            self._stop_labeling()
+            return
         if self.drawing_area:
             self.cancel_area()
             return
@@ -1002,6 +1170,9 @@ class MainWindow(QMainWindow):
         self._update_time_label()
 
     def delete_clips(self) -> None:
+        if self.labeler is not None:
+            self.clear_ball_label()
+            return
         if self.drawing_area:
             self.remove_area_point()
             return

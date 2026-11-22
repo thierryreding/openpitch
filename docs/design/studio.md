@@ -107,6 +107,17 @@ draws them faint and dotted instead. Track players passes the area to the tracke
 Since the area is in image coordinates, it is only right for a camera that does not
 move.
 
+## Labeling the ball
+Analysis > Label the ball writes ground truth to the labels file
+([0013](../decisions/0013-labels-file-for-ground-truth.md)); the logic is in
+`openpitch.studio.labeling`, without Qt. A click labels the ball and moves on half a
+second; N marks the frame as having no ball; Enter takes the chosen ball of a tracked
+analysis. A click within 1.5 sizes of a ball candidate of exactly that frame (also the
+weak ones that are not drawn) takes the candidate's box: it is exact at full resolution,
+while the click lands on the scaled preview. Elsewhere the label is a box of the last
+labeled size around the click. While labeling, Backspace clears the frame and Esc ends
+(they act on the labels, not on clips), and the pitch area cannot be edited.
+
 ## Jobs
 Export, proxy generation, detection and tracking run as jobs in a worker process
 (`openpitch.core.jobs`, [architecture.md](architecture.md)). Progress and Cancel are in
