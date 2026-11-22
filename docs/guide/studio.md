@@ -1,0 +1,122 @@
+# Using OpenPitch Studio
+
+Studio is the desktop app: play footage, mark clips, export them for other coaches, and
+look at player detections. This guide is for users; how it works inside is in
+[design/studio.md](../design/studio.md).
+
+## Install and start
+From a checkout of the repository, with [uv](https://docs.astral.sh/uv/):
+
+```sh
+uv sync --extra studio                          # Studio only
+uv sync --extra studio --extra cv --extra gpu   # also detection (needs an NVIDIA GPU)
+uv run openpitch-studio                          # start Studio
+uv run openpitch-studio path/to/game.mp4         # start Studio and open a video
+```
+
+`uv sync` installs exactly the extras you name and removes the others, so always list
+all you need. `--software-decode` turns off hardware decoding, in case a GPU driver
+misbehaves.
+
+Installers for Windows and macOS are still to come.
+
+## Open a video
+File > Open (Ctrl+O), or drop a file on the window. The first time a video is opened,
+Studio reads it once to build an index of its frames: about 20 s for a 17 GB file on a
+USB disk, and well under a second on every later open.
+
+The status bar shows the format, the frame rate and how the video is decoded.
+
+**Proxies.** 4K footage, especially 4K60 HEVC, may not play smoothly. Studio then plays
+a small copy, a *proxy*, and still shows the exact frame of the original once you stop.
+- DJI cameras write one next to every recording (`.LRF`), and Studio uses it
+  automatically. Opening the `.LRF` itself opens the `.MP4` next to it, so clips always
+  belong to the original recording.
+- For other cameras: File > Make proxy, or `openpitch proxy VIDEO...` on the command
+  line (it is stored in OpenPitch's cache, not next to the video). When playback cannot
+  keep up, the status bar suggests making one.
+- View > Preview from proxy switches it off.
+
+Clips are always exported from the original, at full quality.
+
+## Play and move around
+
+| Key | |
+|---|---|
+| Space | play / pause |
+| Left / Right | one frame back / forward |
+| Shift+Left / Shift+Right | previous / next keyframe |
+| Ctrl+Left / Ctrl+Right | 10 s back / forward |
+| Home / End | start / end of the video |
+| click or drag in the timeline | go there |
+| mouse wheel over the timeline | zoom in and out around the pointer |
+| Shift+wheel | scroll the timeline sideways |
+| + / - / 0 | zoom in / out / whole video |
+
+When the decoder cannot keep up, playback slows down instead of skipping, and the
+frame label says when the picture shows the proxy.
+
+## Mark clips
+1. Go to where the clip should start and press **I** (In).
+2. Go to where it should end and press **O** (Out). The clip appears in the list on the
+   right and on the timeline.
+
+I and O always start a new clip. To change a clip, select it (click it in the list or
+on the timeline), then:
+- **Shift+I** / **Shift+O** move its In / Out to the current position, or
+- drag its edge on the timeline.
+
+Double-click a title in the list to rename the clip. **Delete** (or Backspace) deletes
+the selected clips, **Esc** cancels a pending In and deselects.
+
+**Why two ranges?** Clips are exported without re-encoding (fast and lossless), and
+such a cut can only start and end at a *keyframe*, which cameras write every 0.5 to 2
+seconds. So the export may start a little before your In and end a little after your
+Out. The timeline shows this exported range around the marked one, and the list's
+"Exported" column gives its times.
+
+**Where clips are saved.** Clips are saved as you go, in a small file next to the
+video: `game.mp4.annotations.jsonl`. Copy it along with the video and the clips come
+too. If the video's folder cannot be written (a camera card, a read-only or shared
+drive), clips are saved in OpenPitch's data folder instead, and the status bar keeps a
+warning: hover over it to see where the file is.
+
+## Export clips
+File > Export clips (Ctrl+E) exports the selected clips, or all of them if none is
+selected. Choose the folder to export to; Studio suggests the last folder you
+exported to. Files are named after the video and their times, for example
+`game_001230-001315.mp4` for 12:30 to 13:15, and existing files are never
+overwritten.
+
+Progress and a Cancel button are in the status bar, and Studio stays usable while it
+runs. Cancelling keeps the clips that are already finished.
+
+## Player detection
+This needs the `gpu` extra and an NVIDIA GPU (other machines open existing analyses
+only).
+
+- **Analysis > Detect players** runs the detector over the whole video and draws boxes
+  around the people it finds. It writes `game.mp4.analysis.jsonl` next to the video (or
+  in the data folder). On a laptop RTX 3080 it keeps up with 4K at 30 frames/s and takes
+  about 2.5 times the length of 4K at 60 frames/s. Cancelling and starting again
+  continues where it stopped.
+- **Analysis > Track players** links the boxes into tracks, so each player keeps a
+  number and a color while they stay in view. It runs on any computer and takes
+  seconds. It writes `game.mp4.tracks.analysis.jsonl`.
+- **D** shows or hides the boxes. File > Open analysis (Ctrl+Shift+O) opens another
+  analysis file of the same video. Studio opens the best one automatically.
+
+The detector has no idea what a football pitch is yet: it also finds spectators,
+coaches and parents, and its "ball" boxes are often leaves or floodlight reflections.
+On cameras that pan, tracks break whenever the camera moves.
+
+The command line has more settings, e.g. tiled detection for distant players:
+
+```sh
+uv run openpitch detect game.mp4 --help
+uv run openpitch track game.mp4.analysis.jsonl
+```
+
+## Privacy
+Footage of youth teams shows minors. Analysis files hold the positions of every person
+in the video, and annotations may name players: share them like the footage itself.
