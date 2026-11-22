@@ -13,6 +13,7 @@ Status: early scaffolding, no features yet. See [docs/](docs/) for the design an
 uv sync                      # core + cli
 uv sync --extra studio       # + PySide6 Studio
 uv sync --extra gpu          # + inference stack (CUDA)
+uv sync --all-extras         # everything (studio, cv, gpu)
 uv run pytest
 uv run ruff check && uv run ruff format --check
 ```

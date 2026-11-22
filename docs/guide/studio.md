@@ -9,13 +9,13 @@ From a checkout of the repository, with [uv](https://docs.astral.sh/uv/):
 
 ```sh
 uv sync --extra studio                          # Studio only
-uv sync --extra studio --extra cv --extra gpu   # also detection (needs an NVIDIA GPU)
+uv sync --all-extras                            # also detection (needs an NVIDIA GPU)
 uv run openpitch-studio                          # start Studio
 uv run openpitch-studio path/to/game.mp4         # start Studio and open a video
 ```
 
 `uv sync` installs exactly the extras you name and removes the others, so always list
-all you need. `--software-decode` turns off hardware decoding, in case a GPU driver
+all you need (`--all-extras` installs every one; the `gpu` extra is several GB). `--software-decode` turns off hardware decoding, in case a GPU driver
 misbehaves.
 
 Installers for Windows and macOS are still to come.

@@ -20,7 +20,7 @@ imported lazily.
 
 ## Commands
 ```sh
-uv sync                    # add --extra studio and/or --extra gpu as needed
+uv sync                    # add --extra studio/cv/gpu as needed, or --all-extras
 uv run pytest              # gpu tests are deselected; run them with -m gpu
 uv run ruff check --fix
 uv run ruff format
