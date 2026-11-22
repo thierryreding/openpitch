@@ -254,28 +254,44 @@ def test_detections_overlay(app, videos, tmp_path):
         w.close()
 
 
-def test_detect_from_studio(app, window):
+def test_detect_from_studio_then_tracks(app, window):
     from openpitch.core.detect import DetectorSpec
 
     window.detect_reason = None  # the fake backend works everywhere
-    window.detect_options = {"tiles": None, "detector": DetectorSpec(backend="detect_fake:whole")}
+    window.detect_options = {"detector": DetectorSpec(backend="detect_fake:whole")}
+    assert window.detection_settings()["tiles"] is None
     job = window.detect()
     assert window.progress.isVisibleTo(window) and window.cancel_button.isVisibleTo(window)
-    _until(app, lambda: window.job is None, timeout=120)
+    _until(app, lambda: job.finished, timeout=120)
     assert job.outcome.kind == "done", job.outcome
+    # Tracking follows on its own, and its result is shown.
+    _until(
+        app,
+        lambda: (
+            window.job is None
+            and window.overlay is not None
+            and window.overlay.analysis.header.params["stage"] == "track"
+        ),
+        timeout=120,
+    )
     assert not window.progress.isVisibleTo(window)
-    _until(app, lambda: window.overlay is not None)
     assert len(window.overlay.frames) == 90
-
-    assert window.track_action.isEnabled()
-    job = window.track()
-    _until(app, lambda: window.job is None, timeout=120)
-    assert job.outcome.kind == "done", job.outcome
-    _until(app, lambda: window.overlay.analysis.header.params["stage"] == "track")
+    assert "ball" in window.overlay.analysis.header.params
     assert window.track_action.isEnabled()  # again from its detection run (pitch area)
     window.seek(10)
     _until(app, lambda: window.shown == 10)
     assert [d.track_id for d in window.view.detections] == [1]
+
+    # Tiles, every 2nd frame: another file, the whole-frame run stays.
+    window.tiles_action.trigger()
+    window.stride2_action.trigger()
+    settings = window.detection_settings()
+    assert settings["tiles"] is not None and settings["stride"] == 2
+    job = window.detect()
+    _until(app, lambda: job.finished, timeout=120)
+    assert job.outcome.kind == "done", job.outcome
+    assert job.outcome.value.output.endswith(".tiles-s2.analysis.jsonl")
+    _until(app, lambda: window.job is None, timeout=120)
 
 
 def test_detection_capability_check():

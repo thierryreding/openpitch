@@ -144,6 +144,54 @@ def _records(det: Detections) -> list[Detection]:
     ]
 
 
+def detect_params(
+    detector: DetectorSpec, tiles: TileSpec | None, stride: int, start: int, end: int
+) -> dict:
+    """The ``params`` of a detection run's header: what makes two runs the same."""
+    return {
+        "stage": "detect",
+        "detector": detector.model_dump(exclude={"device", "batch"}),
+        "tiles": tiles.model_dump() if tiles is not None else None,
+        "stride": stride,
+        "start": start,
+        "end": end,
+    }
+
+
+def output_for(
+    video: str | os.PathLike[str],
+    *,
+    detector: DetectorSpec | None = None,
+    tiles: TileSpec | None = None,
+    stride: int = 1,
+    view: View | None = None,
+) -> Path:
+    """Where a whole-video detection run with these settings goes: the default analysis
+    file if it is free or holds a run with the same settings (which then continues),
+    else a file named after the settings (``<video>.tiles-s2.analysis.jsonl``), so that
+    runs with other settings never collide."""
+    from openpitch.core.schema.analysis import SUFFIX, read_header
+
+    detector = detector or DetectorSpec()
+    view = view or View()
+    index = load_frame_index(video)
+    default = default_analysis_path(video, index.content_hash or "", view.id)
+    header = read_header(default) if default.exists() else None
+    wanted = detect_params(detector, tiles, stride, 0, len(index))
+    if header is None and not default.exists():
+        return default
+    if header is not None and _same(header.params, wanted):
+        return default
+    tag = ("tiles" if tiles is not None else "whole") + (f"-s{stride}" if stride > 1 else "")
+    return default.with_name(default.name[: -len(SUFFIX)] + f".{tag}{SUFFIX}")
+
+
+def _same(a: dict, b: dict) -> bool:
+    import json
+
+    return json.dumps(a, sort_keys=True, default=str) == json.dumps(b, sort_keys=True, default=str)
+
+
 def detect_video(
     video: str | os.PathLike[str],
     output: str | os.PathLike[str] | None = None,
@@ -198,14 +246,7 @@ def detect_video(
             color_space=info.color_space,
         ),
         view=view,
-        params={
-            "stage": "detect",
-            "detector": detector.model_dump(exclude={"device", "batch"}),
-            "tiles": tiles.model_dump() if tiles is not None else None,
-            "stride": stride,
-            "start": start,
-            "end": end,
-        },
+        params=detect_params(detector, tiles, stride, start, end),
     )
     out = (
         Path(output)

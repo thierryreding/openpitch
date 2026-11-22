@@ -163,3 +163,19 @@ def test_class_confidence():
     assert kept.classes.tolist() == ["person", "ball"]
     assert kept.scores.tolist() == pytest.approx([0.3, 0.1])
     assert DetectorSpec(class_conf={}).min_conf == 0.25
+
+
+def test_output_for_keeps_runs_with_other_settings_apart(videos, tmp_path):
+    from openpitch.core.detect.run import output_for
+
+    src = tmp_path / "g.mp4"
+    src.write_bytes(videos["regular"].read_bytes())
+    default = output_for(src, detector=WHOLE)
+    assert default.name == "g.mp4.analysis.jsonl"
+    detect_video(src, default, detector=WHOLE, end=6)  # a partial run of other settings
+    assert output_for(src, detector=WHOLE, stride=2).name == "g.mp4.whole-s2.analysis.jsonl"
+    tiled = output_for(src, detector=WHOLE, tiles=TileSpec())
+    assert tiled.name == "g.mp4.tiles.analysis.jsonl"
+    default.unlink()
+    detect_video(src, default, detector=WHOLE, stride=2)  # whole video, stride 2
+    assert output_for(src, detector=WHOLE, stride=2) == default  # same settings: continue

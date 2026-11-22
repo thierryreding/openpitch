@@ -16,6 +16,7 @@ from pathlib import Path
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QAction,
+    QActionGroup,
     QColor,
     QDragEnterEvent,
     QDropEvent,
@@ -336,10 +337,9 @@ class MainWindow(QMainWindow):
         self._job_title = ""
         self._reopen_at = 0
         self.use_proxy = True
-        #: Keyword arguments for ``detect_video`` (Analysis > Detect players). Whole
-        #: frames: near real time, and they found the players on both cameras
-        #: (docs/design/pipeline.md); tiling stays a CLI option.
-        self.detect_options: dict = {"tiles": None}
+        #: Extra keyword arguments for ``detect_video`` (tests pass a fake detector).
+        #: Tiling and stride come from Analysis > Detection settings.
+        self.detect_options: dict = {}
         #: The frame whose exact (original) image is on screen, if any.
         self._exact_for: int | None = None
         self._play_from: tuple[float, float] | None = None
@@ -489,6 +489,21 @@ class MainWindow(QMainWindow):
         if self.detect_reason:
             self.detect_action.setToolTip(self.detect_reason)
         self.track_action = self._action(analysis, "&Track players", None, self.track)
+        # Whole frames: near real time, finds the players on both cameras. Tiles: the
+        # ball on the far side too, at about 3 frames/s (docs/design/pipeline.md).
+        settings = analysis.addMenu("Detection settings")
+        group = QActionGroup(self)
+        self.whole_frames_action = QAction("Whole frames (fast)", self, checkable=True)
+        self.tiles_action = QAction(
+            "Tiles (finds the distant ball, several times slower)", self, checkable=True
+        )
+        for action in (self.whole_frames_action, self.tiles_action):
+            group.addAction(action)
+            settings.addAction(action)
+        self.whole_frames_action.setChecked(True)
+        settings.addSeparator()
+        self.stride2_action = QAction("Every 2nd frame (twice as fast)", self, checkable=True)
+        settings.addAction(self.stride2_action)
         analysis.addSeparator()
         self.area_action = self._action(analysis, "Draw &pitch area", None, self.start_area)
         self.area_action.setToolTip(
@@ -1370,25 +1385,45 @@ class MainWindow(QMainWindow):
             Job(make_proxy, path), f"Making a proxy of {path.name}…", "Proxy", done
         )
 
+    def detection_settings(self) -> dict:
+        """``detect_video`` keyword arguments from Analysis > Detection settings."""
+        from openpitch.core.detect import TileSpec
+
+        return {
+            **self.detect_options,
+            "tiles": TileSpec() if self.tiles_action.isChecked() else None,
+            "stride": 2 if self.stride2_action.isChecked() else 1,
+        }
+
     def detect(self) -> Job | None:
-        """Detect players in the open video (whole frames, every frame) as a job, then
-        show the result. Only offered when a detector backend works here."""
+        """Detect players and ball candidates in the open video as a job, with the
+        settings of Analysis > Detection settings, then track them (pitch area, ball
+        selection) and show the result. Only offered when a detector backend works here.
+        A run with the same settings continues where it stopped."""
         if self.video is None or self.job is not None or self.detect_reason:
             return None
+        from openpitch.core.detect.run import output_for
+
         path = self.video.path
+        options = self.detection_settings()
+        output = output_for(
+            path,
+            detector=options.get("detector"),
+            tiles=options["tiles"],
+            stride=options["stride"],
+        )
 
         def done(result) -> None:
             self.statusBar().showMessage(
                 f"Detected {result.detections} objects in {result.frames} frames"
-                f" ({result.fps:.1f} frames/s)"
+                f" ({result.fps:.1f} frames/s); tracking…"
             )
             if self.video is not None and self.video.path == path:
                 self.loader.load(Path(result.output))
+                self.track(Path(result.output))
 
         label = f"Detecting players in {path.name}…"
-        return self._run_job(
-            Job(detect_video, path, **self.detect_options), label, "Detection", done
-        )
+        return self._run_job(Job(detect_video, path, output, **options), label, "Detection", done)
 
     def _detections_file(self) -> Path | None:
         """The detection run behind the analysis on screen: itself, or the one a tracked
@@ -1407,16 +1442,18 @@ class MainWindow(QMainWindow):
                 return source
         return None
 
-    def track(self) -> Job | None:
-        """Track the players of the detection run on screen (CPU), only those on the
-        pitch if there is a pitch area, then show the result."""
-        source = self._detections_file()
+    def track(self, source: Path | None = None) -> Job | None:
+        """Track the players of a detection run (default: the one on screen) on the CPU,
+        only those on the pitch if there is a pitch area, choose the ball, then show the
+        result."""
+        source = source if isinstance(source, Path) else self._detections_file()
         if self.video is None or self.job is not None or source is None:
             return None
         path = self.video.path
 
         def done(result) -> None:
-            self.statusBar().showMessage(f"{result.tracks} tracks in {result.frames} frames")
+            ball = f"; ball in {result.ball_frames} frames" if result.ball_segments else ""
+            self.statusBar().showMessage(f"{result.tracks} tracks in {result.frames} frames{ball}")
             if self.video is not None and self.video.path == path:
                 self.loader.load(Path(result.output))
 

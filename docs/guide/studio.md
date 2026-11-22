@@ -96,13 +96,23 @@ This needs the `gpu` extra and an NVIDIA GPU (other machines open existing analy
 only).
 
 - **Analysis > Detect players** runs the detector over the whole video and draws boxes
-  around the people it finds. It writes `game.mp4.analysis.jsonl` next to the video (or
-  in the data folder). On a laptop RTX 3080 it keeps up with 4K at 30 frames/s and takes
-  about 2.5 times the length of 4K at 60 frames/s. Cancelling and starting again
-  continues where it stopped.
+  around the people it finds, then tracks them (below) on its own. It writes
+  `game.mp4.analysis.jsonl` next to the video (or in the data folder). Cancelling and
+  starting again continues where it stopped.
+- **Analysis > Detection settings** chooses how:
+  - *Whole frames* (default): fast. On a laptop RTX 3080 it keeps up with 4K at
+    30 frames/s and takes about 2.5 times the length of 4K at 60 frames/s. It finds the
+    players, but loses a ball on the far side.
+  - *Tiles*: looks at the picture in full-resolution pieces and finds the distant ball
+    too, at about 3 frames/s on that laptop (an evening for a half). Use it for the ball.
+  - *Every 2nd frame*: twice as fast, and enough for analysis.
+
+  A run with other settings goes to its own file (for example
+  `game.mp4.tiles-s2.analysis.jsonl`), so nothing is overwritten.
 - **Analysis > Track players** links the boxes into tracks, so each player keeps a
-  number and a color while they stay in view. It runs on any computer and takes
-  seconds. It writes `game.mp4.tracks.analysis.jsonl`.
+  number and a color while they stay in view, and picks the ball. It runs after every
+  detection, and on its own after you change the pitch area. It runs on any computer and
+  takes a few minutes for a half. It writes `game.mp4.tracks.analysis.jsonl`.
 - **D** shows or hides the boxes. File > Open analysis (Ctrl+Shift+O) opens another
   analysis file of the same video. Studio opens the best one automatically.
 
@@ -113,8 +123,8 @@ tracks break whenever the camera moves.
 **The ball.** The detector also marks dozens of possible balls per frame: leaves,
 floodlights, boots. Track players picks the real one by how it moves and shows only
 that one, in yellow. Without tracking, Studio shows only the confident candidates. The
-ball is found best with tiled detection (`openpitch detect` without `--tile 0`), since a
-ball on the far side is only a few pixels wide, and only on a camera that stays still.
+ball is found best with tiled detection (Detection settings > Tiles), since a ball on
+the far side is only a few pixels wide, and only on a camera that stays still.
 
 ### Pitch area
 Tell Studio where the pitch is, so people next to it are left out:

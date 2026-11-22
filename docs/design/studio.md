@@ -92,10 +92,16 @@ Boxes are drawn in source pixels over the original or the proxy, colored by trac
 class), with the track id; between analyzed frames of a strided run the last analyzed
 frame shows, up to the stride. D toggles them. Of the ball candidates, a tracked analysis
 shows the chosen ball only; a detection run shows candidates scoring at least 0.25.
-- Analysis > Detect players runs `detect_video` (whole frames, every frame) as a job,
-  offered only when a detector backend works here (`available_backends`). Analysis >
-  Track players runs the tracker on the detection run on screen (or the one a tracked
-  analysis on screen came from, to track again); it is CPU only and always available.
+- Analysis > Detect players runs `detect_video` as a job, offered only when a detector
+  backend works here (`available_backends`), with Analysis > Detection settings: whole
+  frames (default, near real time) or tiles (the distant ball, several times slower),
+  every frame or every 2nd. A run continues a file with the same settings
+  (`output_for`); other settings get a file named after them
+  (`<video>.tiles-s2.analysis.jsonl`), so runs never collide. When it succeeds,
+  tracking runs at once as a second job (pitch area, ball selection).
+- Analysis > Track players runs the tracker on the detection run on screen (or the one
+  a tracked analysis on screen came from, to track again); it is CPU only and always
+  available.
 
 ## Pitch area
 Analysis > Draw pitch area: clicks on the picture add points in source pixels, Enter or
