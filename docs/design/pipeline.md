@@ -44,8 +44,9 @@ since files are append-only) whose header names the tracker and the detection ru
 - ByteTrack (Zhang et al., ECCV 2022) in NumPy: a constant-velocity Kalman filter per
   track, confident detections matched first, then low-score ones to the remaining
   tracks (keeps players through occlusions), new tracks confirmed after 2 frames, lost
-  tracks kept 30 frames. Greedy IoU matching instead of an optimal assignment (no SciPy;
-  rarely different with IoU costs). Frame gaps from a stride are part of the motion
+  tracks kept 30 frames. Matching is an optimal assignment (Hungarian method in NumPy,
+  no SciPy) on IoU of boxes enlarged by 30% (buffered IoU, after C-BIoU), which holds
+  matches through jittery boxes better than greedy plain IoU. Frame gaps from a stride are part of the motion
   model. The ball is chosen separately ("Ball" below).
 - CPU only, about 1000 frames/s: it runs on a coach laptop from a detection file, and
   can be redone with other settings without detecting again. Studio prefers a tracked

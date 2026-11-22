@@ -16,7 +16,7 @@ from openpitch.core.schema.analysis import (
     Header,
 )
 from openpitch.core.track import ByteTracker, TrackerSpec
-from openpitch.core.track.bytetrack import greedy_match, iou_matrix
+from openpitch.core.track.bytetrack import buffered, greedy_match, iou_matrix, optimal_match
 from openpitch.core.track.run import track_analysis, tracked_path
 
 
@@ -30,6 +30,37 @@ def test_iou_and_greedy_match():
     iou = iou_matrix(a, b)
     assert iou.shape == (2, 3) and iou[0, 2] == 0
     assert sorted(greedy_match(iou, 0.3)) == [(0, 1), (1, 0)]
+
+
+def test_optimal_match_beats_greedy():
+    # Greedy takes the best pair (0.9) and leaves 0.1 + nothing; optimal gives 0.8 + 0.8.
+    iou = np.array([[0.9, 0.8], [0.8, 0.0]])
+    assert greedy_match(iou, 0.05) == [(0, 0)]
+    assert optimal_match(iou, 0.05) == [(0, 1), (1, 0)]
+    assert optimal_match(iou, 0.85) == [(0, 0)]  # pairs below the threshold do not count
+    assert optimal_match(np.zeros((0, 3)), 0.1) == []
+
+
+def test_optimal_match_against_brute_force():
+    import itertools
+
+    rng = np.random.default_rng(3)
+    for _ in range(100):
+        n, m = rng.integers(1, 6, 2)
+        iou = rng.random((n, m)) * (rng.random((n, m)) < 0.6)
+        got = sum(iou[r, c] for r, c in optimal_match(iou, 0.2))
+        best = max(
+            sum(iou[r, p[r]] for r in range(n) if p[r] < m and iou[r, p[r]] >= 0.2)
+            for p in itertools.permutations(range(max(n, m)))
+        )
+        assert got == pytest.approx(best)
+
+
+def test_buffered_boxes():
+    assert buffered(np.array([[10, 20, 30, 60]]), 0.5).tolist() == [[0, 0, 40, 80]]
+    # Small, jittered boxes of one person still overlap once buffered.
+    a, b = np.array([[0, 0, 10, 20]]), np.array([[11, 2, 21, 22]])
+    assert iou_matrix(a, b)[0, 0] == 0 and iou_matrix(buffered(a, 0.3), buffered(b, 0.3))[0, 0] > 0
 
 
 def _run(tracker, frames, dt=1.0):
