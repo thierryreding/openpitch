@@ -63,8 +63,11 @@ around the pitch in Studio, tells players from the people next to it
 ([schema.md](schema.md)), since the user draws it and it belongs to the footage, not to
 one analysis.
 - A person is on the pitch if their foot point (bottom center of the box) is inside the
-  polygon, or outside it by at most 0.3 box heights: a player on the touchline has
-  their feet on the edge, and a step scales with the person's size in the picture.
+  polygon, or outside it by at most 0.1 box heights: a player on the touchline has
+  their feet on the edge. The margin is small because the far side of the pitch is
+  foreshortened: there a box height of image covers several meters of ground, and 0.3
+  let in spectators standing behind the far line (synthetic benchmark below). Users draw
+  the area a little outside the lines instead.
 - Detection stays unfiltered (the raw machine output, reusable with another area).
   Tracking ignores people outside the area: they stay in the tracked file without a
   track id. `openpitch track` uses the area saved for the video unless `--area none`

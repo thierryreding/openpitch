@@ -37,7 +37,8 @@ def test_on_pitch_by_the_feet_with_a_margin_by_height():
         person(500, 102, 40),  # head outside, feet just inside the far line
         person(500, 50, 40),  # behind the far line
     ]
-    assert PITCH.on_pitch(boxes).tolist() == [True, True, False, True, False]
+    assert PITCH.on_pitch(boxes, margin=0.3).tolist() == [True, True, False, True, False]
+    assert PITCH.on_pitch(boxes).tolist() == [True, False, False, True, False]  # 0.1
     assert PITCH.on_pitch(boxes, margin=0).tolist() == [True, False, False, True, False]
     assert PITCH.on_pitch(np.zeros((0, 4))).tolist() == []
 

@@ -8,8 +8,8 @@ bottom center of the box) against a polygon in source pixels (docs/decisions/000
 
 A person standing on the touchline has their feet on the edge of the polygon, and one
 running along it may be a step outside. So the test allows a margin around the polygon
-that scales with the box height: a step is a fraction of a person's height wherever
-they are in the picture, near the camera or far away.
+that scales with the box height, so that it means about the same wherever they are in
+the picture (``DEFAULT_MARGIN``).
 
 An image polygon only works for a camera that does not move (a static wide-angle
 camera). A panning camera needs the pitch outline projected through its calibration,
@@ -20,9 +20,12 @@ from __future__ import annotations
 
 import numpy as np
 
-#: Margin around the polygon, as a fraction of the box height (about half a meter for a
-#: grown-up, a little more for a child).
-DEFAULT_MARGIN = 0.3
+#: Margin around the polygon, as a fraction of the box height. Small, because the far
+#: side of the pitch is foreshortened: there a box height of image covers several meters
+#: of ground, and a margin of 0.3 let in spectators standing 2 to 4 m behind the far
+#: line on the synthetic benchmark (docs/design/pipeline.md). Users draw the area a
+#: little outside the lines instead. A margin in meters needs pitch calibration.
+DEFAULT_MARGIN = 0.1
 
 
 def foot_points(boxes: np.ndarray) -> np.ndarray:

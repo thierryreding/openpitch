@@ -47,7 +47,7 @@ from openpitch.core.track import TrackerSpec
     "--area-margin",
     type=float,
     default=None,
-    help="How far outside the pitch area feet may be, in box heights [default: 0.3].",
+    help="How far outside the pitch area feet may be, in box heights [default: 0.1].",
 )
 def track_cmd(
     detections: Path,
