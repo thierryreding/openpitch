@@ -103,23 +103,15 @@ def _area(value: str, detections: Path) -> list[tuple[float, float]] | None:
     if value == "none":
         return None
     if value == "auto":
-        from openpitch.core.schema.analysis import SUFFIX, read_header
+        from openpitch.core.schema.analysis import read_header, video_candidates
         from openpitch.core.schema.annotations import AnnotationsError, pitch_area
 
         header = read_header(detections)
         if header is None:
             return None  # track_analysis reports it
-        # The video is next to its analysis: by the name in the header, or by the name
-        # of the analysis file (<video file name>[.<view>].analysis.jsonl).
-        names = [header.video.path_hint] if header.video.path_hint else []
-        if detections.name.endswith(SUFFIX):
-            stem = detections.name[: -len(SUFFIX)]
-            names += [stem, stem.rsplit(".", 1)[0]]
         try:
-            for name in names:
-                area = pitch_area(
-                    header.video.content_hash, detections.parent / name, header.view.id
-                )
+            for video in video_candidates(detections, header):
+                area = pitch_area(header.video.content_hash, video, header.view.id)
                 if area is not None:
                     return area
             return pitch_area(header.video.content_hash, None, header.view.id)

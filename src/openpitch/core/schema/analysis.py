@@ -373,3 +373,21 @@ def glob_escape(name: str) -> str:
     import glob
 
     return glob.escape(name)
+
+
+def video_candidates(path: str | os.PathLike[str], header: Header) -> list[Path]:
+    """Where the video of the analysis file ``path`` probably is: next to it, by the name
+    in the header or by the analysis file's name (``<video file name>[.<view or
+    stage>].analysis.jsonl``). The video is identified by fingerprint, never by name, so
+    a wrong guess only means its user files are not found next to it."""
+    path = Path(path)
+    names = [header.video.path_hint] if header.video.path_hint else []
+    if path.name.endswith(SUFFIX):
+        stem = path.name[: -len(SUFFIX)]
+        names += [stem, stem.rsplit(".", 1)[0]]
+    seen: list[Path] = []
+    for name in names:
+        candidate = path.parent / name
+        if candidate not in seen:
+            seen.append(candidate)
+    return seen

@@ -136,6 +136,21 @@ def find_labels(content_hash: str, video: str | os.PathLike[str] | None = None) 
     return userfile.find(content_hash, video, SUFFIX, FOLDER)
 
 
+def find_for_analysis(analysis: str | os.PathLike[str]) -> Path | None:
+    """The labels file of the video an analysis file belongs to, if there is one."""
+    from openpitch.core.schema.analysis import read_header, video_candidates
+
+    header = read_header(analysis)
+    if header is None:
+        return None
+    content_hash = header.video.content_hash
+    for video in video_candidates(analysis, header):
+        found = find_labels(content_hash, video)
+        if found is not None:
+            return found
+    return find_labels(content_hash)
+
+
 class Labels:
     """A labels file: the live labels by id and the ``done`` classes by frame."""
 

@@ -119,6 +119,14 @@ real ball among them (`openpitch.core.track.ball`).
 - Detection files grow with the candidates: about 1.7 MB per 10 s tiled at 30
   frames/s, so about 300 MB per half.
 
+## Evaluation on real footage
+`openpitch eval ANALYSIS` scores an analysis against the labels of its video
+([0013](../decisions/0013-labels-file-for-ground-truth.md), `openpitch.core.evaluate`).
+Only frames that are analyzed and labeled as done count. For the ball: whether the
+detector had the ball among its candidates at all (the most selection can find), and
+the precision and recall of the chosen ball of a tracked analysis, with a ball counted
+right within one ball size of the labeled one. Labels come from Studio.
+
 ## Synthetic benchmark
 Tracking and ball selection are measured on synthetic matches with exact ground truth
 (`openpitch.core.sim`, `tools/benchmarks/synth_tracking.py`). Nothing is rendered:

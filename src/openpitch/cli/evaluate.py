@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""``openpitch eval``: score an analysis against the labels of its video."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import click
+
+
+@click.command("eval")
+@click.argument("analysis", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option(
+    "--labels",
+    "labels_file",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Labels file (default: the labels of the analysis's video).",
+)
+@click.option(
+    "--tolerance",
+    default=1.0,
+    show_default=True,
+    help="How far (in ball sizes) a ball may be from the labeled one and still count.",
+)
+@click.option("--json", "as_json", is_flag=True, help="Print the scores as JSON.")
+def eval_cmd(analysis: Path, labels_file: Path | None, tolerance: float, as_json: bool) -> None:
+    """Score ANALYSIS against the labels made in Studio (Analysis > Label the ball).
+
+    Only frames that are labeled and analyzed count. Of a tracked analysis, the chosen
+    ball is scored; of any analysis, whether the detector found the ball at all.
+    """
+    from openpitch.core.evaluate import score_ball
+    from openpitch.core.schema.analysis import Analysis, AnalysisError, read_header
+    from openpitch.core.schema.labels import Labels, LabelsError, find_for_analysis
+
+    if read_header(analysis) is None:
+        raise click.ClickException(f"{analysis}: not an analysis file")
+    if labels_file is None:
+        labels_file = find_for_analysis(analysis)
+        if labels_file is None:
+            raise click.ClickException("no labels for this video: label it in Studio first")
+    try:
+        labels = Labels.load(labels_file)
+        scores = score_ball(Analysis.load(analysis), labels, tolerance)
+    except (AnalysisError, LabelsError, ValueError, OSError) as e:
+        raise click.ClickException(str(e)) from e
+    if as_json:
+        click.echo(json.dumps(scores.model_dump(), indent=2))
+        return
+    s = scores
+    click.echo(f"labels: {labels_file}")
+    click.echo(
+        f"ball: {s.frames} labeled frames ({s.with_ball} with a ball, {s.without_ball} without)"
+    )
+    if s.frames == 0:
+        return
+    click.echo(
+        f"  detector: the ball among the candidates in {s.detector_recall:.0%}"
+        " of the frames with one"
+    )
+    if s.chosen_scored:
+        click.echo(
+            f"  chosen ball: precision {s.precision:.0%}, recall {s.recall:.0%}"
+            f" ({s.correct} right, {s.wrong_place} elsewhere, {s.when_none} with no ball there,"
+            f" {s.on_negatives} on labeled non-balls)"
+        )
+    else:
+        click.echo("  no ball chosen: run 'openpitch track' to score ball selection")
