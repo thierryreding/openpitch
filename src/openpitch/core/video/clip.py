@@ -372,3 +372,70 @@ def default_output(
     ext = src.suffix.lower() if src.suffix.lower() in _MUXERS else ".mp4"
     directory = output_dir if output_dir is not None else src.parent
     return directory / f"{src.stem}_{stamp(start_s)}-{stamp(end_s)}{ext}"
+
+
+@dataclass(frozen=True)
+class ClipRequest:
+    """One clip of a batch: markers ``[pts_in, pts_out)`` and the output file."""
+
+    dst: Path
+    pts_in: int
+    pts_out: int
+
+
+def unique_outputs(
+    src: Path, index: FrameIndex, ranges: list[tuple[int, int]], output_dir: Path | None = None
+) -> list[Path]:
+    """``default_output`` names for marker ranges, made unique among themselves and
+    against existing files with a ``_2``, ``_3``... suffix (nothing is overwritten)."""
+    first = index.pts_of(0)
+    taken: set[Path] = set()
+    out = []
+    for pts_in, pts_out in ranges:
+        base = default_output(
+            src, index.seconds(pts_in - first), index.seconds(pts_out - first), output_dir
+        )
+        path, n = base, 1
+        while path in taken or path.exists():
+            n += 1
+            path = base.with_name(f"{base.stem}_{n}{base.suffix}")
+        taken.add(path)
+        out.append(path)
+    return out
+
+
+def export_clips(
+    src: str | os.PathLike[str],
+    clips: list[ClipRequest],
+    *,
+    audio: bool = True,
+    progress: ProgressCallback | None = None,
+    cancel=None,
+) -> list[ClipResult]:
+    """Export several clips of one file in turn (a job, see ``openpitch.core.jobs``).
+
+    Progress is weighted by the snapped length of each clip. A cancel stops the clip
+    being written (no partial file is left) and keeps the ones already finished.
+    """
+    from openpitch.core.jobs import checked_progress
+
+    index = load_frame_index(src)
+    report = checked_progress(progress, cancel)
+    report(0.0)
+    sizes = [max(1, len(plan_clip(index, c.pts_in, c.pts_out).snapped)) for c in clips]
+    total = sum(sizes)
+    done = 0
+    results = []
+    for clip, size in zip(clips, sizes, strict=True):
+
+        def step(fraction: float, done=done, size=size) -> None:
+            report((done + fraction * size) / total)
+
+        results.append(
+            export_clip(
+                src, clip.dst, clip.pts_in, clip.pts_out, index=index, audio=audio, progress=step
+            )
+        )
+        done += size
+    report(1.0)
+    return results

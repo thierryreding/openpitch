@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The job API: worker process, progress, cancel, errors."""
+"""The job API: worker process, progress, cancel, errors; and batch clip export."""
 
 import time
 
+import av
 import pytest
 
 from openpitch.core.jobs import Cancelled, CancelToken, Job, checked_progress
+from openpitch.core.video import load_frame_index
+from openpitch.core.video.clip import ClipRequest, export_clips, unique_outputs
 
 
 def count(n, *, progress, cancel):
@@ -58,3 +61,58 @@ def test_checked_progress():
     with pytest.raises(Cancelled):
         report(0.6)
     assert seen == [0.5]
+
+
+def test_unique_outputs(videos, tmp_path):
+    src = videos["regular"]
+    index = load_frame_index(src)
+    p0 = index.pts_of(0)
+    (tmp_path / f"{src.stem}_000000-000001.mp4").touch()
+    names = unique_outputs(
+        src,
+        index,
+        [(p0, index.pts_of(30)), (p0, index.pts_of(31)), (p0, index.pts_of(60))],
+        tmp_path,
+    )
+    assert [n.name for n in names] == [
+        f"{src.stem}_000000-000001_2.mp4",
+        f"{src.stem}_000000-000001_3.mp4",
+        f"{src.stem}_000000-000002.mp4",
+    ]
+
+
+def test_export_clips_in_a_job(videos, tmp_path):
+    src = videos["regular"]  # keyframes every 30 frames
+    index = load_frame_index(src)
+    clips = [
+        ClipRequest(tmp_path / "a.mp4", index.pts_of(5), index.pts_of(20)),
+        ClipRequest(tmp_path / "b.mkv", index.pts_of(35), index.pts_of(70)),
+    ]
+    seen = []
+    direct = export_clips(src, clips, progress=seen.append)
+    assert [len(r.model_dump()) > 0 for r in direct] == [True, True]
+    assert seen[0] == 0.0 and seen[-1] == 1.0 and seen == sorted(seen)
+    for clip in clips:
+        clip.dst.unlink()
+
+    outcome = Job(export_clips, src, clips).start().wait(timeout=120)
+    assert outcome is not None and outcome.kind == "done", outcome
+    frames = []
+    for clip in clips:
+        with av.open(str(clip.dst)) as container:
+            frames.append(sum(1 for _ in container.decode(video=0)))
+    assert frames == [30, 60]  # [0, 30) and [30, 90): snapped outward to keyframes
+
+
+def test_export_clips_cancelled_leaves_no_partial_file(videos, tmp_path):
+    src = videos["regular"]
+    index = load_frame_index(src)
+    out = tmp_path / "out"
+    out.mkdir()
+    token = CancelToken()
+    token.cancel()
+    with pytest.raises(Cancelled):
+        export_clips(
+            src, [ClipRequest(out / "a.mp4", index.pts_of(0), index.pts_of(10))], cancel=token
+        )
+    assert list(out.iterdir()) == []
