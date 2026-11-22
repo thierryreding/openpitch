@@ -14,10 +14,13 @@ from openpitch.core.schema.annotations import (
     Event,
     Header,
     VideoRef,
+    View,
     annotations_path,
     dump_record,
+    find_annotations,
     open_for_video,
     parse_record,
+    pitch_area,
 )
 from openpitch.core.video import load_frame_index
 from openpitch.core.video.provenance import ProvenanceStep, SourceRef
@@ -50,6 +53,8 @@ VIDEO = VideoRef(content_hash="opfp1:" + "ab" * 32, path_hint="game.mp4", time_b
         Event(pts_start=0, pts_end=3000, title="Corner", tags=["set piece"], note="far post"),
         Event(event_type="goal", pts=9000, author="coach"),
         Delete(id="abc"),
+        View(area=[(0.0, 10.5), (100.0, 10.0), (50.0, 80.0)], label="Pitch"),
+        View(id="b"),
     ],
 )
 def test_record_round_trip(record):
@@ -177,3 +182,27 @@ def test_locate_falls_back_for_read_only_folders(tmp_path, monkeypatch):
     assert copy == fallback_path(h)
     assert copy.read_bytes() == (folder / "game.mp4.annotations.jsonl").read_bytes()
     assert locate(video, h) == copy  # the copy wins from now on
+
+
+def test_views_supersede_and_reload(tmp_path):
+    path = tmp_path / "a.annotations.jsonl"
+    ann = Annotations.open(path, VIDEO)
+    ann.put_view(View(area=[(0, 0), (10, 0), (10, 10)]))
+    ann.put_view(View(area=[(0, 0), (20, 0), (20, 20), (0, 20)]))
+    ann.put(Event(pts_start=0, pts_end=10))
+    again = Annotations.load(path)
+    assert len(again.views) == 1 and len(again.view().area) == 4
+    assert len(again.events) == 1
+    with pytest.raises(ValidationError):
+        View(area=[(0, 0), (1, 1)])
+
+
+def test_pitch_area_lookup(tmp_path):
+    video = tmp_path / "game.mp4"
+    assert find_annotations(VIDEO.content_hash, video) is None
+    assert pitch_area(VIDEO.content_hash, video) is None
+    ann = Annotations.open(annotations_path(video), VIDEO)
+    assert pitch_area(VIDEO.content_hash, video) is None  # no view yet
+    ann.put_view(View(area=[(0, 0), (10, 0), (10, 10)]))
+    assert pitch_area(VIDEO.content_hash, video) == [(0, 0), (10, 0), (10, 10)]
+    assert pitch_area("opfp1:" + "00" * 32, video) is None  # another video

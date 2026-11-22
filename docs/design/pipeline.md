@@ -56,6 +56,24 @@ since files are append-only) whose header names the tracker and the detection ru
   90%. Camera-motion compensation (as in BoT-SORT) belongs with the PTZ homography work
   (phase 4). Tiled detection gives many short tracks from flickering distant people.
 
+## Pitch area
+Detectors find everyone in the picture. The pitch area, a polygon in source pixels drawn
+around the pitch in Studio, tells players from the people next to it
+(`openpitch.core.pitch`). It is part of the video's view in the annotations file
+([schema.md](schema.md)), since the user draws it and it belongs to the footage, not to
+one analysis.
+- A person is on the pitch if their foot point (bottom center of the box) is inside the
+  polygon, or outside it by at most 0.3 box heights: a player on the touchline has
+  their feet on the edge, and a step scales with the person's size in the picture.
+- Detection stays unfiltered (the raw machine output, reusable with another area).
+  Tracking ignores people outside the area: they stay in the tracked file without a
+  track id. `openpitch track` uses the area saved for the video unless `--area none`
+  or another polygon is given, and records it in the header. Studio hides boxes off
+  the pitch.
+- Only for cameras that do not move. On a panning camera the pitch moves in the
+  picture; there the area has to come from the pitch outline projected through the
+  per-frame calibration (phase 4).
+
 ## Resolution
 Detector input is far smaller than 4K, so distant players can shrink below what the
 detector finds. Tiled (sliced) inference cuts the frame into overlapping tiles that the
@@ -82,8 +100,8 @@ Findings:
   Osmo it adds a few of the most distant players (about 5%) at a quarter of the speed.
   So whole-frame detection is a reasonable first pass for both cameras, and tiling an
   option for 11v11 and distant views.
-- Both find spectators, coaches and parents. A pitch area (from calibration, or drawn in
-  Studio) is needed to keep only the people on the pitch.
+- Both find spectators, coaches and parents. A pitch area (above) keeps only the
+  people on the pitch.
 - COCO `sports ball` is not a usable ball detector here: it fires on leaves on the turf
   and on lens flares around floodlights, as well as on the ball (issue 13). The ball
   needs a football-trained model and/or temporal filtering.

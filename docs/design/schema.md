@@ -87,8 +87,10 @@ computes them on load (or per displayed frame) from the image-space foot point a
 
 ## Annotations file (per video, human-authored), PROPOSED
 Implemented so far (`openpitch.core.schema.annotations`, `schema_version` 0): `header`
-(with `video: {content_hash, path_hint, time_base}`), `event` and `delete`; `view` and
-`review` are still to come. Studio writes clips as `event_type: "clip"`. The file is
+(with `video: {content_hash, path_hint, time_base}`), `event`, `delete`, and `view` with
+`id`, `label` and the pitch area (`area: [[x, y], ...]`, source pixels); a later `view`
+with the same id supersedes it. `crop`, `sport` and `pitch_model` of the view and `review`
+are still to come. Studio writes clips as `event_type: "clip"`. The file is
 `<video file name>.annotations.jsonl` next to the video, or in the user data directory
 for videos in read-only folders ([0011](../decisions/0011-annotations-file-location.md)).
 A torn last line (a crash during a write) is skipped on load and cut off by the next
@@ -100,7 +102,7 @@ union, append-only. Small files that coaches can send around.
 | record `type` | fields |
 |---|---|
 | `header` | `kind: "annotations"`, `schema_version`, `video` (content hash etc.), `derived_from?` (the lineage steps copied from the video's `org.openpitch.provenance` tag, original first: `op`, `source {content_hash, file_name, width, height, time_base}`, `pts_offset`, see [0010](../decisions/0010-video-files-carry-provenance.md); set when the video is a game segment or a recode) |
-| `view` | `id`, `label` (e.g. "Pitch A"), `crop: {x, y, w, h}\|null`, `sport`, `pitch_model`. Defines the views of a game (twin mode = two views). Analysis file headers copy the view they were run on. |
+| `view` | `id`, `label` (e.g. "Pitch A"), `crop: {x, y, w, h}\|null`, `area: [[x, y], ...]\|null` (pitch area polygon), `sport`, `pitch_model`. Defines the views of a game (twin mode = two views). Analysis file headers copy the view they were run on. |
 | `event` | `id`, `event_type` (goal, corner, free_kick, foul, kickoff, ... sport vocabulary, free text allowed; plain `clip` for a coach-made clip with no semantic type), `title?`, `view_id?` (which view/twin game it belongs to; a goal on pitch A is not a goal on pitch B), `pts` or `pts_start`/`pts_end`, `team?` (plain label such as home/away, since team ids belong to views), `point?` (image `[x, y]`), `note?`, `tags?`, `clip_id?`, `source: manual\|auto`, `confidence?`, `author`, `created_at` |
 | `review` | `event_id`, `verdict: confirm\|reject\|adjust`, adjusted fields, `author` (coach reviewing a machine-detected event) |
 | `delete` | `id` (tombstone) |

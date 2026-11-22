@@ -26,6 +26,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
 
 from openpitch import __version__
+from openpitch.core.schema.analysis import DEFAULT_VIEW
 from openpitch.core.video.index import FrameIndex
 from openpitch.core.video.provenance import ProvenanceStep
 
@@ -101,6 +102,31 @@ class Event(BaseModel):
         return self.pts is None
 
 
+class View(BaseModel):
+    """A view of the video (docs/decisions/0003): for now its pitch area.
+
+    Twin mode will give a video two views, each with its own crop and pitch area. The
+    pitch area is a polygon in source pixels around the pitch, drawn by the user
+    (``openpitch.core.pitch.PitchArea``).
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    type: Literal["view"] = "view"
+    id: str = DEFAULT_VIEW
+    label: str | None = None
+    #: ``[[x, y], ...]`` in source pixels, at least three points; None: no pitch area.
+    area: list[tuple[float, float]] | None = None
+    author: str | None = None
+    created_at: str = Field(default_factory=_now)
+
+    @model_validator(mode="after")
+    def _area(self) -> View:
+        if self.area is not None and len(self.area) < 3:
+            raise ValueError("a pitch area needs at least three points")
+        return self
+
+
 class Delete(BaseModel):
     """Tombstone: hides the record with this ``id``."""
 
@@ -112,16 +138,16 @@ class Delete(BaseModel):
     created_at: str = Field(default_factory=_now)
 
 
-Record = Annotated[Header | Event | Delete, Field(discriminator="type")]
+Record = Annotated[Header | Event | View | Delete, Field(discriminator="type")]
 _RECORD = TypeAdapter(Record)
 
 
-def dump_record(record: Header | Event | Delete) -> str:
+def dump_record(record: Header | Event | View | Delete) -> str:
     """One JSON line (without the newline). Unset optional fields are left out."""
     return record.model_dump_json(exclude_none=True)
 
 
-def parse_record(line: str) -> Header | Event | Delete:
+def parse_record(line: str) -> Header | Event | View | Delete:
     return _RECORD.validate_json(line)
 
 
@@ -166,21 +192,51 @@ def locate(video: str | os.PathLike[str], content_hash: str) -> Path:
     return fallback
 
 
+def find_annotations(content_hash: str, video: str | os.PathLike[str] | None = None) -> Path | None:
+    """The existing annotations file of a video, without creating one: the copy in the
+    data directory (it wins, see ``locate``), else the file next to ``video``."""
+    fallback = fallback_path(content_hash)
+    if fallback.exists():
+        return fallback
+    if video is not None and annotations_path(video).exists():
+        return annotations_path(video)
+    return None
+
+
+def pitch_area(content_hash: str, video=None, view_id: str = DEFAULT_VIEW):
+    """The pitch area saved for a video's view, or None (no file, view or area)."""
+    path = find_annotations(content_hash, video)
+    if path is None:
+        return None
+    annotations = Annotations.load(path)
+    if annotations.header.video.content_hash != content_hash:
+        return None
+    view = annotations.view(view_id)
+    return None if view is None else view.area
+
+
 class AnnotationsError(ValueError):
     pass
 
 
 class Annotations:
-    """An annotations file: its header and the live events, in file order.
+    """An annotations file: its header, the live events in file order, and the views.
 
     ``put`` and ``delete`` append a line at once (flushed), so nothing is lost if
     Studio crashes, and a file shared while open is always valid up to its last line.
     """
 
-    def __init__(self, path: Path, header: Header, events: dict[str, Event]) -> None:
+    def __init__(
+        self,
+        path: Path,
+        header: Header,
+        events: dict[str, Event],
+        views: dict[str, View] | None = None,
+    ) -> None:
         self.path = path
         self.header = header
         self._events = events
+        self._views = views or {}
         #: Lines that could not be read (a torn last line after a crash).
         self.skipped: list[int] = []
         self._valid_size: int | None = None
@@ -205,7 +261,20 @@ class Annotations:
         self._append(Delete(id=event_id, author=author))
         del self._events[event_id]
 
-    def _append(self, record: Event | Delete) -> None:
+    @property
+    def views(self) -> list[View]:
+        return list(self._views.values())
+
+    def view(self, view_id: str = DEFAULT_VIEW) -> View | None:
+        return self._views.get(view_id)
+
+    def put_view(self, view: View) -> View:
+        """Add a view, or supersede the one with the same ``id``."""
+        self._append(view)
+        self._views[view.id] = view
+        return view
+
+    def _append(self, record: Event | View | Delete) -> None:
         with self.path.open("r+b") as f:
             if self._valid_size is not None:
                 # Only ever cuts an unfinished last line: complete lines stay as written.
@@ -226,6 +295,7 @@ class Annotations:
         torn_tail = not raw.endswith(b"\n")
         header: Header | None = None
         events: dict[str, Event] = {}
+        views: dict[str, View] = {}
         skipped: list[int] = []
         last = max(i for i, line in enumerate(lines) if line.strip()) if raw.strip() else -1
         for i, line in enumerate(lines):
@@ -247,8 +317,11 @@ class Annotations:
             elif isinstance(record, Event):
                 events.pop(record.id, None)
                 events[record.id] = record
+            elif isinstance(record, View):
+                views[record.id] = record
             else:
                 events.pop(record.id, None)
+                views.pop(record.id, None)
         if header is None:
             raise AnnotationsError(f"{path}: no header")
         if header.schema_version > SCHEMA_VERSION:
@@ -256,7 +329,7 @@ class Annotations:
                 f"{path}: schema version {header.schema_version} is newer than this"
                 f" OpenPitch ({SCHEMA_VERSION})"
             )
-        result = cls(path, header, events)
+        result = cls(path, header, events, views)
         result.skipped = skipped
         if torn_tail:
             # Bytes of a write that never finished: cut on the next append. Loading

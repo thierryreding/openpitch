@@ -5,7 +5,11 @@ Analysis files are append-only (docs/decisions/0003), so tracking writes a new f
 with the same video and view, the detections with their ``track_id``, and a header
 naming the tracker and the detection run it started from. CPU only: it runs on a coach
 laptop from a detection file, and can be redone with other settings without detecting
-again.
+again. A tracked file is derived from the detection run alone, so tracking again with
+other settings replaces it.
+
+With a pitch area (``openpitch.core.pitch``), people outside it are not tracked: they
+stay in the file, without a track id.
 """
 
 from __future__ import annotations
@@ -25,6 +29,7 @@ from openpitch.core.schema.analysis import (
     Header,
     ModelRef,
     iter_records,
+    read_header,
 )
 from openpitch.core.track.bytetrack import ByteTracker, TrackerSpec
 
@@ -54,15 +59,24 @@ def track_analysis(
     output: str | os.PathLike[str] | None = None,
     *,
     tracker: TrackerSpec | None = None,
+    area: list[tuple[float, float]] | None = None,
+    area_margin: float | None = None,
     progress=None,
     cancel=None,
 ) -> TrackResult:
-    """Track the detections of an analysis file (a job, see ``openpitch.core.jobs``)."""
+    """Track the detections of an analysis file (a job, see ``openpitch.core.jobs``).
+
+    ``area``: the pitch area polygon in source pixels; people whose feet are outside it
+    (by more than ``area_margin`` times their height) are not tracked.
+    """
     from openpitch.core.jobs import checked_progress
+    from openpitch.core.pitch import DEFAULT_MARGIN, PitchArea
 
     report = checked_progress(progress, cancel)
     report(0.0)
     tracker = tracker or TrackerSpec()
+    pitch = PitchArea(area) if area is not None else None
+    margin = DEFAULT_MARGIN if area_margin is None else area_margin
     detections = Path(detections)
     records = iter_records(detections)
     source = next(records, None)
@@ -79,11 +93,16 @@ def track_analysis(
                 "stage": "track",
                 "tracker": tracker.model_dump(),
                 "detections": {"file": detections.name, "params": source.params},
+                **({"area": pitch.as_list(), "area_margin": margin} if pitch is not None else {}),
             },
         }
     )
     total = sum(1 for r in iter_records(detections) if isinstance(r, Frame))
     out = Path(output) if output is not None else tracked_path(detections)
+    existing = read_header(out) if out.exists() else None
+    stale = existing is not None and existing.params.get("stage") == "track"
+    if stale and not existing.same_run(header):  # type: ignore[union-attr]
+        out.unlink()  # other settings: derived data, track again
     started = time.perf_counter()
     bt = ByteTracker(tracker)
     frames = 0
@@ -100,6 +119,9 @@ def track_analysis(
             dt = 1.0 if previous is None else float(record.frame - previous)
             previous = record.frame
             tracked = [i for i, d in enumerate(dets) if d.cls not in UNTRACKED]
+            if pitch is not None and tracked:
+                inside = pitch.on_pitch(np.array([dets[i].bbox for i in tracked]), margin)
+                tracked = [i for i, keep in zip(tracked, inside, strict=True) if keep]
             boxes = np.array([dets[i].bbox for i in tracked], np.float64).reshape(-1, 4)
             scores = np.array([dets[i].conf for i in tracked])
             classes = np.array([dets[i].cls for i in tracked], dtype=object)

@@ -30,16 +30,40 @@ from openpitch.core.track import TrackerSpec
     show_default=True,
     help="Confidence of detections matched first and starting tracks.",
 )
-def track_cmd(detections: Path, output: Path | None, buffer: int, high: float) -> None:
+@click.option(
+    "--area",
+    default="auto",
+    show_default=True,
+    help="Pitch area: 'auto' (the one drawn in Studio, if any), 'none', or the polygon"
+    " in source pixels as 'x,y x,y x,y ...'.",
+)
+@click.option(
+    "--area-margin",
+    type=float,
+    default=None,
+    help="How far outside the pitch area feet may be, in box heights [default: 0.3].",
+)
+def track_cmd(
+    detections: Path,
+    output: Path | None,
+    buffer: int,
+    high: float,
+    area: str,
+    area_margin: float | None,
+) -> None:
     """Track the players in a DETECTIONS analysis file (from 'openpitch detect').
 
     Writes a new analysis file with a track id on every tracked detection. Runs on the
-    CPU, so it also works on a laptop without a GPU.
+    CPU, so it also works on a laptop without a GPU. People outside the pitch area are
+    not tracked.
     """
     from openpitch.core.schema.analysis import AnalysisError
     from openpitch.core.track.run import track_analysis
 
     spec = TrackerSpec(buffer=buffer, high=high)
+    polygon = _area(area, detections)
+    if polygon is not None:
+        click.echo(f"pitch area: {len(polygon)} points")
     with click.progressbar(length=1000, label=detections.name) as bar:
         done = [0]
 
@@ -50,9 +74,51 @@ def track_cmd(detections: Path, output: Path | None, buffer: int, high: float) -
                 done[0] = step
 
         try:
-            result = track_analysis(detections, output, tracker=spec, progress=progress)
+            result = track_analysis(
+                detections,
+                output,
+                tracker=spec,
+                area=polygon,
+                area_margin=area_margin,
+                progress=progress,
+            )
         except (AnalysisError, OSError) as e:
             raise click.ClickException(str(e)) from e
     click.echo(
         f"{result.output}: {result.frames} frames, {result.tracks} tracks, {result.seconds:.1f} s"
     )
+
+
+def _area(value: str, detections: Path) -> list[tuple[float, float]] | None:
+    if value == "none":
+        return None
+    if value == "auto":
+        from openpitch.core.schema.analysis import SUFFIX, read_header
+        from openpitch.core.schema.annotations import AnnotationsError, pitch_area
+
+        header = read_header(detections)
+        if header is None:
+            return None  # track_analysis reports it
+        # The video is next to its analysis: by the name in the header, or by the name
+        # of the analysis file (<video file name>[.<view>].analysis.jsonl).
+        names = [header.video.path_hint] if header.video.path_hint else []
+        if detections.name.endswith(SUFFIX):
+            stem = detections.name[: -len(SUFFIX)]
+            names += [stem, stem.rsplit(".", 1)[0]]
+        try:
+            for name in names:
+                area = pitch_area(
+                    header.video.content_hash, detections.parent / name, header.view.id
+                )
+                if area is not None:
+                    return area
+            return pitch_area(header.video.content_hash, None, header.view.id)
+        except (AnnotationsError, OSError) as e:
+            raise click.ClickException(f"cannot read the pitch area: {e}") from e
+    try:
+        points = [tuple(float(v) for v in p.split(",")) for p in value.split()]
+    except ValueError:
+        points = []
+    if len(points) < 3 or any(len(p) != 2 for p in points):
+        raise click.BadParameter("give at least three points 'x,y x,y x,y'", param_hint="--area")
+    return points  # type: ignore[return-value]

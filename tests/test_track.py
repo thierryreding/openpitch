@@ -133,3 +133,48 @@ def test_track_cli(tmp_path):
     result = CliRunner().invoke(main, ["track", str(src)])
     assert result.exit_code == 0, result.output
     assert "20 frames, 2 tracks" in result.output
+
+
+def test_people_off_the_pitch_are_not_tracked(tmp_path):
+    src = _detections_file(tmp_path / "g.mp4.analysis.jsonl")
+    # The top half of the frame: the second person (y = 250) is outside.
+    top = [(0, 0), (640, 0), (640, 180), (0, 180)]
+    result = track_analysis(src, area=top)
+    assert result.tracks == 1
+    analysis = Analysis.load(result.output)
+    assert analysis.header.params["area"] == [list(p) for p in top]
+    for frame in analysis.frames.values():
+        assert [d.track_id for d in frame.detections] == [1, None, None]
+        assert len(frame.detections) == 3  # kept, just not tracked
+
+    # Other settings replace the tracked file: it is derived from the detections.
+    assert track_analysis(src).tracks == 2
+    assert "area" not in Analysis.load(result.output).header.params
+
+
+def test_track_cli_area(tmp_path):
+    from openpitch.core.schema.annotations import (
+        Annotations,
+        VideoRef,
+        View,
+        annotations_path,
+    )
+
+    src = _detections_file(tmp_path / "g.mp4.analysis.jsonl")
+    runner = CliRunner()
+    result = runner.invoke(main, ["track", str(src), "--area", "0,0 640,0 640,180 0,180"])
+    assert result.exit_code == 0, result.output
+    assert "1 tracks" in result.output
+    result = runner.invoke(main, ["track", str(src), "--area", "0,0 640,0"])
+    assert result.exit_code != 0 and "three points" in result.output
+
+    # auto: the area saved for the video (the header names it g.mp4 next to the file).
+    header = Analysis.load(src).header
+    ref = VideoRef(content_hash=header.video.content_hash, path_hint="g.mp4", time_base="1/30")
+    ann = Annotations.open(annotations_path(tmp_path / "g.mp4"), ref)
+    ann.put_view(View(area=[(0, 0), (640, 0), (640, 180), (0, 180)]))
+    result = runner.invoke(main, ["track", str(src)])
+    assert result.exit_code == 0, result.output
+    assert "pitch area: 4 points" in result.output and "1 tracks" in result.output
+    result = runner.invoke(main, ["track", str(src), "--area", "none"])
+    assert "2 tracks" in result.output
