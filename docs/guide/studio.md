@@ -148,6 +148,13 @@ your footage (and, later, what a model trains on). Analysis > Label the ball (**
 - **Enter** accepts the ball Studio chose (after Track players), if it is right.
 - **Backspace** clears the frame, **Esc** or **B** ends.
 
+**Faster, after Track players:** Analysis > Review the chosen ball shows Studio's chosen
+ball in 40 frames at once, each as a close-up from the full-resolution video. Click
+every close-up where the green box is not on the ball, then Save: the right ones are
+labeled as the ball, the wrong ones as "not a ball" (the hard cases, worth the most for
+training later). The next 40 follow. Frames marked wrong are left for clicking the ball
+in them.
+
 A few hundred frames, spread over different parts of the game, are enough to measure.
 Labels are saved in `game.mp4.labels.jsonl` next to the video (or in the data folder).
 They hold positions only, no pictures. Then, on the command line:

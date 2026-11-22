@@ -1,0 +1,279 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Reviewing the chosen ball as a grid of crops (docs/decisions/0013).
+
+Analysis > Review the chosen ball shows the chosen ball of a tracked analysis in many
+frames at once, each as a crop of the full-resolution frame around it. Clicking a crop
+marks it wrong. Saving labels the right ones as the ball of their frame and the wrong
+ones as "not a ball" (a negative), then shows the next page. Judging a crop takes far
+less time than finding the ball in a frame, and the wrong ones are exactly the hard
+cases (boots, leaves, lights) a model has to learn.
+
+Frames are picked among those with a chosen ball that are not labeled yet, spread over
+the whole video. Crops are decoded on a thread of their own, in frame order.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+from PySide6.QtCore import QObject, QRectF, Qt, QThread, Signal, Slot
+from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter, QPaintEvent, QPen
+from PySide6.QtWidgets import (
+    QDialog,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from openpitch.core.schema.analysis import Analysis
+from openpitch.core.schema.labels import BALL, Label, Labels
+from openpitch.core.video import FrameIndex
+
+#: Crops per page.
+PAGE = 40
+COLUMNS = 8
+#: Crop size: this many ball sizes, at least ``MIN_CROP`` source pixels.
+CROP_BALLS = 8
+MIN_CROP = 96
+TILE = 150
+
+
+@dataclass
+class Item:
+    frame: int
+    pts: int
+    bbox: tuple[float, float, float, float]
+    #: The crop and where the ball is in it (crop pixels), once decoded.
+    image: QImage | None = None
+    box: tuple[float, float, float, float] | None = None
+    wrong: bool = False
+
+
+def pick(analysis: Analysis, labels: Labels, index: FrameIndex, count: int) -> list[Item]:
+    """Up to ``count`` frames with a chosen ball and no ball label yet (neither the ball
+    nor a rejected one), spread evenly."""
+    candidates = []
+    for f in sorted(analysis.frames):
+        if labels.is_done(f, BALL) or labels.at(f, BALL):
+            continue
+        chosen = [d for d in analysis.frames[f].detections if d.cls == BALL and d.track_id]
+        if chosen:
+            candidates.append((f, chosen[0].bbox))
+    if len(candidates) > count:
+        keep = np.linspace(0, len(candidates) - 1, count).round().astype(int)
+        candidates = [candidates[i] for i in sorted(set(keep))]
+    return [Item(f, index.pts_of(f), bbox) for f, bbox in candidates]
+
+
+def crop(image: np.ndarray, bbox) -> tuple[np.ndarray, tuple[float, float, float, float]]:
+    """A square crop of ``image`` around ``bbox``, and the box in crop pixels."""
+    x1, y1, x2, y2 = bbox
+    size = max(MIN_CROP, int(CROP_BALLS * max(x2 - x1, y2 - y1)))
+    height, width = image.shape[:2]
+    cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+    left = int(min(max(0, cx - size / 2), max(0, width - size)))
+    top = int(min(max(0, cy - size / 2), max(0, height - size)))
+    part = np.ascontiguousarray(image[top : top + size, left : left + size])
+    return part, (x1 - left, y1 - top, x2 - left, y2 - top)
+
+
+class CropLoader(QObject):
+    """Decodes the crops of a page on its own thread; emits ``ready(page, i, image,
+    box)`` per crop."""
+
+    ready = Signal(int, int, object, object)
+    failed = Signal(str)
+    _requested = Signal(int, object)
+
+    def __init__(self, video: Path, index: FrameIndex, hwaccel: str | None) -> None:
+        super().__init__()
+        self.video, self.index, self.hwaccel = video, index, hwaccel
+        self.page = 0
+        self._thread = QThread()
+        self._thread.setObjectName("openpitch-review")
+        self.moveToThread(self._thread)
+        self._requested.connect(self._load)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self.page = -1  # stops a page being decoded
+        self._thread.quit()
+        self._thread.wait()
+
+    def load(self, page: int, items: list[tuple[int, int, tuple]]) -> None:
+        self.page = page
+        self._requested.emit(page, items)
+
+    @Slot(int, object)
+    def _load(self, page: int, items) -> None:
+        from openpitch.core.video import VideoDecoder
+
+        try:
+            with VideoDecoder(self.video, index=self.index, hwaccel=self.hwaccel) as dec:
+                for i, frame, bbox in sorted(items, key=lambda it: it[1]):
+                    if self.page != page:
+                        return  # another page was asked for, or the dialog closed
+                    part, box = crop(dec.decode_frame(frame).image, bbox)
+                    h, w = part.shape[:2]
+                    image = QImage(part.data, w, h, part.strides[0], QImage.Format.Format_RGB888)
+                    self.ready.emit(page, i, image.copy(), box)
+        except Exception as exc:  # anything: show it, keep Studio running
+            self.failed.emit(str(exc))
+
+
+class Tile(QWidget):
+    toggled = Signal(int)
+
+    def __init__(self, i: int) -> None:
+        super().__init__()
+        self.i = i
+        self.item: Item | None = None
+        self.setFixedSize(TILE, TILE)
+
+    def set_item(self, item: Item | None) -> None:
+        self.item = item
+        self.update()
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if self.item is not None and self.item.image is not None:
+            self.toggled.emit(self.i)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor("#202020"))
+        item = self.item
+        if item is None:
+            return
+        if item.image is None:
+            p.setPen(QColor("#888888"))
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "…")
+            return
+        scale = TILE / item.image.width()
+        p.drawImage(QRectF(0, 0, TILE, item.image.height() * scale), item.image)
+        x1, y1, x2, y2 = item.box or (0, 0, 0, 0)
+        p.setPen(QPen(QColor("#ff3030" if item.wrong else "#40ff40"), 2))
+        pad = 4
+        p.drawRect(
+            QRectF(
+                x1 * scale - pad,
+                y1 * scale - pad,
+                (x2 - x1) * scale + 2 * pad,
+                (y2 - y1) * scale + 2 * pad,
+            )
+        )
+        if item.wrong:
+            p.fillRect(self.rect(), QColor(255, 0, 0, 60))
+            p.setPen(QPen(QColor("#ff3030"), 3))
+            p.drawLine(6, 6, TILE - 6, TILE - 6)
+            p.drawLine(TILE - 6, 6, 6, TILE - 6)
+
+
+class BallReview(QDialog):
+    """The review dialog: pages of crops, click marks wrong, Save labels them."""
+
+    def __init__(
+        self,
+        video: Path,
+        index: FrameIndex,
+        analysis: Analysis,
+        labels: Labels,
+        hwaccel: str | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Review the chosen ball")
+        self.index, self.analysis, self.labels = index, analysis, labels
+        self.items: list[Item] = []
+        self.page = 0
+        self.saved_right = self.saved_wrong = 0
+        self.loader = CropLoader(video, index, hwaccel)
+        self.loader.ready.connect(self._ready)
+        self.loader.failed.connect(self._failed)
+
+        self.caption = QLabel()
+        grid = QGridLayout()
+        grid.setSpacing(4)
+        self.tiles = [Tile(i) for i in range(PAGE)]
+        for i, tile in enumerate(self.tiles):
+            tile.toggled.connect(self._toggle)
+            grid.addWidget(tile, i // COLUMNS, i % COLUMNS)
+        self.save_button = QPushButton("Save and next page")
+        self.save_button.setDefault(True)
+        self.save_button.clicked.connect(self.save)
+        close = QPushButton("Close")
+        close.clicked.connect(self.reject)
+        buttons = QHBoxLayout()
+        buttons.addWidget(self.caption, 1)
+        buttons.addWidget(close)
+        buttons.addWidget(self.save_button)
+        layout = QVBoxLayout(self)
+        hint = QLabel("Click every crop whose green box is not on the ball, then save.")
+        layout.addWidget(hint)
+        layout.addLayout(grid)
+        layout.addLayout(buttons)
+        self.next_page()
+
+    def next_page(self) -> None:
+        self.page += 1
+        self.items = pick(self.analysis, self.labels, self.index, PAGE)
+        for tile, item in zip(self.tiles, [*self.items, *[None] * PAGE], strict=False):
+            tile.set_item(item)
+        self.save_button.setEnabled(bool(self.items))
+        self._caption()
+        if self.items:
+            self.loader.load(self.page, [(i, it.frame, it.bbox) for i, it in enumerate(self.items)])
+
+    def _caption(self) -> None:
+        left = len(pick(self.analysis, self.labels, self.index, 10**9))
+        self.caption.setText(
+            f"Saved {self.saved_right} right, {self.saved_wrong} wrong;"
+            f" {left} chosen balls not labeled yet"
+            if self.items
+            else f"Saved {self.saved_right} right, {self.saved_wrong} wrong; nothing left"
+        )
+
+    @Slot(int, int, object, object)
+    def _ready(self, page: int, i: int, image, box) -> None:
+        if page != self.page or i >= len(self.items):
+            return
+        self.items[i].image, self.items[i].box = image, box
+        self.tiles[i].update()
+
+    @Slot(str)
+    def _failed(self, message: str) -> None:
+        self.caption.setText(f"Could not decode: {message}")
+
+    def _toggle(self, i: int) -> None:
+        item = self.items[i]
+        item.wrong = not item.wrong
+        self.tiles[i].update()
+
+    def save(self) -> None:
+        """Label the decoded crops of this page, then show the next page."""
+        for item in self.items:
+            if item.image is None:
+                continue  # not seen: not judged
+            if item.wrong:
+                label = Label(
+                    frame=item.frame,
+                    pts=item.pts,
+                    cls=BALL,
+                    bbox=item.bbox,
+                    verdict="not",
+                    source="verified",
+                )
+                self.labels.put(label)
+                self.saved_wrong += 1
+            else:
+                self.labels.set_ball(item.frame, item.pts, item.bbox, source="verified")
+                self.saved_right += 1
+        self.next_page()
+
+    def done(self, result: int) -> None:
+        self.loader.stop()
+        super().done(result)

@@ -118,6 +118,13 @@ while the click lands on the scaled preview. Elsewhere the label is a box of the
 labeled size around the click. While labeling, Backspace clears the frame and Esc ends
 (they act on the labels, not on clips), and the pitch area cannot be edited.
 
+Analysis > Review the chosen ball (`openpitch.studio.review`) shows the chosen ball of a
+tracked analysis in pages of 40 crops (8 ball sizes, at least 96 source pixels, from
+the full-resolution frame), picked evenly over the video among frames without a ball
+label. Crops decode on a thread of their own, in frame order. Clicking a crop marks it
+wrong; saving labels the right ones as the ball (`verified`) and the wrong ones as
+negatives, which keeps those frames out of later pages.
+
 ## Jobs
 Export, proxy generation, detection and tracking run as jobs in a worker process
 (`openpitch.core.jobs`, [architecture.md](architecture.md)). Progress and Cancel are in

@@ -318,6 +318,8 @@ def detection_unavailable() -> str | None:
 class MainWindow(QMainWindow):
     def __init__(self, hwaccel: str | None = "auto") -> None:
         super().__init__()
+        self.hwaccel = hwaccel
+        self.review = None  # the ball review dialog while it is open
         self.setWindowTitle("OpenPitch Studio")
         self.resize(1280, 860)
         self.setAcceptDrops(True)
@@ -505,6 +507,9 @@ class MainWindow(QMainWindow):
         self.accept_ball_action = self._action(
             analysis, "Accept the chosen ball", ["Return", "Enter"], self.accept_ball
         )
+        self.review_action = self._action(
+            analysis, "&Review the chosen ball…", None, self.review_ball
+        )
         analysis.setToolTipsVisible(True)
 
         view = bar.addMenu("&View")
@@ -543,6 +548,8 @@ class MainWindow(QMainWindow):
         self.label_action.setEnabled(has_video and not drawing)
         self.label_action.setChecked(labeling)
         self.no_ball_action.setEnabled(labeling)
+        chosen = self.overlay is not None and "ball" in self.overlay.analysis.header.params
+        self.review_action.setEnabled(has_video and chosen and not drawing and not labeling)
         self.accept_ball_action.setEnabled(labeling)
         self.area_action.setEnabled(
             has_video and self.annotations is not None and not drawing and not labeling
@@ -715,6 +722,30 @@ class MainWindow(QMainWindow):
         )
         self._update_enabled()
         self._update_label_view()
+
+    def review_ball(self) -> int | None:
+        """Review the chosen ball of the tracked analysis on screen as a grid of crops."""
+        video, overlay = self.video, self.overlay
+        if video is None or overlay is None or "ball" not in overlay.analysis.header.params:
+            return None
+        from openpitch.core.schema.labels import LabelsError, open_for_video
+        from openpitch.studio.review import BallReview
+
+        try:
+            labels = open_for_video(video.path, video.index)
+        except (LabelsError, OSError) as exc:
+            QMessageBox.warning(self, "Labels cannot be saved", str(exc))
+            return None
+        self.pause()
+        self.review = BallReview(
+            video.path, video.index, overlay.analysis, labels, self.hwaccel, parent=self
+        )
+        result = self.review.exec()
+        self.statusBar().showMessage(
+            f"Reviewed: {self.review.saved_right} right, {self.review.saved_wrong} wrong"
+        )
+        self.review = None
+        return result
 
     def _stop_labeling(self) -> None:
         if self.labeler is None:

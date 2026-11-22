@@ -504,3 +504,75 @@ def test_label_the_ball(app, window):
     window.cancel_mark()  # Esc ends labeling
     assert window.labeler is None and not window.view.labeling
     assert Labels.load(labels.path).done_frames("ball") == [step, 2 * step]
+
+
+def _tracked_with_ball(window, every=1):
+    from openpitch.core.schema.analysis import (
+        AnalysisVideo,
+        AnalysisWriter,
+        Detection,
+        Frame,
+        Header,
+        default_analysis_path,
+    )
+
+    index = window.video.index
+    video = AnalysisVideo(
+        content_hash=index.content_hash, width=64, height=48, time_base="1/30", frame_count=90
+    )
+    path = default_analysis_path(window.video.path, index.content_hash)
+    with AnalysisWriter.open(path, Header(video=video, params={"stage": "track", "ball": {}})) as w:
+        for f in range(0, 90, every):
+            ball = Detection(cls="ball", conf=0.1, bbox=(30, 20, 34, 24), track_id=1)
+            w.write(Frame(frame=f, pts=index.pts_of(f), detections=[ball]))
+    return path
+
+
+def test_review_pick_and_crop(app, window, tmp_path):
+    import numpy as np
+
+    from openpitch.core.schema.analysis import Analysis
+    from openpitch.core.schema.labels import Label, open_for_video
+    from openpitch.studio.review import MIN_CROP, crop, pick
+
+    analysis = Analysis.load(_tracked_with_ball(window))
+    labels = open_for_video(window.video.path, window.video.index)
+    labels.set_ball(0, 0, (1, 1, 5, 5))
+    labels.put(Label(frame=1, pts=1, cls="ball", bbox=(1, 1, 5, 5), verdict="not"))
+    items = pick(analysis, labels, window.video.index, 10)
+    frames = [it.frame for it in items]
+    assert len(frames) == 10 and frames[0] == 2 and frames[-1] == 89  # spread, 0 and 1 skipped
+
+    image = np.zeros((300, 400, 3), np.uint8)
+    part, box = crop(image, (390, 5, 398, 13))  # at the corner: shifted inside
+    assert part.shape == (MIN_CROP, MIN_CROP, 3)
+    assert box == (390 - (400 - MIN_CROP), 5, 398 - (400 - MIN_CROP), 13)
+
+
+def test_review_dialog_labels_right_and_wrong(app, window):
+    from openpitch.core.schema.analysis import Analysis
+    from openpitch.core.schema.labels import Labels, open_for_video
+    from openpitch.studio.review import PAGE, BallReview
+
+    path = _tracked_with_ball(window, every=2)  # 45 frames: a full page and 5 more
+    window.loader.load(path)
+    _until(app, lambda: window.overlay is not None)
+    assert window.review_action.isEnabled()
+    labels = open_for_video(window.video.path, window.video.index)
+    dialog = BallReview(
+        window.video.path, window.video.index, Analysis.load(path), labels, None, window
+    )
+    try:
+        assert len(dialog.items) == PAGE
+        _until(app, lambda: all(it.image is not None for it in dialog.items), timeout=60)
+        dialog.grab()  # paints the crops
+        dialog.tiles[3].mousePressEvent(None)  # marks it wrong
+        wrong = dialog.items[3].frame
+        dialog.save()
+        assert (dialog.saved_right, dialog.saved_wrong) == (PAGE - 1, 1)
+        assert len(dialog.items) == 5 and wrong not in [it.frame for it in dialog.items]
+        again = Labels.load(labels.path)
+        assert len(again.done_frames("ball")) == PAGE - 1
+        assert [label.verdict for label in again.at(wrong, "ball")] == ["not"]
+    finally:
+        dialog.done(0)
