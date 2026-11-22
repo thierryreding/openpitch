@@ -103,6 +103,27 @@ def test_lost_track_is_picked_up_within_the_buffer():
     assert ids[-1] == [0] or ids[-1][0] > 1  # dropped: a new track
 
 
+def test_a_lost_track_is_picked_up_by_weak_detections():
+    # A distant player: one frame not detected, then only weak detections (as is common
+    # far from the camera). The track must not need a confident detection to come back.
+    frames = [[(box(100 + 2 * t, 200), 0.9)] for t in range(5)]
+    frames += [[]]
+    frames += [[(box(100 + 2 * t, 200), 0.3)] for t in range(6, 16)]
+    ids = _run(ByteTracker(), frames)
+    assert all(row == [1] for row in ids[6:])
+
+
+def test_a_lost_track_is_found_where_it_was_last_seen():
+    # A player runs, stops behind someone (not detected for 15 frames) and reappears
+    # where they stopped. The prediction has run on with the old velocity; the last
+    # observed box has not.
+    frames = [[(box(100 + 10 * t, 200), 0.9)] for t in range(10)]
+    frames += [[] for _ in range(15)]
+    frames += [[(box(190, 200), 0.9)] for _ in range(5)]
+    ids = _run(ByteTracker(), frames)
+    assert all(row == [1] for row in ids[25:])
+
+
 def test_new_tracks_need_confirmation_after_the_first_frame():
     frames = [[(box(100, 200), 0.9)], [(box(100, 200), 0.9), (box(400, 200), 0.9)]]
     frames += [[(box(100, 200), 0.9), (box(400, 200), 0.9)]]

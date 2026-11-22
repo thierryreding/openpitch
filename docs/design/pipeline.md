@@ -46,7 +46,13 @@ since files are append-only) whose header names the tracker and the detection ru
   tracks (keeps players through occlusions), new tracks confirmed after 2 frames, lost
   tracks kept 30 frames. Matching is an optimal assignment (Hungarian method in NumPy,
   no SciPy) on IoU of boxes enlarged by 30% (buffered IoU, after C-BIoU), which holds
-  matches through jittery boxes better than greedy plain IoU. Frame gaps from a stride are part of the motion
+  matches through jittery boxes better than greedy plain IoU. Unlike original
+  ByteTrack, lost tracks also take part in the low-score round, and a lost track is
+  compared by its last observed box as well as its prediction (after OC-SORT). On 100 s
+  of real tiled detections before a kick-off (about 42 people on the pitch, many
+  standing close together) these two cut the number of tracks from 494 to 349 and
+  nearly doubled the median track length; the synthetic benchmark did not change.
+  Frame gaps from a stride are part of the motion
   model. The ball is chosen separately ("Ball" below).
 - CPU only, about 300 to 400 frames/s (synthetic benchmark below): it runs on a coach laptop from a detection file, and
   can be redone with other settings without detecting again. Studio prefers a tracked

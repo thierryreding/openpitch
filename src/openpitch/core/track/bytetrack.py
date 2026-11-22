@@ -6,9 +6,11 @@ aspect ratio, height and their velocities). Per frame:
 1. Predict every track.
 2. Match confident detections (score >= ``high``) to tracked and recently lost tracks
    by IoU.
-3. Match the remaining tracked tracks to the low-score detections (``low`` .. ``high``):
-   the ByteTrack idea, which keeps players through occlusions where the detector's
-   confidence drops instead of losing them.
+3. Match the remaining confirmed tracks, lost ones too, to the low-score detections
+   (``low`` .. ``high``): the ByteTrack idea, which keeps players through occlusions
+   where the detector's confidence drops instead of losing them. Original ByteTrack
+   leaves lost tracks out of this round; then a distant player, who often scores below
+   ``high`` for a while, could only get their track back from a confident detection.
 4. Unmatched confident detections (score >= ``new``) start new tracks, which are
    confirmed after ``confirm`` frames in a row (or at once in the first frame).
 5. Tracks unmatched for longer than ``buffer`` frames are removed.
@@ -16,9 +18,12 @@ aspect ratio, height and their velocities). Per frame:
 Matching is an optimal assignment (Hungarian method, in NumPy: no SciPy) on a buffered
 IoU: both boxes are enlarged by ``iou_buffer`` of their size before the IoU is taken
 (after C-BIoU, Yang et al., WACV 2023), which keeps matches through jittery boxes and
-irregular motion. On the synthetic benchmark (docs/design/pipeline.md) the two together
-cut id switches from 49 to 40 per minute and raised IDF1 from 0.86 to 0.90 against
-greedy plain IoU. Pure NumPy, so tracking runs on a coach laptop from a detection file.
+irregular motion. A lost track is also compared by its last observed box, and the better
+overlap counts (after OC-SORT, Cao et al., CVPR 2023): its prediction runs on with the
+last velocity while the player may have stopped. On the synthetic benchmark
+(docs/design/pipeline.md) optimal assignment on buffered IoU cut id switches from 49 to
+40 per minute and raised IDF1 from 0.86 to 0.90 against greedy plain IoU. Pure NumPy,
+so tracking runs on a coach laptop from a detection file.
 
 Frame gaps (a detection run with a stride) are given as ``dt`` in frames, so motion
 models and the buffer stay in frames of the video.
@@ -120,6 +125,8 @@ class _Track:
     #: Frames since the last match.
     missed: float = 0.0
     id: int | None = None  # set once confirmed
+    #: The last matched detection's box.
+    seen: np.ndarray | None = None
 
     @property
     def box(self) -> np.ndarray:
@@ -246,9 +253,14 @@ class ByteTracker:
             if not track_idx or len(det_idx) == 0:
                 return
             pred = np.array([self.tracks[i].box for i in track_idx])
-            iou = iou_matrix(
-                buffered(pred, spec.iou_buffer), buffered(boxes[det_idx], spec.iou_buffer)
-            )
+            dets = buffered(boxes[det_idx], spec.iou_buffer)
+            iou = iou_matrix(buffered(pred, spec.iou_buffer), dets)
+            # A lost track's prediction drifts with its last velocity: also compare its
+            # last observed box (after OC-SORT), and take the better overlap.
+            lost = [r for r, i in enumerate(track_idx) if self.tracks[i].missed > 0]
+            if lost:
+                seen = np.array([self.tracks[track_idx[r]].seen for r in lost])
+                iou[lost] = np.maximum(iou[lost], iou_matrix(buffered(seen, spec.iou_buffer), dets))
             # Never match across classes.
             same = np.array(
                 [[self.tracks[i].cls == classes[d] for d in det_idx] for i in track_idx]
@@ -256,6 +268,7 @@ class ByteTracker:
             for r, c in optimal_match(np.where(same, iou, 0.0), threshold):
                 track, det = self.tracks[track_idx[r]], int(det_idx[c])
                 track.kf.update(boxes[det])
+                track.seen = boxes[det]
                 track.score, track.missed = float(scores[det]), 0.0
                 track.hits += 1
                 matched_trk.add(track_idx[r])
@@ -263,12 +276,10 @@ class ByteTracker:
 
         # 1. Confident detections against all tracks (tracked, lost and tentative).
         assign(list(range(len(self.tracks))), high, spec.match_iou)
-        # 2. Low-score detections against confirmed tracks still unmatched.
-        rest = [
-            i
-            for i, t in enumerate(self.tracks)
-            if i not in matched_trk and t.id is not None and t.missed == 0
-        ]
+        # 2. Low-score detections against confirmed tracks still unmatched, lost ones too:
+        #    a distant player often scores below ``high`` for a while, and would otherwise
+        #    only get their track back from a confident detection.
+        rest = [i for i, t in enumerate(self.tracks) if i not in matched_trk and t.id is not None]
         assign(rest, low, spec.low_iou)
 
         # Confirm, age and drop tracks.
@@ -291,7 +302,9 @@ class ByteTracker:
             d = int(d)
             if d in matched_det or scores[d] < spec.new:
                 continue
-            track = _Track(_Kalman.start(boxes[d]), float(scores[d]), str(classes[d]))
+            track = _Track(
+                _Kalman.start(boxes[d]), float(scores[d]), str(classes[d]), seen=boxes[d]
+            )
             if first:
                 track.id = self._next_id
                 self._next_id += 1
