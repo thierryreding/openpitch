@@ -439,3 +439,10 @@ def test_people_off_the_pitch_are_hidden_and_not_tracked(app, window):
     tracked = Analysis.load(job.outcome.value.output)
     assert tracked.header.params["area"] == [[0, 0], [40, 0], [40, 34], [0, 34]]
     assert [d.track_id for d in tracked.frames[5].detections] == [1, None, None]
+
+    # The tracked file is shown next; its ball candidate never moves, so it is not
+    # chosen and no longer drawn.
+    _until(app, lambda: window.overlay.analysis.header.params.get("stage") == "track")
+    window.seek(6)
+    _until(app, lambda: window.shown == 6)
+    assert [d.cls for d in window.view.detections] == ["person"]

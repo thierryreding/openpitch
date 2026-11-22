@@ -38,6 +38,12 @@ from openpitch.core.track import TrackerSpec
     " in source pixels as 'x,y x,y x,y ...'.",
 )
 @click.option(
+    "--ball/--no-ball",
+    default=True,
+    show_default=True,
+    help="Choose the real ball among the ball candidates.",
+)
+@click.option(
     "--area-margin",
     type=float,
     default=None,
@@ -49,6 +55,7 @@ def track_cmd(
     buffer: int,
     high: float,
     area: str,
+    ball: bool,
     area_margin: float | None,
 ) -> None:
     """Track the players in a DETECTIONS analysis file (from 'openpitch detect').
@@ -80,6 +87,7 @@ def track_cmd(
                 tracker=spec,
                 area=polygon,
                 area_margin=area_margin,
+                select_ball_path=ball,
                 progress=progress,
             )
         except (AnalysisError, OSError) as e:
@@ -87,6 +95,8 @@ def track_cmd(
     click.echo(
         f"{result.output}: {result.frames} frames, {result.tracks} tracks, {result.seconds:.1f} s"
     )
+    if ball:
+        click.echo(f"ball: in {result.ball_frames} frames, {result.ball_segments} segments")
 
 
 def _area(value: str, detections: Path) -> list[tuple[float, float]] | None:

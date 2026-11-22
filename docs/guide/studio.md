@@ -107,9 +107,14 @@ only).
   analysis file of the same video. Studio opens the best one automatically.
 
 The detector finds everyone in the picture, including spectators, coaches and parents.
-Draw a pitch area (below) to keep only the people on the pitch. Its "ball" boxes are
-often leaves or floodlight reflections, and on cameras that pan, tracks break whenever
-the camera moves.
+Draw a pitch area (below) to keep only the people on the pitch. On cameras that pan,
+tracks break whenever the camera moves.
+
+**The ball.** The detector also marks dozens of possible balls per frame: leaves,
+floodlights, boots. Track players picks the real one by how it moves and shows only
+that one, in yellow. Without tracking, Studio shows only the confident candidates. The
+ball is found best with tiled detection (`openpitch detect` without `--tile 0`), since a
+ball on the far side is only a few pixels wide, and only on a camera that stays still.
 
 ### Pitch area
 Tell Studio where the pitch is, so people next to it are left out:

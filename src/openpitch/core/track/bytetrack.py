@@ -154,10 +154,10 @@ def greedy_match(iou: np.ndarray, threshold: float) -> list[tuple[int, int]]:
 class ByteTracker:
     """Online tracker: call ``update`` once per analyzed frame, in order."""
 
-    def __init__(self, spec: TrackerSpec | None = None) -> None:
+    def __init__(self, spec: TrackerSpec | None = None, first_id: int = 1) -> None:
         self.spec = spec or TrackerSpec()
         self.tracks: list[_Track] = []
-        self._next_id = 1
+        self._next_id = first_id
         self._frames = 0
 
     def update(

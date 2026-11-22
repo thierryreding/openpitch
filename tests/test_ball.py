@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Ball selection over time: static spots, the pitch area, one path."""
+
+import numpy as np
+
+from openpitch.core.pitch import PitchArea
+from openpitch.core.track.ball import BallSpec, in_area, select_ball, static_candidates
+
+FPS = 30.0
+
+
+def _scene(n=300, seed=1, gap=None):
+    """A ball moving across the picture (weak scores, missed in some frames), leaves
+    detected now and then at fixed spots (strong scores), and one-off false candidates.
+    Returns times, candidates and the ball's index per frame (-1: not detected)."""
+    rng = np.random.default_rng(seed)
+    times = np.arange(n) / FPS
+    leaves = [(300.0, 800.0), (900.0, 820.0), (1500.0, 790.0)]
+    candidates, truth = [], []
+    for i in range(n):
+        rows = []
+        for x, y in leaves:
+            if rng.random() < 0.3:
+                rows.append((x + rng.normal(0, 1), y + rng.normal(0, 1), 0.4, 12.0))
+        if rng.random() < 0.05:
+            rows.append((rng.uniform(0, 1900), rng.uniform(400, 1000), 0.2, 12.0))
+        index = -1
+        visible = gap is None or not (gap[0] <= i < gap[1])
+        if visible and rng.random() < 0.85:
+            index = len(rows)
+            # 6 px per frame: 180 px/s, 15 ball sizes per second
+            rows.append((100 + 6.0 * i, 600 + 100 * np.sin(i / 40), 0.08, 12.0))
+        candidates.append(np.array(rows).reshape(-1, 4))
+        truth.append(index)
+    return times, candidates, np.array(truth)
+
+
+def test_the_ball_is_chosen_over_stronger_static_candidates():
+    times, candidates, truth = _scene()
+    chosen, segment = select_ball(times, candidates)
+    seen = truth >= 0
+    correct = (chosen == truth) & seen
+    assert correct.sum() >= 0.9 * seen.sum()
+    wrong = (chosen >= 0) & (chosen != truth)
+    assert wrong.sum() <= 3  # an occasional one-off near the ball's path at most
+    assert set(segment[chosen >= 0]) == {0}
+
+
+def test_static_spots():
+    times, candidates, truth = _scene()
+    static = static_candidates(times, candidates, BallSpec())
+    for i, flags in enumerate(static):
+        for k, flag in enumerate(flags):
+            if k == truth[i]:
+                assert not flag
+            elif candidates[i][k, 2] == 0.4:  # a leaf
+                assert flag
+
+
+def test_a_long_gap_splits_the_path_and_short_segments_are_dropped():
+    times, candidates, truth = _scene(gap=(100, 160))  # 2 s without the ball
+    chosen, segment = select_ball(times, candidates)
+    assert segment.max() == 1
+    assert (segment[:100] <= 0).all() and (segment[160:] != 0).all()
+    _, segment = select_ball(times[:5], candidates[:5])
+    assert (segment == -1).all()  # fewer than min_detections
+
+
+def test_pitch_area_allows_a_ball_in_the_air_but_not_below_or_beside():
+    area = PitchArea([(0, 500), (1000, 500), (1000, 900), (0, 900)])
+    c = np.array(
+        [
+            (500, 700, 0.1, 10),  # on the pitch
+            (500, 450, 0.1, 10),  # in the air above the far line
+            (500, 300, 0.1, 10),  # far above it (floodlight)
+            (500, 950, 0.1, 10),  # in front of the near line (spectators)
+            (1100, 700, 0.1, 10),  # beside the pitch
+        ],
+        float,
+    )
+    assert in_area(c, area, 10.0).tolist() == [True, True, False, False, False]
+
+
+def test_no_candidates():
+    chosen, segment = select_ball(np.arange(3) / FPS, [np.zeros((0, 4))] * 3)
+    assert (chosen == -1).all() and (segment == -1).all()

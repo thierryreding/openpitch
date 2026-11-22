@@ -10,6 +10,11 @@ other settings replaces it.
 
 With a pitch area (``openpitch.core.pitch``), people outside it are not tracked: they
 stay in the file, without a track id.
+
+The ball is not tracked like the players: of the ball candidates, one path over the
+whole file is chosen first (``openpitch.core.track.ball``), and the chosen candidates
+get a track id per segment of that path, 1 to n; player ids follow. Other candidates
+stay without an id.
 """
 
 from __future__ import annotations
@@ -31,11 +36,12 @@ from openpitch.core.schema.analysis import (
     iter_records,
     read_header,
 )
+from openpitch.core.track.ball import BallSpec, select_ball
 from openpitch.core.track.bytetrack import ByteTracker, TrackerSpec
 
-#: Classes that are not tracked by this tracker (the ball needs its own handling,
-#: issue 13).
+#: Classes that the player tracker leaves alone (the ball has its own selection).
 UNTRACKED = frozenset({"ball"})
+BALL = "ball"
 TRACKER = ModelRef(role="tracker", name="openpitch-bytetrack", version="1")
 
 
@@ -44,6 +50,9 @@ class TrackResult(BaseModel):
     frames: int
     tracks: int
     seconds: float
+    #: Frames with a chosen ball, and the number of ball segments.
+    ball_frames: int = 0
+    ball_segments: int = 0
 
 
 def tracked_path(detections: str | os.PathLike[str]) -> Path:
@@ -61,13 +70,17 @@ def track_analysis(
     tracker: TrackerSpec | None = None,
     area: list[tuple[float, float]] | None = None,
     area_margin: float | None = None,
+    ball: BallSpec | None = None,
+    select_ball_path: bool = True,
     progress=None,
     cancel=None,
 ) -> TrackResult:
     """Track the detections of an analysis file (a job, see ``openpitch.core.jobs``).
 
     ``area``: the pitch area polygon in source pixels; people whose feet are outside it
-    (by more than ``area_margin`` times their height) are not tracked.
+    (by more than ``area_margin`` times their height) are not tracked, and ball
+    candidates outside it are not chosen. ``select_ball_path=False`` leaves the ball
+    candidates alone.
     """
     from openpitch.core.jobs import checked_progress
     from openpitch.core.pitch import DEFAULT_MARGIN, PitchArea
@@ -75,6 +88,7 @@ def track_analysis(
     report = checked_progress(progress, cancel)
     report(0.0)
     tracker = tracker or TrackerSpec()
+    ball = (ball or BallSpec()) if select_ball_path else None
     pitch = PitchArea(area) if area is not None else None
     margin = DEFAULT_MARGIN if area_margin is None else area_margin
     detections = Path(detections)
@@ -94,6 +108,7 @@ def track_analysis(
                 "tracker": tracker.model_dump(),
                 "detections": {"file": detections.name, "params": source.params},
                 **({"area": pitch.as_list(), "area_margin": margin} if pitch is not None else {}),
+                **({"ball": ball.model_dump()} if ball is not None else {}),
             },
         }
     )
@@ -104,7 +119,9 @@ def track_analysis(
     if stale and not existing.same_run(header):  # type: ignore[union-attr]
         out.unlink()  # other settings: derived data, track again
     started = time.perf_counter()
-    bt = ByteTracker(tracker)
+    ball_ids = _ball_ids(detections, source, ball, pitch) if ball is not None else {}
+    segments = len({t for ids in ball_ids.values() for t in ids.values()})
+    bt = ByteTracker(tracker, first_id=segments + 1)
     frames = 0
     seen: set[int] = set()
     with AnalysisWriter.open(out, header) as writer:
@@ -134,9 +151,45 @@ def track_analysis(
             for i, track_id in zip(tracked, ids, strict=True):
                 if track_id:
                     new[i] = dets[i].model_copy(update={"track_id": int(track_id)})
+            for i, track_id in ball_ids.get(record.frame, {}).items():
+                new[i] = dets[i].model_copy(update={"track_id": track_id})
             writer.write(record.model_copy(update={"detections": new}))
             report(frames / max(1, total))
     report(1.0)
     return TrackResult(
-        output=str(out), frames=frames, tracks=len(seen), seconds=time.perf_counter() - started
+        output=str(out),
+        frames=frames,
+        tracks=len(seen),
+        seconds=time.perf_counter() - started,
+        ball_frames=len(ball_ids),
+        ball_segments=segments,
     )
+
+
+def _ball_ids(detections: Path, header: Header, spec: BallSpec, pitch) -> dict[int, dict[int, int]]:
+    """The chosen ball candidates: frame -> {detection index: track id (segment + 1)}."""
+    from fractions import Fraction
+
+    time_base = Fraction(header.video.time_base)
+    keys: list[tuple[int, list[int]]] = []
+    times: list[float] = []
+    candidates: list[np.ndarray] = []
+    for record in iter_records(detections):
+        if not isinstance(record, Frame):
+            continue
+        index = [i for i, d in enumerate(record.detections) if d.cls == BALL]
+        rows = []
+        for i in index:
+            x1, y1, x2, y2 = record.detections[i].bbox
+            size = max(x2 - x1, y2 - y1)
+            rows.append(((x1 + x2) / 2, (y1 + y2) / 2, record.detections[i].conf, size))
+        keys.append((record.frame, index))
+        times.append(float(record.pts * time_base))
+        candidates.append(np.array(rows, np.float64).reshape(-1, 4))
+    if not any(len(c) for c in candidates):
+        return {}
+    chosen, segment = select_ball(np.array(times), candidates, spec, pitch)
+    return {
+        keys[f][0]: {keys[f][1][int(chosen[f])]: int(segment[f]) + 1}
+        for f in np.flatnonzero(chosen >= 0)
+    }

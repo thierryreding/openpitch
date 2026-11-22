@@ -1,0 +1,202 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The ball: pick the one real ball out of the detector's ball candidates.
+
+A general detector (COCO ``sports ball``) finds the ball, but at a low score when it is
+far away, and also finds leaves on the turf, floodlights, spare balls by the touchline,
+signs and bright boots, often with higher scores than the ball. Scores alone cannot
+tell them apart; how the candidates behave over time can (measured in
+docs/design/pipeline.md, "Ball"):
+
+1. **Static spots.** Leaves, lights and spare balls stay at one spot in the picture,
+   even if they are detected only now and then. A candidate at a spot where candidates
+   show up in at least ``static_share`` of the frames within ``static_window`` seconds is
+   dropped. A ball lying still that long is dropped too (before a free kick); the gap
+   stays open.
+2. **Pitch area.** With a pitch area, candidates outside it are dropped. A ball in the
+   air shows above the point on the ground below it, so a candidate counts as inside if
+   it lands in the area when moved down by up to ``area_height`` ball sizes; never
+   sideways or upwards (spectators in front of the camera).
+3. **One path.** Of the rest, at most one candidate per frame is chosen by dynamic
+   programming over the frames: every chosen candidate earns its score above
+   ``min_conf``, every link to a candidate of an earlier frame that a ball could have
+   reached (``max_speed``, within ``max_gap``) earns ``link`` and pays ``gap_cost`` for
+   the time in between, and starting a new segment costs ``restart``. Isolated false
+   candidates rarely pay for a restart, while the ball keeps being found along a
+   plausible path. Segments with fewer than ``min_detections`` are dropped.
+
+Sizes are in ball sizes (the candidate's box), times in seconds, so the settings hold
+for any resolution and frame rate. Only for cameras that do not move: on a panning
+camera, static spots move in the picture.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+from pydantic import BaseModel, ConfigDict
+
+#: Columns of a candidate array: x, y (box center), score, size (longer box side).
+X, Y, CONF, SIZE = range(4)
+
+
+class BallSpec(BaseModel):
+    """Ball selection settings. Recorded in the tracked analysis header's ``params``."""
+
+    model_config = ConfigDict(frozen=True)
+
+    #: Seconds on either side of a candidate in which a static spot is looked for.
+    static_window: float = 5.0
+    #: Share of those frames with a candidate at the same spot that makes it static.
+    static_share: float = 0.1
+    #: Radius of a spot, in ball sizes.
+    static_radius: float = 0.7
+    #: Fastest plausible ball, in ball sizes per second (100 is about 22 m/s).
+    max_speed: float = 105.0
+    #: Longest gap (seconds) a segment bridges.
+    max_gap: float = 0.27
+    #: Scores below this count against a candidate.
+    min_conf: float = 0.05
+    link: float = 0.15
+    #: Cost per second of gap between linked candidates.
+    gap_cost: float = 1.5
+    restart: float = 0.6
+    min_detections: int = 6
+    #: How far above the pitch area a ball may show (in the air), in ball sizes.
+    area_height: float = 10.0
+
+
+def static_candidates(
+    times: np.ndarray, candidates: list[np.ndarray], spec: BallSpec
+) -> list[np.ndarray]:
+    """Per frame, which candidates sit at a static spot (bool arrays).
+
+    Spots are cells of a grid as large as the spot radius (median ball size times
+    ``static_radius``); a candidate's spot is its cell and the 8 around it. Counting is
+    vectorized over all candidates: keys (cell, time) sorted once, then window counts
+    by binary search.
+    """
+    counts = [len(c) for c in candidates]
+    if sum(counts) == 0:
+        return [np.zeros(0, bool) for _ in candidates]
+    allc = np.concatenate([c for c in candidates if len(c)])
+    t = np.repeat(np.asarray(times, np.float64), counts)
+    cell = max(3.0, spec.static_radius * float(np.median(allc[:, SIZE])))
+    cx = np.floor(allc[:, X] / cell).astype(np.int64)
+    cy = np.floor(allc[:, Y] / cell).astype(np.int64)
+    nx = int(cx.max()) + 3
+    ms = np.round(t * 1000).astype(np.int64)
+    scale = int(ms.max()) + 2 * int(spec.static_window * 1000) + 10
+    keys = np.unique((cy + 1) * nx * scale + (cx + 1) * scale + ms)
+    window = int(round(spec.static_window * 1000))
+    hits = np.zeros(len(allc), np.int64)
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            base = (cy + 1 + dy) * nx * scale + (cx + 1 + dx) * scale
+            lo = np.searchsorted(keys, base + ms - window, "left")
+            hi = np.searchsorted(keys, base + ms + window, "right")
+            hits += hi - lo
+    hits -= 1  # the candidate itself
+    frame_ms = np.round(np.asarray(times, np.float64) * 1000).astype(np.int64)
+    frames_in = np.searchsorted(frame_ms, ms + window, "right") - np.searchsorted(
+        frame_ms, ms - window, "left"
+    )
+    static = hits >= spec.static_share * np.maximum(frames_in - 1, 1)
+    return np.split(static, np.cumsum(counts)[:-1])
+
+
+def in_area(candidates: np.ndarray, area, height: float) -> np.ndarray:
+    """Which candidates land in ``area`` when moved down by 0 to ``height`` ball sizes."""
+    steps = np.linspace(0.0, height, max(2, int(height) + 1))
+    inside = np.zeros(len(candidates), bool)
+    for step in steps:
+        moved = np.stack([candidates[:, X], candidates[:, Y] + step * candidates[:, SIZE]], 1)
+        inside |= area.contains(moved)
+    return inside
+
+
+def select_ball(
+    times: np.ndarray,
+    candidates: list[np.ndarray],
+    spec: BallSpec | None = None,
+    area=None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Choose the ball. ``candidates[i]`` is a ``(k, 4)`` array (x, y, score, size) of
+    the ball candidates of the frame at ``times[i]`` (seconds, increasing); ``area`` an
+    optional ``openpitch.core.pitch.PitchArea``.
+
+    Returns, per frame, the index of the chosen candidate (-1: none) and its segment
+    number (-1: none; segments are numbered from 0 in time order).
+    """
+    spec = spec or BallSpec()
+    times = np.asarray(times, np.float64)
+    n = len(times)
+    candidates = [np.asarray(c, np.float64).reshape(-1, 4) for c in candidates]
+    static = static_candidates(times, candidates, spec)
+    usable: list[np.ndarray] = []  # indices into the frame's candidates
+    for i, c in enumerate(candidates):
+        ok = ~static[i]
+        if area is not None and len(c):
+            ok &= in_area(c, area, spec.area_height)
+        usable.append(np.flatnonzero(ok))
+
+    step = float(np.median(np.diff(times))) if n > 1 else 0.0
+    best: list[np.ndarray] = []
+    back: list[list[tuple[int, int] | None]] = []
+    ever, ever_at = 0.0, None  # best total of a path ending before this frame
+    recent: list[int] = []  # frames within max_gap that have usable candidates
+    for i in range(n):
+        idx = usable[i]
+        pts = candidates[i][idx]
+        score = np.full(len(idx), -np.inf)
+        links: list[tuple[int, int] | None] = [ever_at] * len(idx)
+        if len(idx):
+            emit = pts[:, CONF] - spec.min_conf
+            score = ever - spec.restart + emit
+            recent = [u for u in recent if times[i] - times[u] <= spec.max_gap + 1e-9]
+            for u in recent:
+                prev = candidates[u][usable[u]]
+                dt = times[i] - times[u]
+                dx = pts[:, None, X] - prev[None, :, X]
+                dist = np.hypot(dx, pts[:, None, Y] - prev[None, :, Y])
+                size = np.maximum(pts[:, None, SIZE], prev[None, :, SIZE])
+                reach = dist <= spec.max_speed * size * dt
+                value = best[u][None, :] + spec.link - spec.gap_cost * max(0.0, dt - step)
+                value = np.where(reach, value, -np.inf)
+                j = np.argmax(value, axis=1)
+                v = value[np.arange(len(idx)), j] + emit
+                better = v > score
+                score = np.where(better, v, score)
+                for k in np.flatnonzero(better):
+                    links[k] = (u, int(j[k]))
+        best.append(score)
+        back.append(links)
+        if len(idx):
+            recent.append(i)
+            k = int(np.argmax(score))
+            # ``ever`` is used from the next frame on: a restart never links within a frame.
+            if score[k] > ever:
+                ever, ever_at = float(score[k]), (i, k)
+
+    chosen = np.full(n, -1, np.int64)
+    node = ever_at
+    while node is not None:
+        i, k = node
+        chosen[i] = usable[i][k]
+        node = back[i][k]
+
+    # Segments: chosen frames joined by gaps of at most max_gap; short ones dropped.
+    segment = np.full(n, -1, np.int64)
+    frames = np.flatnonzero(chosen >= 0)
+    groups: list[list[int]] = []
+    for i in frames:
+        if groups and times[i] - times[groups[-1][-1]] <= spec.max_gap + 1e-9:
+            groups[-1].append(int(i))
+        else:
+            groups.append([int(i)])
+    number = 0
+    for group in groups:
+        if len(group) < spec.min_detections:
+            chosen[group] = -1
+            continue
+        segment[group] = number
+        number += 1
+    return chosen, segment

@@ -46,7 +46,7 @@ since files are append-only) whose header names the tracker and the detection ru
   tracks (keeps players through occlusions), new tracks confirmed after 2 frames, lost
   tracks kept 30 frames. Greedy IoU matching instead of an optimal assignment (no SciPy;
   rarely different with IoU costs). Frame gaps from a stride are part of the motion
-  model. The ball is not tracked (issue 13).
+  model. The ball is chosen separately ("Ball" below).
 - CPU only, about 1000 frames/s: it runs on a coach laptop from a detection file, and
   can be redone with other settings without detecting again. Studio prefers a tracked
   analysis over a detection run and colors boxes by track.
@@ -79,6 +79,39 @@ one analysis.
   picture; there the area has to come from the pitch outline projected through the
   per-frame calibration (phase 4).
 
+## Ball
+The detector keeps ball candidates down to a score of 0.05, and tracking picks the one
+real ball among them (`openpitch.core.track.ball`).
+- On 10 s of the static Osmo view (tiled detection, every second frame) there were 50
+  ball candidates per frame. The ball itself scored 0.05 to 0.7, mostly below 0.25 on
+  the far side, while leaves on the turf, the floodlights, a spare ball by the rail and
+  a sign scored up to 0.5. So the score cannot tell them apart; behaviour over time can.
+- Static spots: leaves and lights stay at one spot, even when detected only now and
+  then. Candidates at a spot (0.7 ball sizes, on a grid) where candidates show up in at
+  least 10% of the frames within 5 s either side are dropped: 80 to 95% of all
+  candidates. A ball lying still that long (before a free kick) is lost meanwhile.
+- Pitch area: candidates outside are dropped, except above it by up to 10 ball sizes (a
+  ball in the air shows above its ground point). This removes the spectators' heads and
+  hats in front of the camera and the lights beyond the fence.
+- One path: dynamic programming over the frames picks at most one candidate per frame.
+  Linking to a candidate a ball could have reached (up to 105 ball sizes per second,
+  about 22 m/s, within 0.27 s) earns a bonus, gaps cost per second, and starting a new
+  segment costs more than an isolated false candidate earns. Segments shorter than 6
+  detections are dropped. All in seconds and ball sizes, so it holds for any resolution
+  and frame rate.
+- Result on that clip: the ball was chosen in 178 of 300 frames, in one segment. Of 40
+  chosen frames checked by eye, about 34 were the ball; the rest were bright yellow
+  boots next to it and a light beyond the fence that a tighter pitch area excludes.
+  Whole-frame detection lost the ball as soon as it was on the far side (it is about 4
+  px at the network's resolution), so the ball needs tiled detection on this camera.
+- Stored in the tracked analysis: the chosen candidates get a track id per segment, 1
+  to n, ahead of the player ids; all other candidates stay without one. Gaps are not
+  filled in the file; interpolating across them is left to readers (Studio, later).
+- Static camera only: on a panning camera static spots move in the picture (camera-
+  motion compensation, phase 4). A football-trained ball model would help on both.
+- Detection files grow with the candidates: about 1.7 MB per 10 s tiled at 30
+  frames/s, so about 300 MB per half.
+
 ## Resolution
 Detector input is far smaller than 4K, so distant players can shrink below what the
 detector finds. Tiled (sliced) inference cuts the frame into overlapping tiles that the
@@ -107,9 +140,9 @@ Findings:
   option for 11v11 and distant views.
 - Both find spectators, coaches and parents. A pitch area (above) keeps only the
   people on the pitch.
-- COCO `sports ball` is not a usable ball detector here: it fires on leaves on the turf
-  and on lens flares around floodlights, as well as on the ball (issue 13). The ball
-  needs a football-trained model and/or temporal filtering.
+- COCO `sports ball` alone is not a usable ball detector here: it fires on leaves on the
+  turf and on lens flares around floodlights, as well as on the ball. Choosing the ball
+  over time ("Ball" below) makes it usable on a static camera.
 - GPU inference is about 20 ms per 1280 px image for yolo26m in fp16. Before frames
   were decoded in the detector's channel order, a third of the time went into copying
   tiles.

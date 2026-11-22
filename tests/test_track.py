@@ -178,3 +178,34 @@ def test_track_cli_area(tmp_path):
     assert "pitch area: 4 points" in result.output and "1 tracks" in result.output
     result = runner.invoke(main, ["track", str(src), "--area", "none"])
     assert "2 tracks" in result.output
+
+
+def test_the_ball_gets_its_own_track_ids(tmp_path):
+    # A ball moving along the frame (weak), a leaf flickering at one spot (strong).
+    header = Header(video=VIDEO, params={"stage": "detect"})
+    src = tmp_path / "b.mp4.analysis.jsonl"
+    with AnalysisWriter.open(src, header) as w:
+        for f in range(150):  # 5 s: longer than a ball stays at one spot
+            dets = [
+                Detection(cls="person", conf=0.9, bbox=box(100 + f, 100)),
+                Detection(cls="ball", conf=0.08, bbox=box(20 + 4 * f, 300, 8, 8)),
+            ]
+            if f % 3 == 0:
+                dets.append(Detection(cls="ball", conf=0.5, bbox=box(600, 320, 8, 8)))
+            w.write(Frame(frame=f, pts=f, detections=dets))
+    result = track_analysis(src)
+    assert (result.ball_frames, result.ball_segments, result.tracks) == (150, 1, 1)
+    analysis = Analysis.load(result.output)
+    assert analysis.header.params["ball"]["max_gap"] == 0.27
+    for frame in analysis.frames.values():
+        ids = [d.track_id for d in frame.detections]
+        assert ids[:2] == [2, 1]  # the ball segment is 1, the player follows
+        assert ids[2:] in ([], [None])  # the leaf is not chosen
+
+    result = track_analysis(src, select_ball_path=False)
+    assert result.ball_frames == 0
+    frame = Analysis.load(result.output).frames[3]
+    assert [d.track_id for d in frame.detections] == [1, None, None]
+
+    out = CliRunner().invoke(main, ["track", str(src)])
+    assert "ball: in 150 frames, 1 segments" in out.output

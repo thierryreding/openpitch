@@ -90,7 +90,8 @@ own: the first file next to the video (or in the user data directory) whose fing
 matches, a tracked one before a detection run, or one chosen with File > Open analysis.
 Boxes are drawn in source pixels over the original or the proxy, colored by track (or by
 class), with the track id; between analyzed frames of a strided run the last analyzed
-frame shows, up to the stride. D toggles them.
+frame shows, up to the stride. D toggles them. Of the ball candidates, a tracked analysis
+shows the chosen ball only; a detection run shows candidates scoring at least 0.25.
 - Analysis > Detect players runs `detect_video` (whole frames, every frame) as a job,
   offered only when a detector backend works here (`available_backends`). Analysis >
   Track players runs the tracker on the detection run on screen (or the one a tracked

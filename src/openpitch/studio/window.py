@@ -75,6 +75,8 @@ EXACT_AFTER_MS = 200
 #: more than decoding on, so skipping ahead would make it fall further behind), and
 #: shows every frame it decodes.
 MAX_PLAY_LAG = 0.25
+#: Ball candidates of a detection run without ball selection shown from this score.
+BALL_SHOW_CONF = 0.25
 #: Slow-downs in one playback before Studio suggests a proxy.
 SLOW_HINT_AFTER = 20
 
@@ -219,7 +221,7 @@ class VideoView(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         for det, off in zip(self.detections, self.off_pitch, strict=True):
             x1, y1, x2, y2 = det.bbox
-            if det.track_id is not None:
+            if det.track_id is not None and det.cls != "ball":
                 # Golden-ratio hues: neighbouring ids get clearly different colors.
                 color = QColor.fromHsvF((det.track_id * 0.618034) % 1.0, 0.85, 1.0)
             else:
@@ -231,7 +233,7 @@ class VideoView(QWidget):
                     target.left() + x1 * sx, target.top() + y1 * sy, (x2 - x1) * sx, (y2 - y1) * sy
                 )
             )
-            if det.track_id is not None:
+            if det.track_id is not None and det.cls != "ball":
                 p.drawText(
                     QPointF(target.left() + x1 * sx, target.top() + y1 * sy - 2), str(det.track_id)
                 )
@@ -595,11 +597,24 @@ class MainWindow(QMainWindow):
         show = self.overlay is not None and self.show_detections_action.isChecked()
         frame = self.shown if self.shown is not None else self.current
         detections = self.overlay.at(frame) if show and self.overlay else []
+        detections = self._ball_shown(detections)
         off = self._off_pitch(detections)
         if not self.show_off_pitch_action.isChecked():
             detections = [d for d, o in zip(detections, off, strict=True) if not o]
             off = [False] * len(detections)
         self.view.set_detections(detections, off)
+
+    def _ball_shown(self, detections: list[Detection]) -> list[Detection]:
+        """Detection runs keep weak ball candidates for ball selection (dozens a frame);
+        show the chosen ball of a tracked analysis, or only confident candidates."""
+        if self.overlay is None:
+            return detections
+        chosen = "ball" in self.overlay.analysis.header.params
+        return [
+            d
+            for d in detections
+            if d.cls != "ball" or (d.track_id is not None if chosen else d.conf >= BALL_SHOW_CONF)
+        ]
 
     def _off_pitch(self, detections: list[Detection]) -> list[bool]:
         """Per detection: a person outside the pitch area (the same test as tracking)."""

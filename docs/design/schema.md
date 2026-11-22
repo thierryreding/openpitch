@@ -64,7 +64,7 @@ Resolution rule: use the frame's own `homography` if present, otherwise the most
 ### Detection
 | field | notes |
 |---|---|
-| `track_id` | integer, stable within a file; null if untracked |
+| `track_id` | integer, stable within a file; null if untracked. For `ball`: set only on the chosen ball, one id per segment of its path (all other ball candidates are null) |
 | `cls` | `player` \| `goalkeeper` \| `referee` \| `ball` \| ... (sport-dependent) |
 | `conf` | detector confidence |
 | `bbox` | `[x1, y1, x2, y2]` source pixels |
@@ -121,6 +121,8 @@ union, append-only. Small files that coaches can send around.
 
 ## Open points
 Tracked as issues (drafts in [docs/issues/](../issues/)): pitch coordinate conventions per
-sport, optional pose keypoints, ball handling, how team assignment is computed, and
+sport, optional pose keypoints, how team assignment is computed, and
 `.jsonl` vs `.jsonl.zst` compression. Decided: metric internally, yards only for display;
-team stored per player detection.
+team stored per player detection; the ball is all candidates in the detection run and
+the chosen ones marked by `track_id` in the tracked run, gaps interpolated on load
+(issue 13).
