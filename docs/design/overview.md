@@ -60,6 +60,9 @@ Phase 1 was accepted on 2026-11-08. Phases 2-5 are still proposed.
 2. Schema and extraction foundation: pydantic models in core, JSONL read/write, CLI
    detect + track on the static tactical camera (also launchable from Studio via the core
    job API, with progress/cancel), Studio loads JSONL and draws boxes on the video.
+   Done: analysis schema with resumable writing, `openpitch detect` (tiled),
+   `openpitch track` (ByteTrack in NumPy), Studio overlay and both stages as Studio
+   jobs. Still to do: a pitch-area filter, ball handling.
 3. Pitch model and calibration: manual calibration UI (overlay file), derived pitch
    positions, top-down pitch diagram view. Done ahead of it: camera calibration (lens and
    field of view, `openpitch camera`, a full-screen board in Studio; see

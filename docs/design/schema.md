@@ -14,7 +14,8 @@ detector, tiling, stride, frame range): a run resumes only a file with the same 
 (ignoring `created_at` and `openpitch_version`), and never overwrites another analysis.
 Detections are written with bbox and foot to 0.1 px and conf to 3 decimals. Default file
 name: `<video file name>.analysis.jsonl` next to the video
-(`<video file name>.<view id>.analysis.jsonl` for other views).
+(`<video file name>.<view id>.analysis.jsonl` for other views); Studio loads the first one
+next to the video whose fingerprint matches.
 
 ## Principles
 - One JSONL file per analyzed *view* (video + optional crop + pitch model). Twin mode = two files, same video.

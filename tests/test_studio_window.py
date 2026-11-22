@@ -225,6 +225,81 @@ def test_drag_clip_edges(app, window):
     assert (event.pts_start, event.pts_end) == (window.index.pts_of(69), window.index.pts_of(70))
 
 
+def test_detections_overlay(app, videos, tmp_path):
+    from openpitch.core.detect import DetectorSpec
+    from openpitch.core.detect.run import detect_video
+    from openpitch.core.schema.analysis import Crop, View
+    from openpitch.studio.window import MainWindow
+
+    src = tmp_path / "game.mp4"
+    src.write_bytes(videos["regular"].read_bytes())
+    view = View(crop=Crop(x=8, y=4, w=32, h=40))
+    detect_video(src, detector=DetectorSpec(backend="detect_fake:whole"), stride=10, view=view)
+    w = MainWindow(hwaccel=None)
+    w.show()
+    try:
+        w.open(src)
+        _until(app, lambda: w.overlay is not None and w.view.image is not None)
+        assert "Analysis game.mp4.analysis.jsonl: 9 frames" in w.statusBar().currentMessage()
+        w.seek(25)
+        _until(app, lambda: w.shown == 25)
+        (det,) = w.view.detections  # from frame 20, within the stride
+        assert det.bbox == (8.0, 4.0, 40.0, 44.0)
+        w.show_detections_action.trigger()
+        assert w.view.detections == []
+        w.show_detections_action.trigger()
+        w.view.grab()  # paints the boxes
+        assert w.view.detections
+    finally:
+        w.close()
+
+
+def test_detect_from_studio(app, window):
+    from openpitch.core.detect import DetectorSpec
+
+    window.detect_reason = None  # the fake backend works everywhere
+    window.detect_options = {"tiles": None, "detector": DetectorSpec(backend="detect_fake:whole")}
+    job = window.detect()
+    assert window.progress.isVisibleTo(window) and window.cancel_button.isVisibleTo(window)
+    _until(app, lambda: window.job is None, timeout=120)
+    assert job.outcome.kind == "done", job.outcome
+    assert not window.progress.isVisibleTo(window)
+    _until(app, lambda: window.overlay is not None)
+    assert len(window.overlay.frames) == 90
+
+    assert window.track_action.isEnabled()
+    job = window.track()
+    _until(app, lambda: window.job is None, timeout=120)
+    assert job.outcome.kind == "done", job.outcome
+    _until(app, lambda: window.overlay.analysis.header.params["stage"] == "track")
+    assert not window.track_action.isEnabled()
+    window.seek(10)
+    _until(app, lambda: window.shown == 10)
+    assert [d.track_id for d in window.view.detections] == [1]
+
+
+def test_detection_capability_check():
+    from openpitch.studio.window import detection_unavailable
+
+    reason = detection_unavailable()
+    assert reason is None or "not installed" in reason
+
+
+def test_tracked_analysis_is_preferred(tmp_path):
+    from openpitch.core.schema.analysis import AnalysisVideo, AnalysisWriter, Header
+    from openpitch.studio.overlay import pick_analysis
+
+    video = AnalysisVideo(
+        content_hash="opfp1:00", width=8, height=8, time_base="1/30", frame_count=1
+    )
+    paths = []
+    for name, stage in (("a.analysis.jsonl", "detect"), ("b.analysis.jsonl", "track")):
+        AnalysisWriter.open(tmp_path / name, Header(video=video, params={"stage": stage})).close()
+        paths.append(tmp_path / name)
+    assert pick_analysis(paths) == tmp_path / "b.analysis.jsonl"
+    assert pick_analysis(paths[:1]) == paths[0]
+
+
 def test_opening_a_camera_proxy_opens_the_original(app, videos, tmp_path):
     from openpitch.studio.window import MainWindow
 

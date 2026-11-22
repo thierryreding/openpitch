@@ -13,7 +13,7 @@ import os
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, Qt, QTimer
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import (
     QAction,
     QColor,
@@ -23,6 +23,7 @@ from PySide6.QtGui import (
     QKeySequence,
     QPainter,
     QPaintEvent,
+    QPen,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -41,12 +42,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from openpitch.core.detect.run import detect_video
 from openpitch.core.jobs import Job
+from openpitch.core.schema.analysis import Analysis, Detection
 from openpitch.core.schema.annotations import Annotations, AnnotationsError, Event, open_for_video
+from openpitch.core.track.run import track_analysis
 from openpitch.core.video import FrameIndex, plan_clip, snap_frames
 from openpitch.core.video.clip import ClipRequest, export_clips, unique_outputs
 from openpitch.core.video.proxy import camera_original, make_proxy
 from openpitch.studio.frames import FrameServer, OpenedVideo, Shown
+from openpitch.studio.overlay import AnalysisLoader, Overlay
 from openpitch.studio.timeline import ClipMark, Timeline, format_time
 
 VIDEO_FILTER = "Videos (*.mp4 *.MP4 *.m4v *.mov *.MOV *.mkv *.LRF *.lrf);;All files (*)"
@@ -68,15 +73,27 @@ SLOW_HINT_AFTER = 20
 class VideoView(QWidget):
     """Shows the current preview frame, scaled to fit, with its aspect ratio."""
 
+    #: Box colors by detection class.
+    COLORS = {"ball": "#ffd400", "referee": "#ff40ff", "goalkeeper": "#ff8c00"}
+    DEFAULT_COLOR = "#00e5ff"
+
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.image: QImage | None = None
         self.placeholder = "Open a video: File > Open (Ctrl+O), or drop a file here"
         self.setMinimumSize(320, 180)
+        #: Size of the source video: detections are in its pixels.
+        self.source_size: tuple[int, int] | None = None
+        self.detections: list[Detection] = []
 
     def set_image(self, image: QImage | None) -> None:
         self.image = image
         self.update()
+
+    def set_detections(self, detections: list[Detection]) -> None:
+        if detections is not self.detections:
+            self.detections = detections
+            self.update()
 
     def paintEvent(self, event: QPaintEvent) -> None:
         p = QPainter(self)
@@ -91,6 +108,32 @@ class VideoView(QWidget):
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         target = QRectF((w - dw) / 2, (h - dh) / 2, dw, dh)
         p.drawImage(target, self.image)
+        if self.detections and self.source_size is not None:
+            self._paint_detections(p, target)
+
+    def _paint_detections(self, p: QPainter, target: QRectF) -> None:
+        assert self.source_size is not None
+        sx = target.width() / self.source_size[0]
+        sy = target.height() / self.source_size[1]
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        for det in self.detections:
+            x1, y1, x2, y2 = det.bbox
+            if det.track_id is not None:
+                # Golden-ratio hues: neighbouring ids get clearly different colors.
+                color = QColor.fromHsvF((det.track_id * 0.618034) % 1.0, 0.85, 1.0)
+            else:
+                color = QColor(self.COLORS.get(det.cls, self.DEFAULT_COLOR))
+            color.setAlphaF(0.4 + 0.6 * min(1.0, det.conf))
+            p.setPen(QPen(color, 1.5))
+            p.drawRect(
+                QRectF(
+                    target.left() + x1 * sx, target.top() + y1 * sy, (x2 - x1) * sx, (y2 - y1) * sy
+                )
+            )
+            if det.track_id is not None:
+                p.drawText(
+                    QPointF(target.left() + x1 * sx, target.top() + y1 * sy - 2), str(det.track_id)
+                )
 
 
 class ClipList(QTreeWidget):
@@ -122,6 +165,16 @@ def _clip_events(annotations: Annotations | None) -> list[Event]:
     return sorted((e for e in annotations.events if e.is_span), key=lambda e: e.pts_start)
 
 
+def detection_unavailable() -> str | None:
+    """Why Studio cannot detect here (None: it can): the capability check."""
+    from openpitch.core.detect import available_backends
+
+    reasons = available_backends()
+    if any(reason is None for reason in reasons.values()):
+        return None
+    return "; ".join(f"{name}: {reason}" for name, reason in reasons.items())
+
+
 class MainWindow(QMainWindow):
     def __init__(self, hwaccel: str | None = "auto") -> None:
         super().__init__()
@@ -141,6 +194,10 @@ class MainWindow(QMainWindow):
         self._job_title = ""
         self._reopen_at = 0
         self.use_proxy = True
+        #: Keyword arguments for ``detect_video`` (Analysis > Detect players). Whole
+        #: frames: near real time, and they found the players on both cameras
+        #: (docs/design/pipeline.md); tiling stays a CLI option.
+        self.detect_options: dict = {"tiles": None}
         #: The frame whose exact (original) image is on screen, if any.
         self._exact_for: int | None = None
         self._play_from: tuple[float, float] | None = None
@@ -160,6 +217,12 @@ class MainWindow(QMainWindow):
         self.full.frameReady.connect(self._full_ready)
         self.full.status.connect(self._server_status)
         self.full.start()
+        self.overlay: Overlay | None = None
+        self.overlay_path: Path | None = None
+        self.loader = AnalysisLoader()
+        self.loader.loaded.connect(self._analysis_loaded)
+        self.loader.failed.connect(self._analysis_failed)
+        self.loader.start()
         self.exact_timer = QTimer(self, singleShot=True, interval=EXACT_AFTER_MS)
         self.exact_timer.timeout.connect(self._request_exact)
 
@@ -246,6 +309,7 @@ class MainWindow(QMainWindow):
         self._action(
             file, "&Open video…", QKeySequence.StandardKey.Open, self.open_dialog, video=False
         )
+        self._action(file, "Open &analysis…", "Ctrl+Shift+O", self.open_analysis_dialog)
         file.addSeparator()
         self.export_action = self._action(file, "&Export clips…", "Ctrl+E", self.export_dialog)
         self.proxy_action = self._action(file, "Make &proxy", None, self.make_proxy)
@@ -273,11 +337,24 @@ class MainWindow(QMainWindow):
             clips, "&Delete clip", [QKeySequence.StandardKey.Delete, "Backspace"], self.delete_clips
         )
 
+        analysis = bar.addMenu("&Analysis")
+        self.detect_action = self._action(analysis, "&Detect players", None, self.detect)
+        self.detect_reason = detection_unavailable()
+        if self.detect_reason:
+            self.detect_action.setToolTip(self.detect_reason)
+        self.track_action = self._action(analysis, "&Track players", None, self.track)
+        analysis.setToolTipsVisible(True)
+
         view = bar.addMenu("&View")
         self._action(view, "Zoom in", ["+", "="], lambda: self.timeline.zoom(2.0))
         self._action(view, "Zoom out", "-", lambda: self.timeline.zoom(0.5))
         self._action(view, "Whole video", "0", self.timeline.fit)
         view.addSeparator()
+        self.show_detections_action = self._action(
+            view, "Show detections", "D", self._update_overlay
+        )
+        self.show_detections_action.setCheckable(True)
+        self.show_detections_action.setChecked(True)
         self.use_proxy_action = self._action(view, "Preview from proxy", None, self._toggle_proxy)
         self.use_proxy_action.setCheckable(True)
         self.use_proxy_action.setChecked(True)
@@ -293,6 +370,12 @@ class MainWindow(QMainWindow):
             has_video and not busy and bool(_clip_events(self.annotations))
         )
         self.proxy_action.setEnabled(has_video and not busy)
+        self.detect_action.setEnabled(has_video and not busy and not self.detect_reason)
+        detections = (
+            self.overlay is not None
+            and self.overlay.analysis.header.params.get("stage") == "detect"
+        )
+        self.track_action.setEnabled(has_video and not busy and detections)
 
     # -- opening ----------------------------------------------------------------------
 
@@ -313,6 +396,8 @@ class MainWindow(QMainWindow):
         self.view.set_image(None)
         self.view.placeholder = f"Opening {path.name}…"
         self.timeline.set_index(None)
+        self.overlay = None
+        self.view.set_detections([])
         self._exact_for = None
         self.exact_timer.stop()
         self._show_saved_location()
@@ -324,6 +409,9 @@ class MainWindow(QMainWindow):
         self.video = video
         self.current, self.shown, self.pending_in, self.selected = 0, None, None, None
         self.timeline.set_index(video.index)
+        self.view.source_size = (video.info.width, video.info.height)
+        if video.index.content_hash:
+            self.loader.find(video.path, video.index.content_hash)
         if video.proxy is not None:
             self.full.attach(video.path, video.index)
         decoder = video.hwaccel or "software"
@@ -350,6 +438,43 @@ class MainWindow(QMainWindow):
         self._update_enabled()
         frame, self._reopen_at = self._reopen_at, 0
         self.seek(min(frame, len(video.index) - 1))
+
+    # -- analysis overlay -------------------------------------------------------------
+
+    def open_analysis_dialog(self) -> None:
+        if self.video is None:
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Open analysis", str(self.video.path.parent), "Analysis (*.jsonl);;All files (*)"
+        )
+        if path:
+            self.loader.load(Path(path))
+
+    def _analysis_loaded(self, path: Path | None, analysis: Analysis | None) -> None:
+        if path is None or analysis is None or self.video is None:
+            return
+        if analysis.header.video.content_hash != self.video.index.content_hash:
+            QMessageBox.warning(
+                self, "Another video", f"{path.name} is the analysis of another video."
+            )
+            return
+        self.overlay = Overlay(analysis)
+        self.overlay_path = path
+        self._update_overlay()
+        self._update_enabled()
+        models = ", ".join(m.name for m in analysis.header.models) or "no model"
+        self.statusBar().showMessage(
+            f"Analysis {path.name}: {len(self.overlay.frames)} frames,"
+            f" {self.overlay.detections} detections ({models})"
+        )
+
+    def _analysis_failed(self, message: str) -> None:
+        QMessageBox.warning(self, "Could not load the analysis", message)
+
+    def _update_overlay(self) -> None:
+        show = self.overlay is not None and self.show_detections_action.isChecked()
+        frame = self.shown if self.shown is not None else self.current
+        self.view.set_detections(self.overlay.at(frame) if show and self.overlay else [])
 
     def _server_status(self, text: str) -> None:
         self.statusBar().showMessage(text)
@@ -432,6 +557,7 @@ class MainWindow(QMainWindow):
         self._exact_for = None
         self.shown = shown.frame
         self.view.set_image(shown.image)
+        self._update_overlay()
         self._update_time_label()
 
     def _full_ready(self, shown: Shown) -> None:
@@ -445,6 +571,7 @@ class MainWindow(QMainWindow):
         self._exact_for = shown.frame
         self.shown = shown.frame
         self.view.set_image(shown.image)
+        self._update_overlay()
         self._update_time_label()
 
     @property
@@ -797,6 +924,40 @@ class MainWindow(QMainWindow):
             Job(make_proxy, path), f"Making a proxy of {path.name}…", "Proxy", done
         )
 
+    def detect(self) -> Job | None:
+        """Detect players in the open video (whole frames, every frame) as a job, then
+        show the result. Only offered when a detector backend works here."""
+        if self.video is None or self.job is not None or self.detect_reason:
+            return None
+        path = self.video.path
+
+        def done(result) -> None:
+            self.statusBar().showMessage(
+                f"Detected {result.detections} objects in {result.frames} frames"
+                f" ({result.fps:.1f} frames/s)"
+            )
+            if self.video is not None and self.video.path == path:
+                self.loader.load(Path(result.output))
+
+        label = f"Detecting players in {path.name}…"
+        return self._run_job(
+            Job(detect_video, path, **self.detect_options), label, "Detection", done
+        )
+
+    def track(self) -> Job | None:
+        """Track the players of the detection run on screen (CPU), then show the result."""
+        if self.video is None or self.job is not None or self.overlay is None:
+            return None
+        source, path = self.overlay_path, self.video.path
+
+        def done(result) -> None:
+            self.statusBar().showMessage(f"{result.tracks} tracks in {result.frames} frames")
+            if self.video is not None and self.video.path == path:
+                self.loader.load(Path(result.output))
+
+        label = f"Tracking players in {source.name}…"
+        return self._run_job(Job(track_analysis, source), label, "Tracking", done)
+
     def _toggle_proxy(self, checked: bool) -> None:
         self.use_proxy = checked
         self._reopen()
@@ -867,4 +1028,5 @@ class MainWindow(QMainWindow):
                 self.job.terminate()
         self.server.stop()
         self.full.stop()
+        self.loader.stop()
         super().closeEvent(event)

@@ -21,7 +21,8 @@ detection, homography to a pitch model.
 ## Detection (stage 1, first part)
 `openpitch detect VIDEO` (`openpitch.core.detect`, a job) writes `frame` records with
 detections to the analysis file ([schema.md](schema.md)), one line per frame as soon as
-it is done; running it again continues an interrupted run.
+it is done; running it again continues an interrupted run. Studio draws them
+([studio.md](studio.md)).
 - Detector backends behind `make_detector(DetectorSpec)`: Ultralytics
   ([0007](../decisions/0007-ultralytics-as-baseline-detector.md)), or any
   `"module:factory"`. A backend takes images in the channel order it declares, and
@@ -47,7 +48,8 @@ since files are append-only) whose header names the tracker and the detection ru
   rarely different with IoU costs). Frame gaps from a stride are part of the motion
   model. The ball is not tracked (issue 13).
 - CPU only, about 1000 frames/s: it runs on a coach laptop from a detection file, and
-  can be redone with other settings without detecting again.
+  can be redone with other settings without detecting again. Studio prefers a tracked
+  analysis over a detection run and colors boxes by track.
 - On 10 s of real footage: the static Osmo view kept 21 of about 33 people in one track
   for at least 90% of the clip (50 tracks in all). On the Falcon, tracks break whenever
   the camera pans, since the motion model ignores camera motion: only 6 tracks covered

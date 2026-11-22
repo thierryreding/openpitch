@@ -84,10 +84,23 @@ The first open of a 17 GB Osmo file from a USB disk took 20 s (the frame index,
 [0009](../decisions/0009-frame-index-disk-cache.md)); later opens take well under a
 second. Coach laptops are untested (issue 06).
 
+## Analysis overlay
+Studio loads an analysis of the open video ([schema.md](schema.md)) on a thread of its
+own: the first file next to the video (or in the user data directory) whose fingerprint
+matches, a tracked one before a detection run, or one chosen with File > Open analysis.
+Boxes are drawn in source pixels over the original or the proxy, colored by track (or by
+class), with the track id; between analyzed frames of a strided run the last analyzed
+frame shows, up to the stride. D toggles them.
+- Analysis > Detect players runs `detect_video` (whole frames, every frame) as a job,
+  offered only when a detector backend works here (`available_backends`). Analysis >
+  Track players runs the tracker on the detection run on screen; it is CPU only and
+  always available.
+
 ## Jobs
-Export and proxy generation run as jobs in a worker process
+Export, proxy generation, detection and tracking run as jobs in a worker process
 (`openpitch.core.jobs`, [architecture.md](architecture.md)). Progress and Cancel are in
-the status bar, so Studio stays usable during long jobs. Cancelling leaves no partial file.
+the status bar, so Studio stays usable during long jobs (detection of a whole match).
+Cancelling leaves no partial file (a detection run continues where it stopped).
 
 Export always asks for the output folder. The dialog starts in the last export folder,
 else in the video's folder if it is writable, else in the home folder: exports are
@@ -95,4 +108,4 @@ for passing on, and a read-only card or drive is never a useful default.
 
 ## Still to do
 Audio playback, point events with a sport vocabulary (issue 09), multi-file recordings
-as one timeline (video.md), analysis overlays (phase 2).
+as one timeline (video.md), a pitch area for the analysis, detection settings in the UI.
