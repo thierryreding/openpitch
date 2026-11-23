@@ -13,6 +13,7 @@ import os
 import time
 from pathlib import Path
 
+import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QAction,
@@ -47,6 +48,8 @@ from PySide6.QtWidgets import (
 
 from openpitch.core.detect.run import detect_video
 from openpitch.core.jobs import Job
+from openpitch.core.motion import apply as map_points
+from openpitch.core.motion import map_boxes
 from openpitch.core.pitch import PitchArea
 from openpitch.core.schema.analysis import DEFAULT_VIEW, Analysis, Detection
 from openpitch.core.schema.annotations import (
@@ -116,6 +119,9 @@ class VideoView(QWidget):
         #: The pitch area in source pixels, and the one being drawn.
         self.area: list[tuple[float, float]] | None = None
         self.area_draft: list[tuple[float, float]] | None = None
+        #: The reference picture mapped to the frame on screen (camera motion), for
+        #: drawing the area where it is in this frame; None: unmoved.
+        self.area_warp: np.ndarray | None = None
         #: While labeling the ball: the label of the frame on screen and a caption.
         self.labeling = False
         self.ball_label: tuple[float, float, float, float] | None = None
@@ -244,7 +250,10 @@ class VideoView(QWidget):
             p.setBrush(Qt.BrushStyle.NoBrush)
             return
         assert self.area is not None
-        outline = QPolygonF([self.to_widget(x, y) for x, y in self.area])
+        points = self.area
+        if self.area_warp is not None:
+            points = [tuple(p) for p in map_points(self.area_warp, self.area)]
+        outline = QPolygonF([self.to_widget(x, y) for x, y in points])
         # A dark line under the light dashes: visible on grass and on bright footage.
         shadow = QColor("black")
         shadow.setAlphaF(0.5)
@@ -380,6 +389,9 @@ class MainWindow(QMainWindow):
         self.view.areaClicked.connect(self._area_clicked)
         self.view.labelClicked.connect(self._label_clicked)
         self.labeler: BallLabeler | None = None
+        #: The video's camera motion (``openpitch.core.schema.motion``), if measured.
+        self.motion = None
+        self.motion_path: Path | None = None
         self._pitch: PitchArea | None = None
         self.timeline = Timeline()
         self.timeline.scrubbed.connect(self._scrubbed)
@@ -501,6 +513,16 @@ class MainWindow(QMainWindow):
         if self.detect_reason:
             self.detect_action.setToolTip(self.detect_reason)
         self.track_action = self._action(analysis, "&Track players", None, self.track)
+        self.motion_action = self._action(
+            analysis, "Measure camera &motion", None, self.measure_motion
+        )
+        from openpitch.core.motion.estimate import unavailable as motion_unavailable
+
+        self.motion_reason = motion_unavailable()
+        self.motion_action.setToolTip(
+            self.motion_reason
+            or "For a camera swaying on a mast: keeps the pitch area in place in every frame"
+        )
         # Whole frames: near real time, finds the players on both cameras. Tiles: the
         # ball on the far side too, at about 3 frames/s (docs/design/pipeline.md).
         settings = analysis.addMenu("Detection settings")
@@ -572,6 +594,7 @@ class MainWindow(QMainWindow):
         self.proxy_action.setEnabled(has_video and not busy)
         self.detect_action.setEnabled(has_video and not busy and not self.detect_reason)
         self.track_action.setEnabled(has_video and not busy and self._detections_file() is not None)
+        self.motion_action.setEnabled(has_video and not busy and not self.motion_reason)
         drawing = self.drawing_area
         labeling = self.labeler is not None
         self.label_action.setEnabled(has_video and not drawing)
@@ -624,6 +647,7 @@ class MainWindow(QMainWindow):
         self.view.source_size = (video.info.width, video.info.height)
         if video.index.content_hash:
             self.loader.find(video.path, video.index.content_hash)
+        self._load_motion()
         if video.proxy is not None:
             self.full.attach(video.path, video.index)
         decoder = video.hwaccel or "software"
@@ -690,7 +714,9 @@ class MainWindow(QMainWindow):
         frame = self.shown if self.shown is not None else self.current
         detections = self.overlay.at(frame) if show and self.overlay else []
         detections = self._ball_shown(detections)
-        off = self._off_pitch(detections)
+        warp = self._warp(frame)
+        self.view.area_warp = np.linalg.inv(warp) if warp is not None else None
+        off = self._off_pitch(detections, warp)
         if not self.show_off_pitch_action.isChecked():
             detections = [d for d, o in zip(detections, off, strict=True) if not o]
             off = [False] * len(detections)
@@ -709,13 +735,14 @@ class MainWindow(QMainWindow):
             if d.cls != "ball" or (d.track_id is not None if chosen else d.conf >= BALL_SHOW_CONF)
         ]
 
-    def _off_pitch(self, detections: list[Detection]) -> list[bool]:
-        """Per detection: a person outside the pitch area (the same test as tracking)."""
+    def _off_pitch(self, detections: list[Detection], warp=None) -> list[bool]:
+        """Per detection: a person outside the pitch area (the same test as tracking,
+        through the camera motion ``warp`` if there is one)."""
         off = [False] * len(detections)
         people = [i for i, d in enumerate(detections) if d.cls not in UNTRACKED]
         if self._pitch is None or not people:
             return off
-        on = self._pitch.on_pitch([detections[i].bbox for i in people])
+        on = self._pitch.on_pitch(map_boxes([detections[i].bbox for i in people], warp))
         for i, inside in zip(people, on, strict=True):
             off[i] = not inside
         return off
@@ -918,7 +945,12 @@ class MainWindow(QMainWindow):
         if len(draft) < 3:
             self.statusBar().showMessage("A pitch area needs at least three points")
             return
-        area = [(round(x, 1), round(y, 1)) for x, y in draft]
+        points = draft
+        warp = self._warp(self.current)
+        if warp is not None:
+            # Drawn on a frame of a moving camera: stored in the reference picture.
+            points = [tuple(p) for p in map_points(warp, draft)]
+        area = [(round(float(x), 1), round(float(y), 1)) for x, y in points]
         self._save_area(area)
         self._end_drawing()
         self.statusBar().showMessage(
@@ -1509,6 +1541,50 @@ class MainWindow(QMainWindow):
                 return source
         return None
 
+    # -- camera motion ----------------------------------------------------------------
+
+    def _load_motion(self) -> None:
+        """Load the open video's motion file, if it has one."""
+        from openpitch.core.schema.motion import MotionError, MotionTrack, find_motion
+
+        self.motion, self.motion_path = None, None
+        video = self.video
+        if video is None or not video.index.content_hash:
+            return
+        path = find_motion(video.index.content_hash, video.path)
+        if path is None:
+            return
+        try:
+            self.motion, self.motion_path = MotionTrack.load(path), path
+        except (MotionError, OSError) as exc:
+            self.statusBar().showMessage(f"Could not read the camera motion: {exc}")
+
+    def _warp(self, frame: int):
+        """The frame's picture mapped to the reference picture, if the camera moved."""
+        return self.motion.at(frame) if self.motion is not None else None
+
+    def measure_motion(self) -> Job | None:
+        """Measure how the camera moved (sway on a mast, a knock) as a job; afterwards
+        the pitch area stays in place in every frame, and Track players uses it."""
+        if self.video is None or self.job is not None or self.motion_reason:
+            return None
+        from openpitch.core.motion.run import motion_video
+
+        path = self.video.path
+
+        def done(result) -> None:
+            self.statusBar().showMessage(
+                f"Camera motion: {result.moved} of {result.frames} frames moved by a pixel"
+                f" or more (at most {result.max_displacement:.0f} px). Track players again to"
+                " use it."
+            )
+            if self.video is not None and self.video.path == path:
+                self._load_motion()
+                self._update_overlay()
+
+        label = f"Measuring the camera motion of {path.name}…"
+        return self._run_job(Job(motion_video, path), label, "Camera motion", done)
+
     def track(self, source: Path | None = None) -> Job | None:
         """Track the players of a detection run (default: the one on screen) on the CPU,
         only those on the pitch if there is a pitch area, choose the ball, then show the
@@ -1525,7 +1601,13 @@ class MainWindow(QMainWindow):
                 self.loader.load(Path(result.output))
 
         label = f"Tracking players in {source.name}…"
-        job = Job(track_analysis, source, area=self.view.area, periods=self.periods() or None)
+        job = Job(
+            track_analysis,
+            source,
+            area=self.view.area,
+            periods=self.periods() or None,
+            motion=self.motion_path,
+        )
         return self._run_job(job, label, "Tracking", done)
 
     def _toggle_proxy(self, checked: bool) -> None:

@@ -119,7 +119,12 @@ view record of the annotations file and drawn as a dashed outline. People outsid
 ([pipeline.md](pipeline.md), "Pitch area") are hidden; View > Show people off the pitch
 draws them faint and dotted instead. Track players passes the area to the tracker.
 Since the area is in image coordinates, it is only right for a camera that does not
-move.
+move, or whose motion was measured: Analysis > Measure camera motion (offered when
+OpenCV is installed) runs the motion stage ([pipeline.md](pipeline.md), "Camera sway")
+as a job. With a motion file, the area is drawn where it is in each frame, the off-pitch
+test maps the boxes into the reference picture like tracking does, an area drawn on a
+moved frame is stored in the reference picture, and Track players passes the motion
+file.
 
 ## Labeling the ball
 Analysis > Label the ball writes ground truth to the labels file

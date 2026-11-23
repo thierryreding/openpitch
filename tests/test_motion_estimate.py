@@ -110,3 +110,47 @@ def test_motion_stage_on_a_video(tmp_path):
     cli = CliRunner().invoke(main, ["motion", str(video), "--stride", "1", "--width", str(W)])
     assert cli.exit_code == 0, cli.output
     assert "0 frames (continued)" in cli.output
+
+
+def test_studio_measures_motion_and_moves_the_area(tmp_path):
+    import os
+    import time
+
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    from openpitch.studio.window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+
+    def until(condition, timeout=60.0):
+        deadline = time.monotonic() + timeout
+        while not condition():
+            assert time.monotonic() < deadline, "condition not met"
+            app.processEvents()
+            time.sleep(0.01)
+
+    frames = _frames(30, SwaySpec(yaw=1.0, pitch=0.6, roll=0.3))
+    video = tmp_path / "v.mp4"
+    _write(video, [img for _, img, _ in frames])
+    w = MainWindow(hwaccel=None)
+    w.show()
+    try:
+        w.open(video)
+        until(lambda: w.video is not None and w.view.image is not None)
+        assert w.motion is None and w.motion_action.isEnabled()
+        w._save_area([(40, 150), (440, 150), (440, 340), (40, 340)])
+        job = w.measure_motion()
+        until(lambda: w.job is None, timeout=120)
+        assert job.outcome.kind == "done", job.outcome
+        assert w.motion is not None and w.motion_path.name == "v.mp4.motion.jsonl"
+        w.seek(20)
+        until(lambda: w.shown == 20)
+        true = frames[20][0] @ np.linalg.inv(frames[0][0])  # reference -> frame 20
+        corners = np.array(w.view.area, float)
+        drawn = apply(w.view.area_warp, corners)
+        assert np.abs(drawn - apply(true, corners)).max() < 2.0
+        w.view.grab()  # paints the moved area
+    finally:
+        w.close()

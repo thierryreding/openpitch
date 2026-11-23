@@ -45,10 +45,11 @@ def cv2_module():
 
 
 def unavailable() -> str | None:
-    """Why the motion stage cannot run here (None: it can): Studio's capability check."""
-    try:
-        cv2_module()
-    except ImportError:
+    """Why the motion stage cannot run here (None: it can): Studio's capability check.
+    Looks for OpenCV without importing it."""
+    import importlib.util
+
+    if importlib.util.find_spec("cv2") is None:
         return "OpenCV is not installed (uv sync --extra cv)"
     return None
 

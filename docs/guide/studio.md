@@ -153,8 +153,11 @@ shows them faintly), and Track players leaves them out. After changing the area,
 Track players again. Analysis > Clear pitch area removes it. The area is saved with the
 clips, in the annotations file.
 
-This only works for a camera that stays still (a fixed wide-angle camera). On a camera
-that pans, the pitch moves in the picture.
+This works for a camera that stays where it is aimed (a fixed wide-angle camera). If it
+sways on a tall mast in the wind, run Analysis > Measure camera motion once: Studio then
+moves the area along with the picture, and Track players corrects for the sway (run it
+again afterwards). On a camera that pans to follow play, the pitch moves too far in the
+picture for this.
 
 The command line has more settings, e.g. tiled detection for distant players:
 
