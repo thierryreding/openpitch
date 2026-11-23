@@ -38,6 +38,18 @@ class TileSpec(BaseModel):
     full_frame: bool = True
     iou: float = 0.5
     ios: float = 0.8
+    #: The pitch area (source pixels): tiles cover only the far part of it (see
+    #: ``area_depth``), enlarged by ``overlap`` (room for the heads of players on the far
+    #: line), and tiles that do not touch it are left out. Tiles exist for small,
+    #: distant players and the ball; near the camera and off the pitch the whole-frame
+    #: pass is enough. None: tile the whole frame.
+    area: tuple[tuple[float, float], ...] | None = None
+    #: The share of the area's height, from its far (top) edge, that tiles cover. On a
+    #: static wide view players in the far 40% of the pitch were 60 to 75 px tall (20 to
+    #: 25 px at a 1280 px network input), nearer ones 140 px and more; the ball, about a
+    #: seventh of a player's height, needs tiles a little further. 0.5 plus the overlap
+    #: gave one row of 4 tiles instead of 12 (docs/design/pipeline.md).
+    area_depth: float = 0.5
 
 
 def _starts(length: int, size: int, overlap: int) -> list[int]:
@@ -48,13 +60,44 @@ def _starts(length: int, size: int, overlap: int) -> list[int]:
 
 
 def tile_grid(width: int, height: int, spec: TileSpec) -> list[tuple[int, int, int, int]]:
-    """Tiles ``(x1, y1, x2, y2)`` covering the frame, spread evenly, each at most
-    ``spec.size`` square and overlapping by at least ``spec.overlap``."""
+    """Tiles ``(x1, y1, x2, y2)`` covering the frame (or the pitch area, ``spec.area``),
+    spread evenly, each at most ``spec.size`` square and overlapping by at least
+    ``spec.overlap``."""
     if spec.overlap >= spec.size:
         raise ValueError("tile overlap must be smaller than the tile size")
-    xs = _starts(width, spec.size, spec.overlap)
-    ys = _starts(height, spec.size, spec.overlap)
-    return [(x, y, min(x + spec.size, width), min(y + spec.size, height)) for y in ys for x in xs]
+    left, top, right, bottom = 0, 0, width, height
+    if spec.area is not None:
+        pts = np.asarray(spec.area, np.float64)
+        left = max(0, int(pts[:, 0].min()) - spec.overlap)
+        far, near = float(pts[:, 1].min()), float(pts[:, 1].max())
+        top = max(0, int(far) - spec.overlap)
+        right = min(width, int(np.ceil(pts[:, 0].max())) + spec.overlap)
+        reach = far + spec.area_depth * (near - far)
+        bottom = min(height, int(np.ceil(reach)) + spec.overlap)
+    xs = _starts(right - left, spec.size, spec.overlap)
+    ys = _starts(bottom - top, spec.size, spec.overlap)
+    tiles = [
+        (left + x, top + y, min(left + x + spec.size, right), min(top + y + spec.size, bottom))
+        for y in ys
+        for x in xs
+    ]
+    if spec.area is not None:
+        tiles = [t for t in tiles if _touches(t, spec.area)]
+    return tiles
+
+
+def _touches(tile: tuple[int, int, int, int], area) -> bool:
+    """Whether ``tile`` and the polygon ``area`` overlap (sampled on a fine grid)."""
+    from openpitch.core.pitch import PitchArea
+
+    x1, y1, x2, y2 = tile
+    xs, ys = np.meshgrid(np.linspace(x1, x2, 17), np.linspace(y1, y2, 17))
+    points = np.column_stack([xs.ravel(), ys.ravel()])
+    polygon = PitchArea(area)
+    corners_in = ((polygon.points[:, 0] >= x1) & (polygon.points[:, 0] <= x2)) & (
+        (polygon.points[:, 1] >= y1) & (polygon.points[:, 1] <= y2)
+    )
+    return bool(corners_in.any() or polygon.contains(points).any())
 
 
 def _inner_edge_cut(det: Detections, tile: tuple[int, int, int, int], width: int, height: int):

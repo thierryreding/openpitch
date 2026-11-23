@@ -59,6 +59,15 @@ from openpitch.core.detect.tiling import TileSpec
     help="auto: only the playing time marked in Studio (Clips > Mark as playing time)."
     " Off by default, so that the same command always continues a run.",
 )
+@click.option(
+    "--tile-area",
+    type=click.Choice(["none", "auto"]),
+    default="none",
+    show_default=True,
+    help="auto: tile only the pitch area drawn in Studio (far players), which on a wide"
+    " view needs a third of the tiles. Off by default, so that the same command always"
+    " continues a run.",
+)
 def detect_cmd(
     video: Path,
     output: Path | None,
@@ -75,6 +84,7 @@ def detect_cmd(
     batch: int,
     backend: str,
     periods: str,
+    tile_area: str,
 ) -> None:
     """Detect people and the ball in VIDEO and write them to an analysis file.
 
@@ -95,8 +105,22 @@ def detect_cmd(
         device=device,
         batch=batch,
     )
-    tiles = TileSpec(size=tile_size, overlap=overlap) if tile_size > 0 else None
     index = load_frame_index(video)
+    area = None
+    if tile_area == "auto" and tile_size > 0:
+        from openpitch.core.schema.annotations import pitch_area
+
+        area = pitch_area(index.content_hash or "", video)
+        click.echo(f"tiles over the pitch area ({len(area)} points)" if area else "no pitch area")
+    tiles = (
+        TileSpec(
+            size=tile_size,
+            overlap=overlap,
+            area=tuple(tuple(p) for p in area) if area else None,
+        )
+        if tile_size > 0
+        else None
+    )
     first = index.frame_at(index.pts_of(0) + index.pts_from_seconds(start))
     end = None
     if duration is not None:

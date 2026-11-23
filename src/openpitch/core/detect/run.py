@@ -63,7 +63,7 @@ def detect_frames(
         return []
     height, width = images[0].shape[:2]
     grid = tile_grid(width, height, tiles) if tiles is not None else []
-    if len(grid) <= 1:
+    if not grid or grid == [(0, 0, width, height)]:
         results = detector.detect(images)
     else:
         assert tiles is not None
@@ -156,10 +156,17 @@ def detect_params(
 ) -> dict:
     """The ``params`` of a detection run's header: what makes two runs the same. Periods
     are recorded only when there are some, so runs without them keep their params."""
+    tile_params = None
+    if tiles is not None:
+        # Without an area the tiles are recorded as they always were, so runs started
+        # before tiles could follow the pitch area still continue.
+        tile_params = tiles.model_dump(exclude_none=True)
+        if tiles.area is None:
+            tile_params.pop("area_depth")
     params = {
         "stage": "detect",
         "detector": detector.model_dump(exclude={"device", "batch"}),
-        "tiles": tiles.model_dump() if tiles is not None else None,
+        "tiles": tile_params,
         "stride": stride,
         "start": start,
         "end": end,
@@ -215,7 +222,8 @@ def output_for(
         return default
     if header is not None and _same(header.params, wanted):
         return default
-    tag = ("tiles" if tiles is not None else "whole") + (f"-s{stride}" if stride > 1 else "")
+    tag = "whole" if tiles is None else "tiles-area" if tiles.area is not None else "tiles"
+    tag += f"-s{stride}" if stride > 1 else ""
     tag += "-play" if periods else ""
     return default.with_name(default.name[: -len(SUFFIX)] + f".{tag}{SUFFIX}")
 

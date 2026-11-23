@@ -1447,9 +1447,15 @@ class MainWindow(QMainWindow):
         """``detect_video`` keyword arguments from Analysis > Detection settings."""
         from openpitch.core.detect import TileSpec
 
+        tiles = None
+        if self.tiles_action.isChecked():
+            # Tiles only over the pitch area, if there is one: they are for the small,
+            # distant players and the ball, and this needs far fewer of them.
+            area = self.view.area
+            tiles = TileSpec(area=tuple(tuple(p) for p in area) if area else None)
         return {
             **self.detect_options,
-            "tiles": TileSpec() if self.tiles_action.isChecked() else None,
+            "tiles": tiles,
             "stride": 2 if self.stride2_action.isChecked() else 1,
         }
 

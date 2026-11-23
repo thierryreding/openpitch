@@ -101,8 +101,9 @@ frame shows, up to the stride. D toggles them. Of the ball candidates, a tracked
 shows the chosen ball only; a detection run shows candidates scoring at least 0.25.
 - Analysis > Detect players runs `detect_video` as a job, offered only when a detector
   backend works here (`available_backends`), with Analysis > Detection settings: whole
-  frames (default, near real time) or tiles (the distant ball, several times slower),
-  every frame or every 2nd. A run continues a file with the same settings
+  frames (default, near real time) or tiles (the distant ball, several times slower;
+  only over the far part of the pitch area when one is drawn, `TileSpec.area`), every
+  frame or every 2nd. A run continues a file with the same settings
   (`output_for`); other settings get a file named after them
   (`<video>.tiles-s2.analysis.jsonl`), so runs never collide. When it succeeds,
   tracking runs at once as a second job (pitch area, ball selection).

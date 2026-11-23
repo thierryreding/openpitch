@@ -228,3 +228,63 @@ def test_detect_cli_periods(videos, tmp_path):
     assert result.exit_code == 0, result.output
     assert "playing time: 1 periods" in result.output
     assert sorted(Analysis.load(tmp_path / "b.jsonl").frames) == list(range(30, 40))
+
+
+AREA = ((0, 1350), (885, 1232), (2400, 1232), (3840, 1420), (3840, 2340), (1800, 2430), (0, 2100))
+
+
+def test_tiles_over_the_far_part_of_the_pitch_area():
+    whole = tile_grid(3840, 2880, TileSpec())
+    far = tile_grid(3840, 2880, TileSpec(area=AREA))
+    assert len(whole) == 12 and len(far) == 4
+    top = min(y for _, y in AREA)
+    assert all(y1 == top - 256 for _, y1, _, _ in far)  # room for heads on the far line
+    assert all(y2 <= top + 0.5 * (2430 - top) + 256 + 1 for _, _, _, y2 in far)
+    deep = tile_grid(3840, 2880, TileSpec(area=AREA, area_depth=1.0))
+    assert len(deep) == 8
+    # Tiles that do not touch the area are left out.
+    corner = ((0, 0), (500, 0), (500, 500), (0, 500))
+    spec = TileSpec(size=400, overlap=100, area=corner, area_depth=1.0)
+    assert tile_grid(3840, 2880, spec) == [
+        (0, 0, 400, 400),
+        (200, 0, 600, 400),
+        (0, 200, 400, 600),
+        (200, 200, 600, 600),
+    ]
+
+
+def test_a_single_tile_that_is_not_the_frame_is_still_a_tile():
+    image = _scene(boxes=[(30, 30, 60, 90)])  # 1000x600
+    spec = TileSpec(size=400, overlap=100, area=((10, 10), (300, 10), (300, 200), (10, 200)))
+    assert len(tile_grid(1000, 600, spec)) == 1
+    detect_fake.CALLS.clear()
+    det = detect_frame(image, make_detector(RED), spec)
+    assert [tuple(int(v) for v in b) for b in det.boxes] == [(30, 30, 60, 90)]
+    (sizes,) = detect_fake.CALLS
+    assert sizes[0] != (1000, 600) and sizes[-1] == (1000, 600)  # a tile, then the frame
+
+
+def test_params_without_an_area_are_unchanged():
+    from openpitch.core.detect.run import detect_params
+
+    params = detect_params(DetectorSpec(), TileSpec(), 2, 0, 100)
+    assert set(params["tiles"]) == {"size", "overlap", "full_frame", "iou", "ios"}
+    with_area = detect_params(DetectorSpec(), TileSpec(area=AREA), 2, 0, 100)
+    assert with_area["tiles"]["area_depth"] == 0.5 and len(with_area["tiles"]["area"]) == 7
+
+
+def test_detect_cli_tiles_the_pitch_area(videos, tmp_path):
+    from openpitch.core.schema.annotations import View, open_for_video
+
+    src = tmp_path / "game.mp4"
+    src.write_bytes(videos["regular"].read_bytes())  # 64x48
+    open_for_video(src, load_frame_index(src)).put_view(
+        View(area=[(4, 30), (60, 30), (60, 44), (4, 44)])
+    )
+    args = ["detect", str(src), "--backend", "detect_fake:whole", "--tile", "32"]
+    args += ["--overlap", "8", "--duration", "0.2", "--tile-area", "auto"]
+    result = CliRunner().invoke(main, args)
+    assert result.exit_code == 0, result.output
+    assert "tiles over the pitch area (4 points)" in result.output
+    header = Analysis.load(tmp_path / "game.mp4.analysis.jsonl").header
+    assert header.params["tiles"]["area"] == [[4, 30], [60, 30], [60, 44], [4, 44]]

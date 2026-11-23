@@ -115,7 +115,10 @@ only).
     30 frames/s and takes about 2.5 times the length of 4K at 60 frames/s. It finds the
     players, but loses a ball on the far side.
   - *Tiles*: looks at the picture in full-resolution pieces and finds the distant ball
-    too, at about 3 frames/s on that laptop (an evening for a half). Use it for the ball.
+    too. Use it for the ball. With a pitch area drawn, only the far half of the pitch is
+    cut into pieces (near the camera everyone is large enough anyway), which on a wide
+    view needs a third of the pieces; without one, about 3 frames/s on that laptop (an
+    evening for a half).
   - *Every 2nd frame*: twice as fast, and enough for analysis.
 
   A run with other settings goes to its own file (for example
@@ -192,11 +195,13 @@ prints how often the detector found the ball and how often the chosen ball was r
 2. Mark the playing time (I at kick-off, O at the whistle, then P), so the warm-up and
    half-time are left out.
 3. Draw the pitch area (Analysis > Draw pitch area), along the bottom of the boards or
-   fences around the pitch, so that lights and people beyond them are left out.
+   fences around the pitch, so that lights and people beyond them are left out. Draw it
+   before detecting: tiled detection then only covers the far part of the pitch.
 4. Analysis > Detection settings: *Tiles* and *Every 2nd frame*. Then Analysis > Detect
    players. A half takes a few hours on a laptop GPU; you can cancel and continue later,
    or run it on the command line instead:
-   `uv run openpitch detect game.mp4 --stride 2 --periods auto`. Studio continues a run
+   `uv run openpitch detect game.mp4 --stride 2 --periods auto --tile-area auto`.
+   Studio continues a run
    with the same settings either way.
 5. When detection is done, tracking and the choice of the ball follow on their own (on
    the command line: `uv run openpitch track game.mp4.analysis.jsonl`). The yellow box

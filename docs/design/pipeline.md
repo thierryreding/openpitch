@@ -217,6 +217,17 @@ Detections touching an inner tile edge are dropped (the neighbouring tile holds 
 whole object), then per-class NMS by IoU or intersection over the smaller box removes
 duplicates and fragments (`openpitch.core.detect.tiling`).
 
+Tiles are needed only where people are small. With a pitch area (`TileSpec.area`,
+`--tile-area auto`, and in Studio whenever an area is drawn), tiles cover only the far
+part of it: from its far edge, enlarged by the overlap for the heads of players on the
+far line, down to `area_depth` (0.5) of its height plus the overlap, and tiles that do
+not touch the area are left out; the near part is the whole-frame pass's. On the static
+wide view, players in the far 40% of the pitch were a median 58 to 74 px tall (20 to 25
+px at the network's 1280 px input), from there on 140 to 370 px; the ball, about a
+seventh of a player's height, needs tiles somewhat further. With the area drawn there,
+this gives one row of 4 tiles instead of 12, so 5 network runs per frame instead of 13:
+about 2.6 times faster (to be measured, and its effect on recall checked with labels).
+
 Measured on the RTX 3080 laptop, 10-30 s of real footage, COCO weights:
 
 | footage | setting | frames/s | people per frame (median) | 5th percentile height |
