@@ -7,7 +7,7 @@ the detections a detector would report, written as an ordinary detection analysi
 (``detect``). ``metrics`` scores a tracked analysis against the ground truth.
 """
 
-from openpitch.core.sim.camera import Camera
+from openpitch.core.sim.camera import Camera, SwaySpec
 from openpitch.core.sim.detect import NoiseSpec, Truth, synthesize
 from openpitch.core.sim.metrics import BallMetrics, TrackingMetrics, ball_metrics, tracking_metrics
 from openpitch.core.sim.scene import Scene, SceneSpec, simulate
@@ -18,6 +18,7 @@ __all__ = [
     "NoiseSpec",
     "Scene",
     "SceneSpec",
+    "SwaySpec",
     "TrackingMetrics",
     "Truth",
     "ball_metrics",

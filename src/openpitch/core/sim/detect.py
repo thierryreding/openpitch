@@ -20,6 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
+from openpitch.core.motion import map_boxes
 from openpitch.core.schema.analysis import (
     AnalysisVideo,
     AnalysisWriter,
@@ -28,7 +29,7 @@ from openpitch.core.schema.analysis import (
     Header,
     ModelRef,
 )
-from openpitch.core.sim.camera import Camera
+from openpitch.core.sim.camera import Camera, SwaySpec
 from openpitch.core.sim.scene import CARRIED, Scene
 
 #: pts units per second.
@@ -98,8 +99,12 @@ class Truth:
     ball_detected: np.ndarray = field(default_factory=lambda: np.zeros(0, bool))
     #: (F,) the ball's state (``scene.CARRIED`` ... ``scene.DEAD``).
     ball_state: np.ndarray = field(default_factory=lambda: np.zeros(0, np.int64))
-    #: The pitch area a user would draw (image polygon).
+    #: The pitch area a user would draw (image polygon), on the reference (unswayed)
+    #: picture.
     area: list[tuple[float, float]] = field(default_factory=list)
+    #: With sway: (F, 3, 3) each analyzed frame's homography to the reference picture
+    #: (what the motion stage estimates); None without sway.
+    motion: np.ndarray | None = None
 
 
 def _visible(boxes: np.ndarray, width: int, height: int) -> np.ndarray:
@@ -152,6 +157,7 @@ def synthesize(
     stride: int = 1,
     oracle: bool = False,
     seed: int | None = None,
+    sway: SwaySpec | None = None,
 ) -> Truth:
     """Write the detections of every ``stride``-th frame of ``scene`` to ``path`` and
     return the ground truth.
@@ -159,6 +165,10 @@ def synthesize(
     ``oracle``: write the ground truth as a tracked analysis instead (people get their
     scene index + 2 as track id, the ball 1): a perfect tracker's output, for checking
     the metrics.
+
+    ``sway``: the camera sways (``SwaySpec``): everything is seen through each frame's
+    swayed picture, while the pitch area stays the one drawn on the reference picture.
+    ``Truth.motion`` holds the exact homographies back to the reference.
     """
     noise = noise or NoiseSpec()
     spec = scene.spec
@@ -168,6 +178,10 @@ def synthesize(
     frames = np.arange(0, len(scene.times), stride)
     truth = Truth(frames=frames, times=scene.times[frames], ball_state=scene.ball_state[frames])
     truth.area = camera.pitch_area(spec.length, spec.width)
+    warps: np.ndarray | None = None
+    if sway is not None:
+        warps = sway.homographies(camera, scene.times[frames])
+        truth.motion = np.stack([np.linalg.inv(h) for h in warps])
 
     # Fixed false ball candidates: leaves on the turf, floodlights at the far corners
     # (12 m up, beyond the far touchline), a spare ball beyond the near touchline.
@@ -211,10 +225,21 @@ def synthesize(
         path.unlink()
     ball_uv, ball_vis, ball_det = [], [], []
     with AnalysisWriter.open(path, header) as writer:
-        for f in frames:
+        for k_frame, f in enumerate(frames):
+            warp = warps[k_frame] if warps is not None else None
+
+            def seen(b, warp=warp):
+                """Boxes as the swayed camera sees them."""
+                if warp is None:
+                    return b
+                ok = ~np.isnan(b).any(axis=1)
+                out = b.copy()
+                out[ok] = map_boxes(b[ok], warp)
+                return out
+
             ground = scene.people[f]
             dist = np.hypot(*(ground - camera.position[:2]).T)
-            boxes = camera.person_boxes(ground, scene.heights)
+            boxes = seen(camera.person_boxes(ground, scene.heights))
             visible = _visible(boxes, w, h)
             ids = on_pitch[visible[on_pitch]]
             truth.ids.append(ids)
@@ -241,7 +266,7 @@ def synthesize(
                 dets.append(_det("person", conf, _clip(jittered[None], w, h)[0], track))
 
             # The ball.
-            bbox = camera.ball_boxes(scene.ball[f][None])[0]
+            bbox = seen(camera.ball_boxes(scene.ball[f][None]))[0]
             size = bbox[2] - bbox[0]
             in_view = bool(_visible(bbox[None], w, h)[0])
             ball_uv.append(((bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2, size))
@@ -273,19 +298,19 @@ def synthesize(
 
             # False ball candidates.
             for fixed_boxes, rate, (lo, hi) in fixed:
-                for box in fixed_boxes:
+                for box in seen(fixed_boxes):
                     if _visible(box[None], w, h)[0] and rng.random() < rate:
                         jit = rng.normal(0, 0.5, 4)
                         dets.append(_det("ball", float(rng.uniform(lo, hi)), box + jit, None))
             carrier = scene.carrier[f]
             if carrier >= 0 and rng.random() < noise.boots:
                 foot = ground[carrier] + rng.normal(0, 0.3, 2)
-                box = camera.ball_boxes(np.array([[*foot, 0.08]]), 0.18)[0]
+                box = seen(camera.ball_boxes(np.array([[*foot, 0.08]]), 0.18))[0]
                 if _visible(box[None], w, h)[0]:
                     dets.append(_det("ball", float(rng.uniform(0.05, 0.3)), box, None))
             for _ in range(rng.poisson(noise.false_rate)):
                 spot = (rng.uniform(0, spec.length), rng.uniform(0, spec.width), 0.05)
-                box = camera.ball_boxes(np.array([spot]), 0.18)[0]
+                box = seen(camera.ball_boxes(np.array([spot]), 0.18))[0]
                 if _visible(box[None], w, h)[0]:
                     dets.append(_det("ball", float(rng.uniform(0.05, 0.15)), box, None))
 

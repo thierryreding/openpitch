@@ -121,3 +121,49 @@ class Camera:
         uv[:, 0] = np.clip(uv[:, 0], 0, self.width)
         uv[:, 1] = np.clip(uv[:, 1], 0, self.height)
         return [(round(float(x), 1), round(float(y), 1)) for x, y in uv]
+
+
+@dataclass(frozen=True)
+class SwaySpec:
+    """A camera swaying on a mast: small rotations about its center over time.
+
+    Each axis (yaw, pitch, roll) oscillates at about ``hz`` with its amplitude (degrees),
+    plus a slow drift of up to ``drift`` degrees. A mast top moving a few centimetres
+    turns a camera 6 m up by up to about a degree. ``knock_at`` (seconds): from then on
+    the aim is off by ``knock`` degrees (yaw, pitch, roll) for good, as when the rig is
+    bumped.
+    """
+
+    yaw: float = 0.5
+    pitch: float = 0.3
+    roll: float = 0.15
+    hz: float = 1.2
+    drift: float = 0.2
+    knock_at: float | None = None
+    knock: tuple[float, float, float] = (1.5, 0.8, 0.3)
+    seed: int = 0
+
+    def angles(self, times: np.ndarray) -> np.ndarray:
+        """(T, 3) yaw, pitch, roll in degrees at ``times`` (seconds)."""
+        rng = np.random.default_rng(self.seed)
+        t = np.asarray(times, np.float64)[:, None]
+        amp = np.array([self.yaw, self.pitch, self.roll])
+        # Two close frequencies per axis: the swing waxes and wanes like in gusts.
+        f1 = self.hz * rng.uniform(0.85, 1.15, 3)
+        f2 = self.hz * rng.uniform(0.6, 0.8, 3)
+        p1, p2, p3 = (rng.uniform(0, 2 * np.pi, 3) for _ in range(3))
+        w1, w2 = 2 * np.pi * f1 * t + p1, 2 * np.pi * f2 * t + p2
+        swing = amp * (0.7 * np.sin(w1) + 0.3 * np.sin(w2))
+        slow = rng.uniform(0.03, 0.08, 3)
+        drift = self.drift * np.sin(2 * np.pi * slow * t + p3) * np.array([1.0, 0.6, 0.3])
+        out = swing + drift
+        if self.knock_at is not None:
+            out = out + (t >= self.knock_at) * np.array(self.knock)
+        return out
+
+    def homographies(self, camera: Camera, times: np.ndarray) -> np.ndarray:
+        """(T, 3, 3): the reference picture mapped to the swayed picture at ``times``."""
+        from openpitch.core.motion import rotation_homography
+
+        center = (camera.width / 2, camera.height / 2)
+        return np.stack([rotation_homography(*a, camera.focal, center) for a in self.angles(times)])

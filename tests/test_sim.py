@@ -89,3 +89,38 @@ def test_metrics_of_perfect_tracks_are_perfect(tmp_path):
     assert t.tracks == t.people == 9
     b = ball_metrics(analysis, truth)
     assert b.precision == b.recall == b.selection_recall == 1.0 and b.segments == 1
+
+
+def test_sway_angles_and_knock():
+    from openpitch.core.sim import SwaySpec
+
+    t = np.arange(0, 60, 1 / 30)
+    calm = SwaySpec().angles(t)
+    assert calm.shape == (len(t), 3)
+    assert np.abs(calm[:, 0]).max() <= 0.5 + 0.2 + 1e-9  # swing plus drift
+    assert np.abs(calm[:, 0]).max() > 0.3 and np.abs(np.diff(calm[:, 0])).max() < 0.2
+    knocked = SwaySpec(knock_at=30.0).angles(t)
+    assert np.allclose(knocked[t < 30], calm[t < 30])
+    assert np.allclose(knocked[t >= 30] - calm[t >= 30], (1.5, 0.8, 0.3))
+
+
+def test_sway_moves_the_picture_and_truth_maps_it_back(tmp_path):
+    from openpitch.core.motion import map_boxes
+    from openpitch.core.sim import SwaySpec
+
+    scene = simulate(SMALL)
+    camera = Camera.for_pitch(SMALL.length, SMALL.width)
+    still = synthesize(scene, camera, tmp_path / "a.jsonl", noise=NoiseSpec.perfect())
+    swayed = synthesize(
+        scene, camera, tmp_path / "b.jsonl", noise=NoiseSpec.perfect(), sway=SwaySpec()
+    )
+    assert still.motion is None and swayed.motion.shape == (len(swayed.frames), 3, 3)
+    assert swayed.area == still.area  # drawn on the reference picture
+    moved, back = [], []
+    for k in range(0, len(swayed.frames), 15):
+        a, b = still.boxes[k], swayed.boxes[k]
+        if len(a) != len(b) or not np.array_equal(still.ids[k], swayed.ids[k]):
+            continue  # someone at the image edge came into view or left it
+        moved.append(np.abs(a - b).max())
+        back.append(np.abs(map_boxes(b, swayed.motion[k]) - a).max())
+    assert np.median(moved) > 5 and max(back) < 1.0
