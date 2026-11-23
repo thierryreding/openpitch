@@ -90,7 +90,9 @@ Phase 1 was accepted on 2026-11-08. Phases 2-6 are still proposed.
 5. Event suggestions (proposed). The pipeline suggests events, people decide:
    - Whistles from the audio track (a steady tone around 2 to 4 kHz): kick-off,
      half-time and full-time suggest the playing time (periods); other whistles mark
-     stoppages. Needs no vision, so it can come earlier than the rest.
+     stoppages. Needs no vision, so it can come earlier than the rest. Built:
+     `openpitch whistles` suggests the playing time from the referee's whistles
+     (pipeline.md, "Whistles").
    - Kick-offs from positions: both teams in their own halves, the ball still on the
      centre spot (needs pitch calibration). Every kick-off after the first of a half
      follows a goal, conceded by the team that kicks off (needs team assignment), so the

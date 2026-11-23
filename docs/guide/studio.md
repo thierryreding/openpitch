@@ -92,6 +92,18 @@ rest out:
 Do the same for the second half if it is in the same video. P again turns playing
 time back into a clip. Nothing is cut: the video stays whole.
 
+The referee's whistles can suggest it for you. Give all files of the match, in order:
+
+```sh
+uv run openpitch whistles game-part1.mp4 game-part2.mp4 game-part3.mp4
+uv run openpitch whistles game-part1.mp4 game-part2.mp4 game-part3.mp4 --apply
+```
+
+The first prints the whistles it took for the referee's and the suggested playing time;
+`--apply` saves it, and Studio shows it like playing time you marked. The end of each
+half (the long whistles) is usually right; the kick-off may be off by a few minutes,
+so check it and move the In if needed.
+
 ## Export clips
 File > Export clips (Ctrl+E) exports the selected clips, or all of them if none is
 selected (playing time only when selected). Choose the folder to export to; Studio suggests the last folder you

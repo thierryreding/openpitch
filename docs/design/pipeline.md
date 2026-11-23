@@ -81,6 +81,45 @@ footage itself stays whole, so analyses and labels of the original keep applying
   off by default, so that the same command always continues a run already going: a run
   without periods keeps exactly the params it had.
 
+## Whistles
+`openpitch whistles VIDEO...` (`openpitch.core.events.whistles`) finds referee whistles
+in the audio track and suggests the playing time: the first event suggestion of phase 5
+([overview.md](overview.md)).
+- Audio is resampled to 16 kHz mono and analyzed in 32 ms frames every 16 ms, each
+  frequency whitened by its median over 20 s blocks (steady hums and the fall-off of
+  noise towards high frequencies drop out). A frame's tonality is how far the strongest
+  peak in 1.8 to 4.8 kHz (seven bins, for the warble of a pea whistle) stands above the
+  band median. A whistle is a run of tonal frames (start at 16 dB, keep at 10 dB,
+  dropouts up to 80 ms bridged, edges within 15 dB of its peak) of 0.12 to 4 s, with a
+  pitch range under 700 Hz and not a harmonic of a stronger tone below the band (a
+  horn). About 20 s for a 30-minute file on the development laptop.
+- On a real youth match from a static camera by the near touchline, that also finds
+  children's shouts and calls near the camera: harmonics of a voice fall into the band,
+  and they are often louder than the referee across the pitch (clear whistles peaked at
+  34 to 47 dB, shouts at up to 40). Neither a subharmonic test nor the second-strongest
+  peak in the band (a voice's next harmonic) nor pitch steadiness alone separated them.
+  What does is the referee: one whistle, so one pitch all match. The referee's pitch is
+  estimated from the clear whistles (at least 0.6 s, steady, peak 25 dB), and steady
+  whistles within 250 Hz of it count as the referee's. Spot checks of spectrograms:
+  every candidate from 30 dB up was a whistle, while about two thirds of the weaker
+  ones near the referee's pitch were still voices.
+- Playing time: a half ends with a referee whistle of at least 1.5 s (half-time and
+  full-time whistles are long; whistles in play are short) and starts with the first
+  referee whistle after a break. Files are put on one timeline by their creation time:
+  a camera's split files continue each other, a stop between recordings is a break. On
+  that match (four files, 73 minutes) it found the half-time whistle, the full-time
+  whistle and the second half's kick-off (within a few seconds of play resuming, seen
+  in the video); the first half's start came about 2.5 minutes early, at whistles
+  around the line-up, since that kick-off whistle was too weak to tell apart. Ends are
+  reliable, starts need a look.
+- Decided for now: suggestions are printed, and `--apply` saves them as `period` events
+  with `source: "auto"` in each video's annotations. Running `--apply` is the review
+  until Studio can show suggestions on the timeline (phase 5); applied periods are
+  adjusted or deleted in Studio like marked ones. No new file format.
+- Open: a learned whistle-versus-voice classifier (labels from these candidates), the
+  kick-off from positions once the pitch is calibrated, and whistles marking stoppages
+  as events.
+
 ## Pitch area
 Detectors find everyone in the picture. The pitch area, a polygon in source pixels drawn
 around the pitch in Studio, tells players from the people next to it
