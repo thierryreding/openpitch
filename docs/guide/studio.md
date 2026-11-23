@@ -153,6 +153,10 @@ shows them faintly), and Track players leaves them out. After changing the area,
 Track players again. Analysis > Clear pitch area removes it. The area is saved with the
 clips, in the annotations file.
 
+To adjust it instead of drawing it again: Analysis > Edit pitch area. Drag a point to
+move it, double-click an edge to add a point there, right-click a point to delete it.
+Esc when you are done.
+
 This works for a camera that stays where it is aimed (a fixed wide-angle camera). If it
 sways on a tall mast in the wind, run Analysis > Measure camera motion once: Studio then
 moves the area along with the picture, and Track players corrects for the sway (run it

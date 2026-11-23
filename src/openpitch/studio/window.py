@@ -91,7 +91,10 @@ SLOW_HINT_AFTER = 20
 class VideoView(QWidget):
     """Shows the current preview frame, scaled to fit, with its aspect ratio, the
     detections and the pitch area. While the pitch area is drawn (``area_draft`` is
-    not None), clicks are emitted as ``areaClicked`` in source pixels."""
+    not None), clicks are emitted as ``areaClicked`` in source pixels. While it is
+    edited (``editing_area``), its points can be dragged, inserted on an edge
+    (double-click) and deleted (right-click, or Delete over a point); each change is
+    emitted as ``areaEdited`` with all points in source pixels of the frame on screen."""
 
     #: Box colors by detection class.
     COLORS = {"ball": "#ffd400", "referee": "#ff40ff", "goalkeeper": "#ff8c00"}
@@ -104,6 +107,10 @@ class VideoView(QWidget):
     areaClicked = Signal(float, float)
     #: (x, y) in source pixels: a click while labeling the ball.
     labelClicked = Signal(float, float)
+    #: The edited pitch area: its points in source pixels of the frame on screen.
+    areaEdited = Signal(object)
+    #: How close (widget pixels) the pointer must be to a point or an edge to edit it.
+    GRAB_DISTANCE = 8.0
     LABEL_COLOR = "#40ff40"
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -122,6 +129,12 @@ class VideoView(QWidget):
         #: The reference picture mapped to the frame on screen (camera motion), for
         #: drawing the area where it is in this frame; None: unmoved.
         self.area_warp: np.ndarray | None = None
+        #: Editing the pitch area's points; the point dragged and the one under the
+        #: pointer (indices), and the dragged point's position (widget).
+        self.editing_area = False
+        self._drag: int | None = None
+        self._drag_pos: QPointF | None = None
+        self.hover_point: int | None = None
         #: While labeling the ball: the label of the frame on screen and a caption.
         self.labeling = False
         self.ball_label: tuple[float, float, float, float] | None = None
@@ -157,6 +170,81 @@ class VideoView(QWidget):
         assert t is not None and size is not None
         return QPointF(t.left() + x * t.width() / size[0], t.top() + y * t.height() / size[1])
 
+    def frame_area(self) -> list[tuple[float, float]]:
+        """The pitch area's points where they are in the frame on screen."""
+        if not self.area:
+            return []
+        if self.area_warp is not None:
+            return [(float(x), float(y)) for x, y in map_points(self.area_warp, self.area)]
+        return list(self.area)
+
+    def point_at(self, pos: QPointF) -> int | None:
+        """The index of the area point under ``pos``, if any."""
+        if self._target is None or self.source_size is None:
+            return None
+        best = None
+        for i, (x, y) in enumerate(self.frame_area()):
+            d = (self.to_widget(x, y) - pos).manhattanLength()
+            if d <= self.GRAB_DISTANCE and (best is None or d < best[0]):
+                best = (d, i)
+        return None if best is None else best[1]
+
+    def edge_at(self, pos: QPointF) -> int | None:
+        """The index after which a point on the edge under ``pos`` would be inserted."""
+        if self._target is None or self.source_size is None:
+            return None
+        points = [self.to_widget(x, y) for x, y in self.frame_area()]
+        best = None
+        for i, a in enumerate(points):
+            b = points[(i + 1) % len(points)]
+            d = b - a
+            length2 = d.x() ** 2 + d.y() ** 2
+            if length2 == 0:
+                continue
+            t = max(0.0, min(1.0, ((pos - a).x() * d.x() + (pos - a).y() * d.y()) / length2))
+            near = a + d * t
+            dist = ((pos - near).x() ** 2 + (pos - near).y() ** 2) ** 0.5
+            if dist <= self.GRAB_DISTANCE and (best is None or dist < best[0]):
+                best = (dist, i)
+        return None if best is None else best[1]
+
+    def delete_hovered_point(self) -> bool:
+        """Delete the point under the pointer (keeping at least three)."""
+        points = self.frame_area()
+        i = self.hover_point
+        if i is None or len(points) <= 3 or i >= len(points):
+            return False
+        del points[i]
+        self.hover_point = None
+        self.areaEdited.emit(points)
+        return True
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
+        if self.editing_area and event.button() == Qt.MouseButton.LeftButton:
+            pos = event.position()
+            if self.point_at(pos) is None:
+                i = self.edge_at(pos)
+                point = self.to_source(pos)
+                if i is not None and point is not None:
+                    points = self.frame_area()
+                    points.insert(i + 1, point)
+                    self.areaEdited.emit(points)
+            return
+        super().mouseDoubleClickEvent(event)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if self.editing_area and self._drag is not None:
+            i, pos = self._drag, event.position()
+            self._drag, self._drag_pos = None, None
+            point = self.to_source(pos)
+            if point is not None:
+                points = self.frame_area()
+                points[i] = point
+                self.areaEdited.emit(points)
+            self.update()
+            return
+        super().mouseReleaseEvent(event)
+
     def closes_area(self, pos: QPointF) -> bool:
         """Whether a click at ``pos`` is on the first point of the area being drawn."""
         draft = self.area_draft
@@ -166,6 +254,14 @@ class VideoView(QWidget):
         return (first - pos).manhattanLength() <= self.CLOSE_DISTANCE
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
+        if self.editing_area:
+            i = self.point_at(event.position())
+            if event.button() == Qt.MouseButton.LeftButton and i is not None:
+                self._drag, self._drag_pos = i, event.position()
+            elif event.button() == Qt.MouseButton.RightButton and i is not None:
+                self.hover_point = i
+                self.delete_hovered_point()
+            return
         if self.labeling and event.button() == Qt.MouseButton.LeftButton:
             point = self.to_source(event.position())
             if point is not None:
@@ -186,6 +282,19 @@ class VideoView(QWidget):
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         if self.area_draft is not None:
             self._hover = event.position()
+            self.update()
+        if self.editing_area:
+            pos = event.position()
+            if self._drag is not None:
+                self._drag_pos = pos
+            else:
+                self.hover_point = self.point_at(pos)
+                if self.hover_point is not None:
+                    self.setCursor(Qt.CursorShape.SizeAllCursor)
+                elif self.edge_at(pos) is not None:
+                    self.setCursor(Qt.CursorShape.CrossCursor)
+                else:
+                    self.unsetCursor()
             self.update()
         super().mouseMoveEvent(event)
 
@@ -250,10 +359,10 @@ class VideoView(QWidget):
             p.setBrush(Qt.BrushStyle.NoBrush)
             return
         assert self.area is not None
-        points = self.area
-        if self.area_warp is not None:
-            points = [tuple(p) for p in map_points(self.area_warp, self.area)]
-        outline = QPolygonF([self.to_widget(x, y) for x, y in points])
+        widget = [self.to_widget(x, y) for x, y in self.frame_area()]
+        if self._drag is not None and self._drag_pos is not None:
+            widget[self._drag] = self._drag_pos
+        outline = QPolygonF(widget)
         # A dark line under the light dashes: visible on grass and on bright footage.
         shadow = QColor("black")
         shadow.setAlphaF(0.5)
@@ -262,6 +371,13 @@ class VideoView(QWidget):
         color.setAlphaF(0.85)
         p.setPen(QPen(color, 1.5, Qt.PenStyle.DashLine))
         p.drawPolygon(outline)
+        if self.editing_area:
+            p.setPen(QPen(shadow, 1.5))
+            p.setBrush(QColor(self.AREA_COLOR))
+            for i, point in enumerate(widget):
+                r = 6.0 if i in (self.hover_point, self._drag) else 4.0
+                p.drawEllipse(point, r, r)
+            p.setBrush(Qt.BrushStyle.NoBrush)
 
     def _paint_detections(self, p: QPainter, target: QRectF) -> None:
         assert self.source_size is not None
@@ -387,6 +503,7 @@ class MainWindow(QMainWindow):
 
         self.view = VideoView()
         self.view.areaClicked.connect(self._area_clicked)
+        self.view.areaEdited.connect(self._area_edited)
         self.view.labelClicked.connect(self._label_clicked)
         self.labeler: BallLabeler | None = None
         #: The video's camera motion (``openpitch.core.schema.motion``), if measured.
@@ -546,6 +663,13 @@ class MainWindow(QMainWindow):
         self.finish_area_action = self._action(
             analysis, "Finish pitch area", ["Return", "Enter"], self.finish_area
         )
+        self.edit_area_action = self._action(
+            analysis, "&Edit pitch area", None, self.toggle_edit_area
+        )
+        self.edit_area_action.setCheckable(True)
+        self.edit_area_action.setToolTip(
+            "Drag a point, double-click an edge to add one, right-click a point to delete it"
+        )
         self.clear_area_action = self._action(analysis, "Clear pitch area", None, self.clear_area)
         analysis.addSeparator()
         self.label_action = self._action(analysis, "&Label the ball", "B", self.toggle_labeling)
@@ -603,11 +727,26 @@ class MainWindow(QMainWindow):
         chosen = self.overlay is not None and "ball" in self.overlay.analysis.header.params
         self.review_action.setEnabled(has_video and chosen and not drawing and not labeling)
         self.accept_ball_action.setEnabled(labeling)
+        editing = self.view.editing_area
         self.area_action.setEnabled(
-            has_video and self.annotations is not None and not drawing and not labeling
+            has_video
+            and self.annotations is not None
+            and not drawing
+            and not labeling
+            and not editing
         )
+        self.edit_area_action.setEnabled(
+            has_video
+            and self.annotations is not None
+            and not drawing
+            and not labeling
+            and bool(self.view.area)
+        )
+        self.edit_area_action.setChecked(editing)
         self.finish_area_action.setEnabled(drawing and len(self.view.area_draft or []) >= 3)
-        self.clear_area_action.setEnabled(has_video and not drawing and bool(self.view.area))
+        self.clear_area_action.setEnabled(
+            has_video and not drawing and not editing and bool(self.view.area)
+        )
 
     # -- opening ----------------------------------------------------------------------
 
@@ -631,6 +770,9 @@ class MainWindow(QMainWindow):
         self.overlay = None
         self.view.set_detections([])
         self.view.area_draft = None
+        self.view.editing_area = False
+        self.view._drag = None
+        self.view.hover_point = None
         self._set_area(None)
         self._stop_labeling()
         self._exact_for = None
@@ -958,6 +1100,43 @@ class MainWindow(QMainWindow):
             " (View > Show people off the pitch) and not tracked"
         )
 
+    def toggle_edit_area(self) -> None:
+        """Edit the pitch area's points: drag one, double-click an edge to insert one,
+        right-click (or Delete over) one to delete it. Esc or the menu item ends."""
+        if self.view.editing_area:
+            self._stop_editing_area()
+            return
+        if self.video is None or self.annotations is None or not self.view.area:
+            self._update_enabled()
+            return
+        self.view.editing_area = True
+        self.statusBar().showMessage(
+            "Editing the pitch area: drag a point, double-click an edge to add one,"
+            " right-click a point to delete it; Esc ends"
+        )
+        self._update_enabled()
+        self.view.update()
+
+    def _stop_editing_area(self) -> None:
+        self.view.editing_area = False
+        self.view._drag = None
+        self.view.hover_point = None
+        self.view.unsetCursor()
+        self.view.update()
+        self._update_enabled()
+
+    def _area_edited(self, points) -> None:
+        """Save an edit: ``points`` are in the frame on screen, the area is stored in the
+        reference picture (through the camera motion, if any)."""
+        if self.annotations is None or len(points) < 3:
+            return
+        warp = self._warp(self.current)
+        if warp is not None:
+            points = [tuple(p) for p in map_points(warp, points)]
+        area = [(round(float(x), 1), round(float(y), 1)) for x, y in points]
+        self._save_area(area)
+        self.statusBar().showMessage(f"Pitch area saved ({len(area)} points)")
+
     def clear_area(self) -> None:
         if self.annotations is None or not self.view.area:
             return
@@ -1254,6 +1433,9 @@ class MainWindow(QMainWindow):
         return event
 
     def cancel_mark(self) -> None:
+        if self.view.editing_area:
+            self._stop_editing_area()
+            return
         if self.labeler is not None:
             self._stop_labeling()
             return
@@ -1291,6 +1473,9 @@ class MainWindow(QMainWindow):
         )
 
     def delete_clips(self) -> None:
+        if self.view.editing_area:
+            self.view.delete_hovered_point()
+            return
         if self.labeler is not None:
             self.clear_ball_label()
             return

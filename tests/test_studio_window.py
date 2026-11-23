@@ -674,3 +674,91 @@ def test_review_picks_only_the_playing_time(app, window):
     p = window.video.index.pts_of
     items = pick(analysis, labels, window.video.index, 100, [(p(20), p(30))])
     assert [it.frame for it in items] == list(range(20, 30))
+
+
+def _mouse(view, kind, x, y, button=None):
+    """Send a mouse event at source pixel (x, y) to the view."""
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QMouseEvent
+
+    button = button or Qt.MouseButton.LeftButton
+    pos = view.to_widget(x, y)
+    types = {
+        "press": QEvent.Type.MouseButtonPress,
+        "move": QEvent.Type.MouseMove,
+        "release": QEvent.Type.MouseButtonRelease,
+        "double": QEvent.Type.MouseButtonDblClick,
+    }
+    held = Qt.MouseButton.NoButton if kind == "release" else button
+    event = QMouseEvent(types[kind], pos, pos, button, held, Qt.KeyboardModifier.NoModifier)
+    if kind == "move":
+        view.mouseMoveEvent(event)
+    elif kind == "press":
+        view.mousePressEvent(event)
+    elif kind == "release":
+        view.mouseReleaseEvent(event)
+    else:
+        view.mouseDoubleClickEvent(event)
+
+
+def test_edit_pitch_area_points(app, window):
+    from PySide6.QtCore import Qt
+
+    from openpitch.core.schema.annotations import Annotations
+
+    assert not window.edit_area_action.isEnabled()  # no area yet
+    window._save_area([(4, 4), (60, 4), (60, 44), (4, 44)])
+    assert window.edit_area_action.isEnabled()
+    window.edit_area_action.trigger()
+    assert window.view.editing_area and not window.area_action.isEnabled()
+    window.view.grab()  # lays out the picture
+
+    # Drag the first point.
+    _mouse(window.view, "move", 4, 4)
+    assert window.view.hover_point == 0
+    _mouse(window.view, "press", 4, 4)
+    _mouse(window.view, "move", 10, 9)
+    window.view.grab()  # paints the drag
+    _mouse(window.view, "release", 10, 9)
+    area = window.view.area
+    assert abs(area[0][0] - 10) < 0.5 and abs(area[0][1] - 9) < 0.5 and len(area) == 4
+
+    # Double-click on the right edge inserts a point after (60, 4).
+    _mouse(window.view, "double", 60, 24)
+    assert len(window.view.area) == 5 and abs(window.view.area[2][1] - 24) < 0.5
+
+    # Right-click deletes it; Delete over a point deletes too, but never below 3 points.
+    _mouse(window.view, "press", 60, 24, Qt.MouseButton.RightButton)
+    assert len(window.view.area) == 4
+    _mouse(window.view, "move", 4, 44)
+    window.delete_clips()  # Delete while editing: the point under the pointer
+    assert len(window.view.area) == 3
+    _mouse(window.view, "move", 60, 44)
+    window.delete_clips()
+    assert len(window.view.area) == 3
+    assert len(Annotations.load(window.annotations.path).view().area) == 3
+
+    window.cancel_mark()  # Esc ends editing
+    assert not window.view.editing_area and window.area_action.isEnabled()
+
+
+def test_edit_pitch_area_on_a_moving_camera(app, window):
+    import numpy as np
+
+    shift = np.array([[1.0, 0, 5], [0, 1.0, 3], [0, 0, 1]])  # frame -> reference
+
+    class Moved:
+        def at(self, frame):
+            return shift
+
+    window._save_area([(10, 10), (50, 10), (50, 40), (10, 40)])  # reference picture
+    window.motion = Moved()
+    window._update_overlay()
+    window.edit_area_action.trigger()
+    window.view.grab()
+    assert window.view.frame_area()[0] == (5, 7)  # where it is in this frame
+    _mouse(window.view, "press", 5, 7)
+    _mouse(window.view, "release", 8, 9)  # moved by (3, 2) in the frame
+    stored = window.view.area[0]
+    assert abs(stored[0] - 13) < 0.5 and abs(stored[1] - 12) < 0.5  # same move, reference
+    window.cancel_mark()

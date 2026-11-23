@@ -126,6 +126,14 @@ test maps the boxes into the reference picture like tracking does, an area drawn
 moved frame is stored in the reference picture, and Track players passes the motion
 file.
 
+Analysis > Edit pitch area changes a drawn area without redrawing it: drag a point (the
+cursor changes over one), double-click an edge to insert a point there, right-click a
+point (or press Delete over it) to delete it, keeping at least three; Esc ends. Every
+change is saved as a new view record, like drawing. Points are shown where they are in
+the frame on screen and stored in the reference picture through the camera motion, so
+editing on a moved frame keeps the area in place. While editing, clicks on the picture
+do nothing else, and Delete acts on the points, not on clips.
+
 ## Labeling the ball
 Analysis > Label the ball writes ground truth to the labels file
 ([0013](../decisions/0013-labels-file-for-ground-truth.md)); the logic is in
@@ -159,5 +167,4 @@ for passing on, and a read-only card or drive is never a useful default.
 
 ## Still to do
 Audio playback, point events with a sport vocabulary (issue 09), multi-file recordings
-as one timeline (video.md), and editing the pitch area instead of redrawing it: drag a
-point, insert one on an edge, delete one.
+as one timeline (video.md).
