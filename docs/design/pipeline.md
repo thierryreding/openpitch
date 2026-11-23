@@ -108,7 +108,8 @@ one analysis.
   per-frame calibration (phase 4).
 - Another recording of the same setup (the camera stopped and started again, e.g. a
   mast lowered at half-time to change batteries) takes the area over instead of having
-  it drawn again (`openpitch.core.pitch.transfer`, `openpitch area copy FROM TO`): the two recordings' reference pictures are matched on the static background
+  it drawn again (`openpitch.core.pitch.transfer`, `openpitch area copy FROM TO`, and in
+  Studio): the two recordings' reference pictures are matched on the static background
   with the motion estimator, and the area is mapped through the homography between
   them. The area lies on the ground, and points of one plane map exactly through a
   homography between two views even if the camera moved a little. A match needs 60

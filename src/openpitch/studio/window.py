@@ -670,6 +670,16 @@ class MainWindow(QMainWindow):
         self.edit_area_action.setToolTip(
             "Drag a point, double-click an edge to add one, right-click a point to delete it"
         )
+        self.take_area_action = self._action(
+            analysis, "Take pitch area from another recording…", None, self.take_area_dialog
+        )
+        from openpitch.core.motion.estimate import unavailable as matching_unavailable
+
+        self.take_area_reason = matching_unavailable()
+        self.take_area_action.setToolTip(
+            self.take_area_reason
+            or "For a camera stopped and started again: match the pictures, map the area"
+        )
         self.clear_area_action = self._action(analysis, "Clear pitch area", None, self.clear_area)
         analysis.addSeparator()
         self.label_action = self._action(analysis, "&Label the ball", "B", self.toggle_labeling)
@@ -743,6 +753,15 @@ class MainWindow(QMainWindow):
             and bool(self.view.area)
         )
         self.edit_area_action.setChecked(editing)
+        self.take_area_action.setEnabled(
+            has_video
+            and not busy
+            and self.annotations is not None
+            and not drawing
+            and not labeling
+            and not editing
+            and not self.take_area_reason
+        )
         self.finish_area_action.setEnabled(drawing and len(self.view.area_draft or []) >= 3)
         self.clear_area_action.setEnabled(
             has_video and not drawing and not editing and bool(self.view.area)
@@ -1137,18 +1156,66 @@ class MainWindow(QMainWindow):
         self._save_area(area)
         self.statusBar().showMessage(f"Pitch area saved ({len(area)} points)")
 
+    def take_area_dialog(self) -> None:
+        if self.video is None:
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Take the pitch area from",
+            str(self.video.path.parent),
+            VIDEO_FILTER,
+        )
+        if path:
+            self.take_area(Path(path))
+
+    def take_area(self, source: Path) -> Job | None:
+        """Take the pitch area of ``source``, another recording of the same camera setup,
+        over to this video: the pictures are matched as a job, then the area is saved
+        (after asking, if they match poorly) for the user to check."""
+        if self.video is None or self.job is not None or self.annotations is None:
+            return None
+        from openpitch.core.pitch.transfer import area_source, transfer_area
+
+        source = camera_original(source) or source
+        target = self.video.path
+
+        def done(result) -> None:
+            if self.video is None or self.video.path != target or self.annotations is None:
+                return
+            quality = f"{result.inliers} matched background points, error {result.error:.1f} px"
+            if not result.ok:
+                answer = QMessageBox.question(
+                    self,
+                    "The pictures match poorly",
+                    f"{source.name} and this video match poorly ({quality}): another pitch"
+                    " or camera position? Use its pitch area anyway?",
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    self.statusBar().showMessage("Pitch area not changed")
+                    return
+            self._save_area(result.area, area_source(source, result))
+            self.statusBar().showMessage(
+                f"Pitch area taken from {source.name} ({quality}): check it, and adjust it"
+                " with Analysis > Edit pitch area if needed"
+            )
+
+        label = f"Matching {target.name} with {source.name}…"
+        return self._run_job(Job(transfer_area, source, target), label, "Pitch area", done)
+
     def clear_area(self) -> None:
         if self.annotations is None or not self.view.area:
             return
         self._save_area(None)
         self.statusBar().showMessage("Pitch area cleared")
 
-    def _save_area(self, area: list[tuple[float, float]] | None) -> None:
+    def _save_area(self, area: list[tuple[float, float]] | None, area_from=None) -> None:
         assert self.annotations is not None
         old = self.annotations.view(DEFAULT_VIEW)
         label = old.label if old is not None else None
         try:
-            self.annotations.put_view(View(id=DEFAULT_VIEW, label=label, area=area))
+            self.annotations.put_view(
+                View(id=DEFAULT_VIEW, label=label, area=area, area_from=area_from)
+            )
         except OSError as exc:
             QMessageBox.warning(self, "Could not save the pitch area", str(exc))
             return

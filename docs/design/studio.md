@@ -134,6 +134,12 @@ the frame on screen and stored in the reference picture through the camera motio
 editing on a moved frame keeps the area in place. While editing, clicks on the picture
 do nothing else, and Delete acts on the points, not on clips.
 
+Analysis > Take pitch area from another recording… (offered when OpenCV is installed)
+picks another recording of the same camera setup and runs the transfer
+([pipeline.md](pipeline.md), "Pitch area") as a job; the area is saved with its
+`area_from` record and the status bar gives the match quality and asks for a check
+(Edit pitch area). A poor match asks before it is used.
+
 ## Labeling the ball
 Analysis > Label the ball writes ground truth to the labels file
 ([0013](../decisions/0013-labels-file-for-ground-truth.md)); the logic is in

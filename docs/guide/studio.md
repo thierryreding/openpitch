@@ -157,6 +157,13 @@ To adjust it instead of drawing it again: Analysis > Edit pitch area. Drag a poi
 move it, double-click an edge to add a point there, right-click a point to delete it.
 Esc when you are done.
 
+If the camera was stopped and started again (for example a mast lowered at half-time to
+change batteries), the next recording is aimed a little differently. Instead of drawing
+its area again: open it, then Analysis > Take pitch area from another recording… and
+pick the recording that has the area. Studio matches the two pictures and moves the area
+accordingly; check it and adjust it if needed. On the command line:
+`uv run openpitch area copy first-half.mp4 second-half.mp4`.
+
 This works for a camera that stays where it is aimed (a fixed wide-angle camera). If it
 sways on a tall mast in the wind, run Analysis > Measure camera motion once: Studio then
 moves the area along with the picture, and Track players corrects for the sway (run it

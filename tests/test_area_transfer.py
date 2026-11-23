@@ -106,3 +106,41 @@ def test_area_cli(tmp_path):
         assert Annotations.load(annotations_path(b)).view().area_from.inliers == 25
     finally:
         transfer.transfer_area = real
+
+
+def test_studio_takes_the_area_from_another_recording(tmp_path):
+    import os
+    import time
+
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    from openpitch.core.schema.annotations import Annotations
+    from openpitch.studio.window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    a, b, warp = _recordings(tmp_path, (-1.5, 0.8, 0.2))
+
+    def until(condition, timeout=60.0):
+        deadline = time.monotonic() + timeout
+        while not condition():
+            assert time.monotonic() < deadline, "condition not met"
+            app.processEvents()
+            time.sleep(0.005)
+
+    w = MainWindow(hwaccel=None)
+    w.show()
+    try:
+        w.open(b)
+        until(lambda: w.video is not None and w.annotations is not None)
+        assert w.take_area_action.isEnabled() and w.view.area is None
+        job = w.take_area(a)
+        until(lambda: w.job is None)
+        assert job.outcome.kind == "done", job.outcome
+        assert np.abs(np.array(w.view.area) - apply(warp, np.array(AREA))).max() < 1.0
+        saved = Annotations.load(w.annotations.path).view()
+        assert saved.area_from is not None and saved.area_from.path_hint == "first.mp4"
+        assert "Pitch area taken from first.mp4" in w.statusBar().currentMessage()
+    finally:
+        w.close()
