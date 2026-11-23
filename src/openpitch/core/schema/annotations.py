@@ -5,7 +5,9 @@ JSONL, one ``type``-discriminated record per line, append-only: a ``header`` fir
 ``event`` and ``delete`` records. A later record with the same ``id`` supersedes the
 earlier one, and ``delete`` hides it. A clip is an ``event`` with ``pts_start`` and
 ``pts_end`` (Out exclusive), stored exactly as marked; keyframe snapping happens at
-export (docs/decisions/0006).
+export (docs/decisions/0006). A *period* is a span event of type ``period``: playing
+time (kick-off to the half-time whistle, and so on). When a video has periods, the
+pipeline only analyzes, tracks and scores frames inside them (``periods``).
 
 The file lives next to its video as ``<video file name>.annotations.jsonl``, or in the
 user data directory when the video's folder is read-only (``locate``). It is tied to the
@@ -175,6 +177,69 @@ def find_annotations(content_hash: str, video: str | os.PathLike[str] | None = N
     """The existing annotations file of a video, without creating one: the copy in the
     data directory (it wins, see ``locate``), else the file next to ``video``."""
     return userfile.find(content_hash, video, SUFFIX, FOLDER)
+
+
+#: Event type of playing time.
+PERIOD = "period"
+
+#: A period as ``(pts_start, pts_end)``, end exclusive, in the video's time base.
+Span = tuple[int, int]
+
+
+def periods(annotations: Annotations) -> list[Span]:
+    """The playing time of a video, as sorted spans (empty: none marked)."""
+    return sorted(
+        (e.pts_start, e.pts_end)  # type: ignore[misc]
+        for e in annotations.events
+        if e.event_type == PERIOD and e.is_span
+    )
+
+
+def in_periods(pts: int, spans: list[Span] | None) -> bool:
+    """Whether ``pts`` is inside one of ``spans``; no spans (None or empty) means all of
+    the video counts."""
+    if not spans:
+        return True
+    return any(start <= pts < end for start, end in spans)
+
+
+def period_frames(index: FrameIndex, spans: list[Span]) -> list[tuple[int, int]]:
+    """Frame ranges ``[first, end)`` of ``spans``, merged where they touch or overlap."""
+    ranges: list[tuple[int, int]] = []
+    for start, end in sorted(spans):
+        a, b = index.boundary(start), index.boundary(end)
+        if b <= a:
+            continue
+        if ranges and a <= ranges[-1][1]:
+            ranges[-1] = (ranges[-1][0], max(ranges[-1][1], b))
+        else:
+            ranges.append((a, b))
+    return ranges
+
+
+def periods_of(content_hash: str, video=None) -> list[Span]:
+    """The periods saved for a video (empty: no annotations file, or none marked)."""
+    path = find_annotations(content_hash, video)
+    if path is None:
+        return []
+    annotations = Annotations.load(path)
+    if annotations.header.video.content_hash != content_hash:
+        return []
+    return periods(annotations)
+
+
+def periods_for_analysis(analysis: str | os.PathLike[str]) -> list[Span]:
+    """The periods of the video an analysis file belongs to (empty: none found)."""
+    from openpitch.core.schema.analysis import read_header, video_candidates
+
+    header = read_header(analysis)
+    if header is None:
+        return []
+    content_hash = header.video.content_hash
+    for video in video_candidates(analysis, header):
+        if find_annotations(content_hash, video) is not None:
+            return periods_of(content_hash, video)
+    return periods_of(content_hash)
 
 
 def pitch_area(content_hash: str, video=None, view_id: str = DEFAULT_VIEW):

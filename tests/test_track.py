@@ -307,3 +307,41 @@ def test_tracking_uses_the_frame_rate_of_the_video(tmp_path):
 
     src = _detections_file(tmp_path / "g.mp4.analysis.jsonl")  # pts = frame, 1/30
     assert _fps(src, Analysis.load(src).header) == 30.0
+
+
+def test_tracking_only_the_playing_time(tmp_path):
+    src = _detections_file(tmp_path / "g.mp4.analysis.jsonl")  # frames 0, 2, .., 38
+    result = track_analysis(src, periods=[(10, 30)])
+    analysis = Analysis.load(result.output)
+    assert analysis.header.params["periods"] == [[10, 30]]
+    assert sorted(analysis.frames) == list(range(0, 40, 2))  # every frame is kept
+    for f, frame in analysis.frames.items():
+        tracked = any(d.track_id for d in frame.detections)
+        assert tracked == (10 <= f < 30), f
+    # Other periods: tracked again.
+    again = track_analysis(src, periods=[(0, 40)])
+    frames = Analysis.load(again.output).frames.values()
+    assert all(any(d.track_id for d in fr.detections) for fr in frames)
+
+
+def test_track_cli_finds_the_playing_time(tmp_path):
+    from openpitch.core.schema.annotations import (
+        PERIOD,
+        Annotations,
+        Event,
+        VideoRef,
+        annotations_path,
+    )
+
+    src = _detections_file(tmp_path / "g.mp4.analysis.jsonl")
+    header = Analysis.load(src).header
+    ref = VideoRef(content_hash=header.video.content_hash, path_hint="g.mp4", time_base="1/30")
+    ann = Annotations.open(annotations_path(tmp_path / "g.mp4"), ref)
+    ann.put(Event(event_type=PERIOD, pts_start=10, pts_end=30))
+    result = CliRunner().invoke(main, ["track", str(src)])
+    assert result.exit_code == 0, result.output
+    assert "playing time: 1 periods" in result.output
+    out = Analysis.load(tracked_path(src))
+    assert out.header.params["periods"] == [[10, 30]]
+    result = CliRunner().invoke(main, ["track", str(src), "--periods", "none"])
+    assert "periods" not in Analysis.load(tracked_path(src)).header.params

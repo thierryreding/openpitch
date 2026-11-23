@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Scores of an analysis against the ground truth in a labels file (docs/decisions/0013).
 
-Only frames that are both analyzed and ``done`` for a class count, so a partly labeled
-video scores fairly: a frame done for the ball without a ball label is a frame without
-a ball.
+Only frames that are both analyzed and ``done`` for a class count (and, with
+``periods``, inside the playing time), so a partly labeled video scores fairly: a frame
+done for the ball without a ball label is a frame without a ball.
 
 Ball: a ball position is correct if its center is within ``tolerance`` label sizes of
 the labeled ball's center (at least 3 px). Scored are the chosen ball of a tracked
@@ -17,6 +17,7 @@ import numpy as np
 from pydantic import BaseModel
 
 from openpitch.core.schema.analysis import Analysis, Detection
+from openpitch.core.schema.annotations import in_periods
 from openpitch.core.schema.labels import BALL, Label, Labels
 
 
@@ -52,7 +53,12 @@ def _on(det: Detection, label: Label, tolerance: float) -> bool:
     return float(np.hypot(x - lx, y - ly)) <= max(3.0, tolerance * label.size)
 
 
-def score_ball(analysis: Analysis, labels: Labels, tolerance: float = 1.0) -> BallScores:
+def score_ball(
+    analysis: Analysis,
+    labels: Labels,
+    tolerance: float = 1.0,
+    periods: list[tuple[int, int]] | None = None,
+) -> BallScores:
     if analysis.header.video.content_hash != labels.header.video.content_hash:
         raise ValueError("the analysis and the labels belong to different videos")
     chosen_scored = "ball" in analysis.header.params
@@ -60,7 +66,7 @@ def score_ball(analysis: Analysis, labels: Labels, tolerance: float = 1.0) -> Ba
     chosen = correct = wrong_place = when_none = on_negatives = candidate_hits = 0
     for f in labels.done_frames(BALL):
         frame = analysis.frames.get(f)
-        if frame is None:
+        if frame is None or not in_periods(frame.pts, periods):
             continue
         frames += 1
         here = labels.at(f, BALL)

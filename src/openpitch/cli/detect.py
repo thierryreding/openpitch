@@ -51,6 +51,14 @@ from openpitch.core.detect.tiling import TileSpec
 @click.option("--device", default="auto", show_default=True, help="auto, cpu, cuda:0, ...")
 @click.option("--batch", default=DetectorSpec().batch, show_default=True, help="Images per call.")
 @click.option("--backend", default="ultralytics", show_default=True, help="Detector backend.")
+@click.option(
+    "--periods",
+    type=click.Choice(["none", "auto"]),
+    default="none",
+    show_default=True,
+    help="auto: only the playing time marked in Studio (Clips > Mark as playing time)."
+    " Off by default, so that the same command always continues a run.",
+)
 def detect_cmd(
     video: Path,
     output: Path | None,
@@ -66,6 +74,7 @@ def detect_cmd(
     device: str,
     batch: int,
     backend: str,
+    periods: str,
 ) -> None:
     """Detect people and the ball in VIDEO and write them to an analysis file.
 
@@ -74,6 +83,7 @@ def detect_cmd(
     same command again to continue an interrupted run.
     """
     from openpitch.core.detect.run import detect_video
+    from openpitch.core.schema.annotations import periods_of
     from openpitch.core.video import load_frame_index
 
     spec = DetectorSpec(
@@ -93,6 +103,10 @@ def detect_cmd(
         t_end = index.pts_of(0) + index.pts_from_seconds(start + duration)
         end = len(index) if t_end >= index.end_pts else index.boundary(t_end)
 
+    spans = periods_of(index.content_hash or "", video) if periods == "auto" else []
+    if periods == "auto":
+        click.echo(f"playing time: {len(spans)} periods" if spans else "no playing time marked")
+
     with click.progressbar(length=1000, label=video.name, show_eta=True) as bar:
         done = [0]
 
@@ -111,6 +125,7 @@ def detect_cmd(
                 stride=stride,
                 start=first,
                 end=end,
+                periods=spans or None,
                 progress=progress,
             )
         except KeyboardInterrupt:

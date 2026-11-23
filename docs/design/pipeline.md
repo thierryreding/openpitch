@@ -66,6 +66,21 @@ since files are append-only) whose header names the tracker and the detection ru
   90%. Camera-motion compensation (as in BoT-SORT) belongs with the PTZ homography work
   (phase 4). Tiled detection gives many short tracks from flickering distant people.
 
+## Playing time
+Recordings include warm-ups, the line-up before kick-off and half-time: crowded, slow
+to detect and never what anyone wants to analyze. The user marks the playing time in
+Studio as *periods* (annotations events of type `period`, [schema.md](schema.md)); the
+footage itself stays whole, so analyses and labels of the original keep applying.
+- `openpitch track` (`--periods auto`, the default) tracks and chooses the ball only
+  inside periods. Frames outside are written unchanged, without track ids, so every
+  analyzed frame stays in the file; the gap counts as lost time for the tracks. The
+  periods are recorded in the header, so other periods track again.
+- `openpitch eval` (`--periods auto`) scores only labeled frames inside periods, and
+  Studio's review grid picks frames inside them.
+- `openpitch detect --periods auto` decodes and detects only the playing time. It is
+  off by default, so that the same command always continues a run already going: a run
+  without periods keeps exactly the params it had.
+
 ## Pitch area
 Detectors find everyone in the picture. The pitch area, a polygon in source pixels drawn
 around the pitch in Studio, tells players from the people next to it

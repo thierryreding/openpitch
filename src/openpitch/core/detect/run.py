@@ -101,23 +101,25 @@ FRAMES_PER_CALL = 4
 DECODE_AHEAD = 8
 
 
-def _decode_ahead(decoder, first: int, end: int, stride: int, stop: threading.Event):
-    """``decoder.iter_frames`` on a thread of its own, so decoding overlaps detection
-    (PyAV and the inference runtime both release the GIL while they work)."""
+def _decode_ahead(decoder, ranges: list[tuple[int, int]], stride: int, stop: threading.Event):
+    """``decoder.iter_frames`` over each ``[first, end)`` of ``ranges`` on a thread of its
+    own, so decoding overlaps detection (PyAV and the inference runtime both release the
+    GIL while they work)."""
     frames: queue.Queue = queue.Queue(maxsize=DECODE_AHEAD)
     done = object()
 
     def run() -> None:
         try:
-            for decoded in decoder.iter_frames(first, end, stride=stride):
-                while not stop.is_set():
-                    try:
-                        frames.put(decoded, timeout=0.1)
-                        break
-                    except queue.Full:
-                        continue
-                if stop.is_set():
-                    return
+            for first, end in ranges:
+                for decoded in decoder.iter_frames(first, end, stride=stride):
+                    while not stop.is_set():
+                        try:
+                            frames.put(decoded, timeout=0.1)
+                            break
+                        except queue.Full:
+                            continue
+                    if stop.is_set():
+                        return
             frames.put(done)
         except BaseException as exc:  # handed to the consumer
             frames.put(exc)
@@ -145,10 +147,16 @@ def _records(det: Detections) -> list[Detection]:
 
 
 def detect_params(
-    detector: DetectorSpec, tiles: TileSpec | None, stride: int, start: int, end: int
+    detector: DetectorSpec,
+    tiles: TileSpec | None,
+    stride: int,
+    start: int,
+    end: int,
+    periods: list[tuple[int, int]] | None = None,
 ) -> dict:
-    """The ``params`` of a detection run's header: what makes two runs the same."""
-    return {
+    """The ``params`` of a detection run's header: what makes two runs the same. Periods
+    are recorded only when there are some, so runs without them keep their params."""
+    params = {
         "stage": "detect",
         "detector": detector.model_dump(exclude={"device", "batch"}),
         "tiles": tiles.model_dump() if tiles is not None else None,
@@ -156,6 +164,30 @@ def detect_params(
         "start": start,
         "end": end,
     }
+    if periods:
+        params["periods"] = [list(p) for p in sorted(periods)]
+    return params
+
+
+def _grid_ranges(
+    start: int, end: int, stride: int, first: int, allowed: list[tuple[int, int]] | None
+) -> list[tuple[int, int]]:
+    """Ranges to decode with ``stride``: frames ``start + k * stride`` from ``first`` on,
+    below ``end``, inside ``allowed`` (None: everywhere). Each range starts on the grid."""
+    spans = allowed if allowed is not None else [(start, end)]
+    out = []
+    for a, b in spans:
+        a, b = max(a, first, start), min(b, end)
+        if a >= b:
+            continue
+        a = start + -(-(a - start) // stride) * stride  # up to the next grid frame
+        if a < b:
+            out.append((a, b))
+    return out
+
+
+def _count(ranges: list[tuple[int, int]], stride: int) -> int:
+    return sum(len(range(a, b, stride)) for a, b in ranges)
 
 
 def output_for(
@@ -165,6 +197,7 @@ def output_for(
     tiles: TileSpec | None = None,
     stride: int = 1,
     view: View | None = None,
+    periods: list[tuple[int, int]] | None = None,
 ) -> Path:
     """Where a whole-video detection run with these settings goes: the default analysis
     file if it is free or holds a run with the same settings (which then continues),
@@ -177,12 +210,13 @@ def output_for(
     index = load_frame_index(video)
     default = default_analysis_path(video, index.content_hash or "", view.id)
     header = read_header(default) if default.exists() else None
-    wanted = detect_params(detector, tiles, stride, 0, len(index))
+    wanted = detect_params(detector, tiles, stride, 0, len(index), periods)
     if header is None and not default.exists():
         return default
     if header is not None and _same(header.params, wanted):
         return default
     tag = ("tiles" if tiles is not None else "whole") + (f"-s{stride}" if stride > 1 else "")
+    tag += "-play" if periods else ""
     return default.with_name(default.name[: -len(SUFFIX)] + f".{tag}{SUFFIX}")
 
 
@@ -202,13 +236,16 @@ def detect_video(
     start: int = 0,
     end: int | None = None,
     view: View | None = None,
+    periods: list[tuple[int, int]] | None = None,
     hwaccel: str | None = "auto",
     progress=None,
     cancel=None,
 ) -> DetectResult:
     """Detect objects in frames ``start, start + stride, ...`` below ``end`` of ``video``.
 
-    ``tiles`` None runs the detector on whole frames. ``output`` defaults to
+    ``periods``: playing time as pts spans (annotations ``period`` events); frames
+    outside are skipped and not decoded. ``tiles`` None runs the detector on whole
+    frames. ``output`` defaults to
     ``default_analysis_path`` (next to the video, or the user data directory). The
     header records the detector, tiling, stride and range, so a run only resumes a file
     written with the same settings.
@@ -246,8 +283,13 @@ def detect_video(
             color_space=info.color_space,
         ),
         view=view,
-        params=detect_params(detector, tiles, stride, start, end),
+        params=detect_params(detector, tiles, stride, start, end, periods),
     )
+    allowed = None
+    if periods:
+        from openpitch.core.schema.annotations import period_frames
+
+        allowed = period_frames(index, periods)
     out = (
         Path(output)
         if output is not None
@@ -259,16 +301,17 @@ def detect_video(
     with AnalysisWriter.open(out, header) as writer:
         resumed = writer.last_frame is not None
         first = start if writer.last_frame is None else writer.last_frame + stride
-        todo = len(range(start, end, stride))
-        done_before = len(range(start, first, stride)) if first > start else 0
-        if first < end:
+        todo = max(1, _count(_grid_ranges(start, end, stride, start, allowed), stride))
+        ranges = _grid_ranges(start, end, stride, first, allowed)
+        done_before = todo - _count(ranges, stride)
+        if ranges:
             offset = (crop.x, crop.y) if crop is not None else (0, 0)
             stop = threading.Event()
             channels = getattr(model, "channels", "rgb")
             fmt = "bgr24" if channels == "bgr" else "rgb24"
             with VideoDecoder(video, index=index, format=fmt, hwaccel=hwaccel) as decoder:
                 pending: list = []
-                source = _decode_ahead(decoder, first, end, stride, stop)
+                source = _decode_ahead(decoder, ranges, stride, stop)
                 try:
                     for decoded in itertools.chain(source, [None]):  # None: flush
                         if decoded is not None:

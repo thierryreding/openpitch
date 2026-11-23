@@ -206,3 +206,42 @@ def test_pitch_area_lookup(tmp_path):
     ann.put_view(View(area=[(0, 0), (10, 0), (10, 10)]))
     assert pitch_area(VIDEO.content_hash, video) == [(0, 0), (10, 0), (10, 10)]
     assert pitch_area("opfp1:" + "00" * 32, video) is None  # another video
+
+
+def test_periods(videos, tmp_path):
+    from openpitch.core.schema.annotations import (
+        PERIOD,
+        in_periods,
+        period_frames,
+        periods,
+        periods_for_analysis,
+        periods_of,
+    )
+
+    src = tmp_path / "game.mp4"
+    src.write_bytes(videos["regular"].read_bytes())  # 90 frames
+    index = load_frame_index(src)
+    ann = open_for_video(src, index)
+    assert periods(ann) == [] and in_periods(123, [])
+    p = index.pts_of
+    ann.put(Event(event_type=PERIOD, pts_start=p(50), pts_end=p(70)))
+    ann.put(Event(event_type=PERIOD, pts_start=p(10), pts_end=p(30)))
+    ann.put(Event(pts_start=p(0), pts_end=p(5)))  # a clip, not playing time
+    ann.put(Event(event_type=PERIOD, pts=p(40)))  # a point: not a period
+    spans = periods(ann)
+    assert spans == [(p(10), p(30)), (p(50), p(70))]
+    assert in_periods(p(10), spans) and not in_periods(p(30), spans)
+    assert not in_periods(p(40), spans) and in_periods(p(69), spans)
+    assert period_frames(index, spans) == [(10, 30), (50, 70)]
+    assert period_frames(index, [(p(10), p(30)), (p(25), p(40))]) == [(10, 40)]
+    assert periods_of(index.content_hash, src) == spans
+
+    from openpitch.core.schema.analysis import AnalysisVideo, AnalysisWriter
+    from openpitch.core.schema.analysis import Header as AHeader
+
+    video = AnalysisVideo(
+        content_hash=index.content_hash, width=64, height=48, time_base="1/30", frame_count=90
+    )
+    path = tmp_path / "game.mp4.analysis.jsonl"
+    AnalysisWriter.open(path, AHeader(video=video, params={"stage": "detect"})).close()
+    assert periods_for_analysis(path) == spans

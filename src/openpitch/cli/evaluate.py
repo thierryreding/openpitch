@@ -23,8 +23,17 @@ import click
     show_default=True,
     help="How far (in ball sizes) a ball may be from the labeled one and still count.",
 )
+@click.option(
+    "--periods",
+    type=click.Choice(["auto", "none"]),
+    default="auto",
+    show_default=True,
+    help="auto: score only the playing time marked in Studio, if any.",
+)
 @click.option("--json", "as_json", is_flag=True, help="Print the scores as JSON.")
-def eval_cmd(analysis: Path, labels_file: Path | None, tolerance: float, as_json: bool) -> None:
+def eval_cmd(
+    analysis: Path, labels_file: Path | None, tolerance: float, periods: str, as_json: bool
+) -> None:
     """Score ANALYSIS against the labels made in Studio (Analysis > Label the ball).
 
     Only frames that are labeled and analyzed count. Of a tracked analysis, the chosen
@@ -32,6 +41,7 @@ def eval_cmd(analysis: Path, labels_file: Path | None, tolerance: float, as_json
     """
     from openpitch.core.evaluate import score_ball
     from openpitch.core.schema.analysis import Analysis, AnalysisError, read_header
+    from openpitch.core.schema.annotations import AnnotationsError, periods_for_analysis
     from openpitch.core.schema.labels import Labels, LabelsError, find_for_analysis
 
     if read_header(analysis) is None:
@@ -41,15 +51,18 @@ def eval_cmd(analysis: Path, labels_file: Path | None, tolerance: float, as_json
         if labels_file is None:
             raise click.ClickException("no labels for this video: label it in Studio first")
     try:
+        spans = periods_for_analysis(analysis) if periods == "auto" else []
         labels = Labels.load(labels_file)
-        scores = score_ball(Analysis.load(analysis), labels, tolerance)
-    except (AnalysisError, LabelsError, ValueError, OSError) as e:
+        scores = score_ball(Analysis.load(analysis), labels, tolerance, spans or None)
+    except (AnalysisError, AnnotationsError, LabelsError, ValueError, OSError) as e:
         raise click.ClickException(str(e)) from e
     if as_json:
         click.echo(json.dumps(scores.model_dump(), indent=2))
         return
     s = scores
     click.echo(f"labels: {labels_file}")
+    if spans:
+        click.echo(f"playing time: {len(spans)} periods")
     click.echo(
         f"ball: {s.frames} labeled frames ({s.with_ball} with a ball, {s.without_ball} without)"
     )

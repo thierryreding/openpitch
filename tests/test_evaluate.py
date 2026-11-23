@@ -88,3 +88,10 @@ def test_eval_cli_finds_the_labels_of_the_video(tmp_path):
     assert "precision 25%, recall 33%" in result.output
     result = runner.invoke(main, ["eval", str(path), "--json"])
     assert json.loads(result.output)["correct"] == 1
+
+
+def test_scores_only_the_playing_time(tmp_path):
+    analysis = Analysis.load(_analysis(tmp_path / "g.mp4.tracks.analysis.jsonl"))
+    labels = _labels(tmp_path / "g.mp4.labels.jsonl")
+    s = score_ball(analysis, labels, periods=[(0, 2)])  # frames 0 and 1 (pts = frame)
+    assert (s.frames, s.correct, s.wrong_place) == (2, 1, 1)

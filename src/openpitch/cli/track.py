@@ -38,6 +38,13 @@ from openpitch.core.track import TrackerSpec
     " in source pixels as 'x,y x,y x,y ...'.",
 )
 @click.option(
+    "--periods",
+    type=click.Choice(["auto", "none"]),
+    default="auto",
+    show_default=True,
+    help="auto: track only the playing time marked in Studio, if any.",
+)
+@click.option(
     "--ball/--no-ball",
     default=True,
     show_default=True,
@@ -55,6 +62,7 @@ def track_cmd(
     lost_for: float,
     high: float,
     area: str,
+    periods: str,
     ball: bool,
     area_margin: float | None,
 ) -> None:
@@ -71,6 +79,16 @@ def track_cmd(
     polygon = _area(area, detections)
     if polygon is not None:
         click.echo(f"pitch area: {len(polygon)} points")
+    spans = []
+    if periods == "auto":
+        from openpitch.core.schema.annotations import AnnotationsError, periods_for_analysis
+
+        try:
+            spans = periods_for_analysis(detections)
+        except (AnnotationsError, OSError) as e:
+            raise click.ClickException(f"cannot read the playing time: {e}") from e
+        if spans:
+            click.echo(f"playing time: {len(spans)} periods")
     with click.progressbar(length=1000, label=detections.name) as bar:
         done = [0]
 
@@ -88,6 +106,7 @@ def track_cmd(
                 area=polygon,
                 area_margin=area_margin,
                 select_ball_path=ball,
+                periods=spans or None,
                 progress=progress,
             )
         except (AnalysisError, OSError) as e:

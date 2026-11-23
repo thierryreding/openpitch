@@ -179,3 +179,52 @@ def test_output_for_keeps_runs_with_other_settings_apart(videos, tmp_path):
     default.unlink()
     detect_video(src, default, detector=WHOLE, stride=2)  # whole video, stride 2
     assert output_for(src, detector=WHOLE, stride=2) == default  # same settings: continue
+
+
+def test_detect_only_the_playing_time(videos, tmp_path):
+    from openpitch.core.detect.run import detect_params
+
+    src = videos["regular"]  # 90 frames
+    index = load_frame_index(src)
+    p = index.pts_of
+    spans = [(p(10), p(30)), (p(61), p(70))]
+    out = tmp_path / "p.analysis.jsonl"
+    token = CancelToken()
+    seen = []
+
+    def stop_soon(fraction):
+        seen.append(fraction)
+        if len(seen) == 4:
+            token.cancel()
+
+    with pytest.raises(Cancelled):
+        detect_video(
+            src, out, detector=WHOLE, stride=3, periods=spans, progress=stop_soon, cancel=token
+        )
+    result = detect_video(src, out, detector=WHOLE, stride=3, periods=spans)
+    assert result.resumed
+    analysis = Analysis.load(out)
+    # The stride grid (0, 3, 6, ...) inside the playing time.
+    assert sorted(analysis.frames) == [12, 15, 18, 21, 24, 27, 63, 66, 69]
+    assert analysis.header.params["periods"] == [list(s) for s in spans]
+    # Without periods the params are what they always were: running files resume.
+    assert "periods" not in detect_params(WHOLE, None, 3, 0, 90)
+    assert "periods" not in detect_params(WHOLE, None, 3, 0, 90, [])
+
+
+def test_detect_cli_periods(videos, tmp_path):
+    from openpitch.core.schema.annotations import PERIOD, Event, open_for_video
+
+    src = tmp_path / "g.mp4"
+    src.write_bytes(videos["regular"].read_bytes())
+    index = load_frame_index(src)
+    ann = open_for_video(src, index)
+    ann.put(Event(event_type=PERIOD, pts_start=index.pts_of(30), pts_end=index.pts_of(40)))
+    args = ["detect", str(src), "--backend", "detect_fake:whole", "--tile", "0"]
+    result = CliRunner().invoke(main, [*args, "-o", str(tmp_path / "a.jsonl")])
+    assert result.exit_code == 0, result.output
+    assert len(Analysis.load(tmp_path / "a.jsonl").frames) == 90  # default: everything
+    result = CliRunner().invoke(main, [*args, "-o", str(tmp_path / "b.jsonl"), "--periods", "auto"])
+    assert result.exit_code == 0, result.output
+    assert "playing time: 1 periods" in result.output
+    assert sorted(Analysis.load(tmp_path / "b.jsonl").frames) == list(range(30, 40))

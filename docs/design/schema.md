@@ -90,7 +90,8 @@ Implemented so far (`openpitch.core.schema.annotations`, `schema_version` 0): `h
 (with `video: {content_hash, path_hint, time_base}`), `event`, `delete`, and `view` with
 `id`, `label` and the pitch area (`area: [[x, y], ...]`, source pixels); a later `view`
 with the same id supersedes it. `crop`, `sport` and `pitch_model` of the view and `review`
-are still to come. Studio writes clips as `event_type: "clip"`. The file is
+are still to come. Studio writes clips as `event_type: "clip"`, and playing time
+(kick-off to the half-time whistle, and so on) as spans with `event_type: "period"`. The file is
 `<video file name>.annotations.jsonl` next to the video, or in the user data directory
 for videos in read-only folders ([0011](../decisions/0011-annotations-file-location.md)).
 A torn last line (a crash during a write) is skipped on load and cut off by the next

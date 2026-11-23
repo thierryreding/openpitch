@@ -36,6 +36,7 @@ from openpitch.core.schema.analysis import (
     iter_records,
     read_header,
 )
+from openpitch.core.schema.annotations import in_periods
 from openpitch.core.track.ball import BallSpec, select_ball
 from openpitch.core.track.bytetrack import ByteTracker, TrackerSpec
 
@@ -72,6 +73,7 @@ def track_analysis(
     area_margin: float | None = None,
     ball: BallSpec | None = None,
     select_ball_path: bool = True,
+    periods: list[tuple[int, int]] | None = None,
     progress=None,
     cancel=None,
 ) -> TrackResult:
@@ -79,8 +81,9 @@ def track_analysis(
 
     ``area``: the pitch area polygon in source pixels; people whose feet are outside it
     (by more than ``area_margin`` times their height) are not tracked, and ball
-    candidates outside it are not chosen. ``select_ball_path=False`` leaves the ball
-    candidates alone.
+    candidates outside it are not chosen. ``periods``: playing time as pts spans; frames
+    outside are written unchanged, without track ids, and no ball is chosen there.
+    ``select_ball_path=False`` leaves the ball candidates alone.
     """
     from openpitch.core.jobs import checked_progress
     from openpitch.core.pitch import DEFAULT_MARGIN, PitchArea
@@ -118,6 +121,7 @@ def track_analysis(
                 },
                 **({"area": pitch.as_list(), "area_margin": margin} if pitch is not None else {}),
                 **({"ball": ball.model_dump()} if ball is not None else {}),
+                **({"periods": [list(p) for p in sorted(periods)]} if periods else {}),
             },
         }
     )
@@ -127,7 +131,9 @@ def track_analysis(
     if stale and not existing.same_run(header):  # type: ignore[union-attr]
         out.unlink()  # other settings: derived data, track again
     started = time.perf_counter()
-    ball_ids = _ball_ids(detections, source, ball, pitch, total) if ball is not None else {}
+    ball_ids = (
+        _ball_ids(detections, source, ball, pitch, total, periods) if ball is not None else {}
+    )
     segments = len({t for ids in ball_ids.values() for t in ids.values()})
     bt = ByteTracker(tracker, first_id=segments + 1, fps=_fps(detections, source))
     frames = 0
@@ -143,6 +149,14 @@ def track_analysis(
             if frames == total:
                 break  # written after tracking started
             dets = record.detections
+            if not in_periods(record.pts, periods):
+                # Outside the playing time: kept as detected. The gap counts as lost time
+                # for the tracks (dt), so nobody keeps a track across a break.
+                frames += 1
+                if skip_to is None or record.frame > skip_to:
+                    writer.write(record)
+                    report(frames / max(1, total))
+                continue
             dt = 1.0 if previous is None else float(record.frame - previous)
             previous = record.frame
             tracked = [i for i, d in enumerate(dets) if d.cls not in UNTRACKED]
@@ -177,7 +191,12 @@ def track_analysis(
 
 
 def _ball_ids(
-    detections: Path, header: Header, spec: BallSpec, pitch, total: int
+    detections: Path,
+    header: Header,
+    spec: BallSpec,
+    pitch,
+    total: int,
+    periods: list[tuple[int, int]] | None = None,
 ) -> dict[int, dict[int, int]]:
     """The chosen ball candidates: frame -> {detection index: track id (segment + 1)}."""
     from fractions import Fraction
@@ -186,11 +205,15 @@ def _ball_ids(
     keys: list[tuple[int, list[int]]] = []
     times: list[float] = []
     candidates: list[np.ndarray] = []
+    read = 0
     for record in iter_records(detections):
         if not isinstance(record, Frame):
             continue
-        if len(keys) == total:
+        if read == total:
             break
+        read += 1
+        if not in_periods(record.pts, periods):
+            continue  # no ball chosen outside the playing time
         index = [i for i, d in enumerate(record.detections) if d.cls == BALL]
         rows = []
         for i in index:
