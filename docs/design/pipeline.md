@@ -122,8 +122,8 @@ any of them per frame is not the answer; measuring the sway is.
   one (the camera's LRF, 960 px wide), else on the original scaled to 960 px, with the
   people of the video's detection run masked out.
 - Each frame is matched to the reference directly, not frame to frame, so errors do not
-  add up over a match: ORB features, a ratio test, MAGSAC (1 px), a least-squares refit
-  on the inliers. A fit keeping under a quarter of the matches, or moving the picture
+  add up over a match: SIFT features (ORB with `--method orb`), a ratio test, MAGSAC
+  (1 px), a least-squares refit on the inliers. A fit keeping under a quarter of the matches, or moving the picture
   by more than a quarter of its width, is rejected as chance. A knock is just a larger
   homography as long as the reference still matches; when it no longer does (re-aimed,
   another scene), the frame becomes a new reference, related to the previous one
@@ -132,12 +132,25 @@ any of them per frame is not the answer; measuring the sway is.
 - Frames within a pixel of the reference store no homography. There is no smoothing
   over time: the estimate's noise (below) is far smaller than the sway, and a swing of
   about a hertz is real motion that smoothing would lag behind.
-- Estimator, measured on a synthetic pitch background (grass texture, lines, boards,
-  fence posts, moving people) warped by known sway, 960x720 work pictures, errors in
-  4K source pixels over a grid of pitch points: ORB a median of 0.4 to 0.5 px (95th
-  percentile 1.0 to 1.4) at 17 ms per frame, SIFT about the same at 36 ms, with sway of
-  0.5 to 1 degree and a 1.5 degree knock. Direct pixel alignment (ECC) diverged
-  whenever its start was not close to the answer and took 300 ms, so it was dropped.
+- Estimator, errors in 4K source pixels over a grid of points on the pitch, 960x720 work
+  pictures, sway of 0.5 to 1 degree and a 1.5 degree knock:
+
+  | background | method | median | 95th percentile | ms per frame |
+  |---|---|---|---|---|
+  | synthetic (grass texture, lines, boards, moving people) | ORB | 0.4-0.5 | 1.0-1.4 | 17 |
+  | | SIFT | 0.4 | 1.6-1.7 | 36 |
+  | real night footage (static wide view, LRF proxy, warped by known sway) | ORB | 0.7 | 3.3 | 17 |
+  | | SIFT | 0.25 | 0.9-1.2 | 78 |
+
+  On real footage SIFT is clearly more precise; more ORB features did not close the gap.
+  On a minute of the same camera standing still on its tripod, SIFT kept the pitch band
+  within 2.6 px (95th percentile of the worst point per frame 2.0, a median offset of
+  0.8): the noise floor. ORB reached 11 px there.
+  SIFT is the default: motion runs on the CPU while detection takes hours on the GPU, and
+  a half (every 2nd frame of 60 fps) takes about 35 minutes (13 frames/s with decoding,
+  next to a detection run). Direct pixel alignment (ECC)
+  diverged whenever its start was not close to the answer and took 300 ms, so it was
+  dropped.
 - `openpitch track --motion auto` (the default) maps the detections into the reference
   picture before the pitch area test, tracking (the Kalman filter then sees the
   players' motion, not the camera's) and ball selection (static spots stay static);

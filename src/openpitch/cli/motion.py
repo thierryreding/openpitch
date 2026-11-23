@@ -16,7 +16,13 @@ import click
     type=click.Path(dir_okay=False, path_type=Path),
     help="Motion file (default: <video>.motion.jsonl next to the video).",
 )
-@click.option("--method", type=click.Choice(["orb", "sift"]), default="orb", show_default=True)
+@click.option(
+    "--method",
+    type=click.Choice(["sift", "orb"]),
+    default="sift",
+    show_default=True,
+    help="sift: precise; orb: about 4 times faster, a few pixels off at times.",
+)
 @click.option("--stride", default=2, show_default=True, help="Measure every n-th frame.")
 @click.option(
     "--width",

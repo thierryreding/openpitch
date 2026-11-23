@@ -85,7 +85,7 @@ def motion_video(
     video: str | os.PathLike[str],
     output: str | os.PathLike[str] | None = None,
     *,
-    method: str = "orb",
+    method: str = "sift",
     stride: int = 2,
     work_width: int = 960,
     start: int = 0,

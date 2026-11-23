@@ -12,11 +12,12 @@ fitted with MAGSAC (1 px) and refitted by least squares on its inliers. Matching
 reference directly, not frame to frame, keeps errors from adding up over a match, and a
 knock is just a larger homography as long as the reference can still be matched.
 
-Methods, measured on a synthetic pitch background warped by known sway
-(docs/design/pipeline.md, "Camera sway"): ``orb`` (the default) and ``sift`` were about
-equally precise (a median of 0.1 work pixels), ORB at half the time (17 against 36 ms per
-960x720 frame). Direct pixel alignment (ECC) diverged whenever the start was not close
-to the answer (the knock, the drift) and took 300 ms, so it was left out.
+Methods (docs/design/pipeline.md, "Camera sway"): ``sift`` (the default) and ``orb``.
+On real night footage of a pitch warped by known sway, SIFT recovered it to a median of
+0.25 4K pixels (95th percentile 1.1) at about 80 ms per 960x720 frame, ORB to 0.7 (95th
+percentile 3.3) at 17 ms; on a clean synthetic background both reached about 0.4. Direct
+pixel alignment (ECC) diverged whenever its start was not close to the answer (the
+knock, the drift) and took 300 ms, so it was left out.
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ import numpy as np
 
 from openpitch.core.motion import displacement
 
-METHODS = ("orb", "sift")
+METHODS = ("sift", "orb")
 #: Fewer matched background points than this: no estimate.
 MIN_INLIERS = 20
 #: A fit keeping less than this share of the matches is chance, not the scene.
@@ -65,7 +66,7 @@ class Estimate:
 class Estimator:
     """Estimates homographies of frames to one reference picture."""
 
-    def __init__(self, method: str = "orb", features: int = 2000) -> None:
+    def __init__(self, method: str = "sift", features: int = 2000) -> None:
         if method not in METHODS:
             raise ValueError(f"unknown motion method {method!r}, use one of {METHODS}")
         cv2 = cv2_module()
