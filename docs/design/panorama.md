@@ -67,8 +67,8 @@ GPU. A 30 fps panorama halves the encode but not the decode.
 - Whether audio sync works in a real match (wind, distance to the action).
 - How visible the seam is with players near the camera, and whether a fixed seam is
   good enough.
-- How much the bracket moves in wind. Small rotations could be corrected per frame from
-  the image or from the cameras' IMU data in the DJI metadata.
+- How much the bracket moves in wind. Both cameras sway together, so the panorama is
+  corrected as one camera ([pipeline.md](pipeline.md), "Camera sway").
 - 60 or 30 frames/s for the panorama.
 
 ## Test recording

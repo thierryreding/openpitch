@@ -80,7 +80,8 @@ Phase 1 was accepted on 2026-11-08. Phases 2-6 are still proposed.
    [0013](../decisions/0013-labels-file-for-ground-truth.md)). Next: training a ball
    model on those labels.
 3. Pitch model and calibration: manual calibration UI (overlay file), derived pitch
-   positions, top-down pitch diagram view. Done ahead of it: camera calibration (lens and
+   positions, top-down pitch diagram view, and compensating the sway of a camera on a
+   mast so that the area and calibration hold in every frame (pipeline.md). Done ahead of it: camera calibration (lens and
    field of view, `openpitch camera`, a full-screen board in Studio; see
    [camera.md](camera.md)), which pitch calibration builds on.
 4. Falcon PTZ homography propagation, team assignment (click-to-seed), twin-mode views,

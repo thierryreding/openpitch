@@ -107,6 +107,39 @@ one analysis.
   picture; there the area has to come from the pitch outline projected through the
   per-frame calibration (phase 4).
 
+## Camera sway (static cameras), proposed
+A camera on a tall mast sways in the wind: small, quick rotations about the mount. The
+pitch area, the pitch calibration and the static spots of ball selection are all
+defined in the picture, so sway shifts the picture under them. Redrawing or recomputing
+any of them per frame is not the answer; measuring the sway is.
+- The mast top moves a few centimetres while the pitch is tens of metres away, so sway
+  is, to a very good approximation, a rotation of the camera: consecutive pictures are
+  related by a homography (for small angles almost a shift and a slight turn).
+- A `motion` stage measures, for every analyzed frame, the homography to a reference
+  frame from the static background (boards, fences, goals, lines, floodlight masts),
+  with the detected people masked out: feature matching with RANSAC, or direct image
+  alignment (ECC), on a small copy of the frame (the proxy is enough). It is smoothed
+  over time and written to the analysis, per frame.
+- Everything drawn or calibrated once (pitch area, pitch calibration) lives in the
+  reference frame. Detections are mapped into it before the area test, tracking (the
+  Kalman filter then sees the players' motion, not the camera's), ball selection
+  (static spots stay static) and the pitch projection. Studio draws the area and
+  calibration mapped into each frame.
+- Not every frame needs this: when the measured motion stays below a pixel, the stage
+  writes nothing and costs only the measurement.
+- A rig that was knocked or re-aimed shows as a lasting jump; the stage starts a new
+  reference there, and Studio asks for the area to be checked.
+- The same machinery, with larger motion and the pitch lines as the reference, is the
+  camera-motion compensation the panning Falcon needs (phase 4); sway is its small case.
+- An alternative source is the camera's own gyroscope, which the Osmo records in its
+  files (stabilization tools read it): exact rotation at a high rate, independent of
+  the picture, but camera-specific and in need of time and lens calibration. The image
+  method works for any camera, so it comes first.
+- The two cameras of the rig sit on one bracket and sway together: the stitch geometry
+  between them stays fixed, and the panorama as a whole is measured like one camera.
+- To be tested on the synthetic benchmark first (a camera that rotates by a fraction of
+  a degree at a few hertz), then on windy real footage.
+
 ## Ball
 The detector keeps ball candidates down to a score of 0.05, and tracking picks the one
 real ball among them (`openpitch.core.track.ball`).
