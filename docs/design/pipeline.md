@@ -107,38 +107,49 @@ one analysis.
   picture; there the area has to come from the pitch outline projected through the
   per-frame calibration (phase 4).
 
-## Camera sway (static cameras), proposed
+## Camera sway (static cameras)
 A camera on a tall mast sways in the wind: small, quick rotations about the mount. The
 pitch area, the pitch calibration and the static spots of ball selection are all
 defined in the picture, so sway shifts the picture under them. Redrawing or recomputing
 any of them per frame is not the answer; measuring the sway is.
 - The mast top moves a few centimetres while the pitch is tens of metres away, so sway
-  is, to a very good approximation, a rotation of the camera: consecutive pictures are
-  related by a homography (for small angles almost a shift and a slight turn).
-- A `motion` stage measures, for every analyzed frame, the homography to a reference
-  frame from the static background (boards, fences, goals, lines, floodlight masts),
-  with the detected people masked out: feature matching with RANSAC, or direct image
-  alignment (ECC), on a small copy of the frame (the proxy is enough). It is smoothed
-  over time and written to the analysis, per frame.
-- Everything drawn or calibrated once (pitch area, pitch calibration) lives in the
-  reference frame. Detections are mapped into it before the area test, tracking (the
-  Kalman filter then sees the players' motion, not the camera's), ball selection
-  (static spots stay static) and the pitch projection. Studio draws the area and
-  calibration mapped into each frame.
-- Not every frame needs this: when the measured motion stays below a pixel, the stage
-  writes nothing and costs only the measurement.
-- A rig that was knocked or re-aimed shows as a lasting jump; the stage starts a new
-  reference there, and Studio asks for the area to be checked.
+  is, to a very good approximation, a rotation of the camera: pictures are related by a
+  homography (`openpitch.core.motion`).
+- `openpitch motion VIDEO` (`openpitch.core.motion.run`, a job; OpenCV, the `cv` extra)
+  writes the video's motion file ([schema.md](schema.md)): per analyzed frame (every
+  2nd by default) the homography to the reference picture, the first frame's, on which
+  the pitch area and calibration are drawn. It works on the preview proxy when there is
+  one (the camera's LRF, 960 px wide), else on the original scaled to 960 px, with the
+  people of the video's detection run masked out.
+- Each frame is matched to the reference directly, not frame to frame, so errors do not
+  add up over a match: ORB features, a ratio test, MAGSAC (1 px), a least-squares refit
+  on the inliers. A fit keeping under a quarter of the matches, or moving the picture
+  by more than a quarter of its width, is rejected as chance. A knock is just a larger
+  homography as long as the reference still matches; when it no longer does (re-aimed,
+  another scene), the frame becomes a new reference, related to the previous one
+  through the last frame that matched if possible, else unrelated (the area has to be
+  checked).
+- Frames within a pixel of the reference store no homography. There is no smoothing
+  over time: the estimate's noise (below) is far smaller than the sway, and a swing of
+  about a hertz is real motion that smoothing would lag behind.
+- Estimator, measured on a synthetic pitch background (grass texture, lines, boards,
+  fence posts, moving people) warped by known sway, 960x720 work pictures, errors in
+  4K source pixels over a grid of pitch points: ORB a median of 0.4 to 0.5 px (95th
+  percentile 1.0 to 1.4) at 17 ms per frame, SIFT about the same at 36 ms, with sway of
+  0.5 to 1 degree and a 1.5 degree knock. Direct pixel alignment (ECC) diverged
+  whenever its start was not close to the answer and took 300 ms, so it was dropped.
+- `openpitch track --motion auto` (the default) maps the detections into the reference
+  picture before the pitch area test, tracking (the Kalman filter then sees the
+  players' motion, not the camera's) and ball selection (static spots stay static);
+  the detections written keep their source pixels.
 - The same machinery, with larger motion and the pitch lines as the reference, is the
   camera-motion compensation the panning Falcon needs (phase 4); sway is its small case.
 - An alternative source is the camera's own gyroscope, which the Osmo records in its
   files (stabilization tools read it): exact rotation at a high rate, independent of
   the picture, but camera-specific and in need of time and lens calibration. The image
-  method works for any camera, so it comes first.
+  method works for any camera, so it came first.
 - The two cameras of the rig sit on one bracket and sway together: the stitch geometry
   between them stays fixed, and the panorama as a whole is measured like one camera.
-- To be tested on the synthetic benchmark first (a camera that rotates by a fraction of
-  a degree at a few hertz), then on windy real footage.
 
 ## Ball
 The detector keeps ball candidates down to a score of 0.05, and tracking picks the one
