@@ -52,7 +52,7 @@
 - The earlier prototype was only a clipping timeline and is being rewritten from scratch.
 
 ## Roadmap
-Phase 1 was accepted on 2026-11-08. Phases 2-5 are still proposed.
+Phase 1 was accepted on 2026-11-08. Phases 2-6 are still proposed.
 
 1. Studio clipping MVP (accepted). Little CV needed. Slices:
    - 1a, video index (done): probe metadata, a frame index (pts and keyframes from a packet
@@ -85,7 +85,25 @@ Phase 1 was accepted on 2026-11-08. Phases 2-5 are still proposed.
    [camera.md](camera.md)), which pitch calibration builds on.
 4. Falcon PTZ homography propagation, team assignment (click-to-seed), twin-mode views,
    auto-calibration.
-5. Live capture on Jetson.
+5. Event suggestions (proposed). The pipeline suggests events, people decide:
+   - Whistles from the audio track (a steady tone around 2 to 4 kHz): kick-off,
+     half-time and full-time suggest the playing time (periods); other whistles mark
+     stoppages. Needs no vision, so it can come earlier than the rest.
+   - Kick-offs from positions: both teams in their own halves, the ball still on the
+     centre spot (needs pitch calibration). Every kick-off after the first of a half
+     follows a goal, conceded by the team that kicks off (needs team assignment), so the
+     score can be suggested without seeing the ball cross the line.
+   - Set pieces from positions and the ball: corners, goal kicks, throw-ins.
+   - Later, models trained on the events coaches mark (like the ball on labels).
+
+   Suggestions are written to the analysis with `source: auto` and a confidence, and
+   Studio shows them on the timeline as provisional events (drawn apart from the coaches'
+   own). A coach accepts, adjusts (moves or re-times, changes the team) or removes each
+   one; the decision is a `review` in the annotations file
+   ([0005](../decisions/0005-per-video-annotations-file.md)), so machine output never
+   overwrites what a person decided and re-analysis keeps the decisions. The score at
+   any moment follows from the accepted goals, which coaches can also mark by hand.
+6. Live capture on Jetson.
 
 CV experiments (detector/tracker comparison, homography) can run alongside phase 1, as
 CLI scripts or notebooks for learning.
