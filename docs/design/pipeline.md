@@ -221,9 +221,19 @@ any of them per frame is not the answer; measuring the sway is.
   compensated, exact or with the estimator's errors measured on real footage (about
   half a pixel), all of it came back to the scores of a still camera.
 - Studio: Analysis > Measure camera motion ([studio.md](studio.md)).
+- Measured on a real half (28 minutes, static wide view on a tripod on the ground, an
+  autumn afternoon; SIFT on the LRF proxy, every 2nd frame): the camera did not sway,
+  it drifted. The worst point of the pitch area moved a median 8.7 px from the first
+  frame (95th percentile 14, at most 19 px in the 4K picture), slowly over minutes;
+  between analyzed frames the change was under 1.9 px in 95% of them. Fit errors were
+  a median 0.9 px. That is more than the pitch area's margin for a far player (0.1 box
+  heights, about 6 px), so the area and the static spots need the motion even on a
+  tripod; tracking itself barely changed with it (1221 against 1224 tracks, the ball
+  chosen in 77.8% of frames either way), since a drift that slow looks like no motion
+  to the Kalman filter. The run took 58 minutes next to tracking and a detection run.
 - Still to do: measuring sway on real windy footage from the mast; the gyroscope as a
   second source; the motion file is read whole when a video opens (fine for a half,
-  about 5 MB).
+  about 9 MB).
 
 ## Ball
 The detector keeps ball candidates down to a score of 0.05, and tracking picks the one
