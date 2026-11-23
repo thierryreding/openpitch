@@ -154,5 +154,5 @@ for passing on, and a read-only card or drive is never a useful default.
 
 ## Still to do
 Audio playback, point events with a sport vocabulary (issue 09), multi-file recordings
-as one timeline (video.md), detection settings in the UI, moving vertices of the pitch
-area.
+as one timeline (video.md), and editing the pitch area instead of redrawing it: drag a
+point, insert one on an edge, delete one.
