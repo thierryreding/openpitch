@@ -45,6 +45,14 @@ from openpitch.core.track import TrackerSpec
     help="auto: track only the playing time marked in Studio, if any.",
 )
 @click.option(
+    "--motion",
+    type=click.Choice(["auto", "none"]),
+    default="auto",
+    show_default=True,
+    help="auto: compensate camera sway with the video's motion file ('openpitch motion'),"
+    " if there is one.",
+)
+@click.option(
     "--ball/--no-ball",
     default=True,
     show_default=True,
@@ -63,6 +71,7 @@ def track_cmd(
     high: float,
     area: str,
     periods: str,
+    motion: str,
     ball: bool,
     area_margin: float | None,
 ) -> None:
@@ -89,6 +98,13 @@ def track_cmd(
             raise click.ClickException(f"cannot read the playing time: {e}") from e
         if spans:
             click.echo(f"playing time: {len(spans)} periods")
+    motion_file = None
+    if motion == "auto":
+        from openpitch.core.schema.motion import motion_for_analysis
+
+        motion_file = motion_for_analysis(detections)
+        if motion_file is not None:
+            click.echo(f"camera motion: {motion_file.name}")
     with click.progressbar(length=1000, label=detections.name) as bar:
         done = [0]
 
@@ -107,6 +123,7 @@ def track_cmd(
                 area_margin=area_margin,
                 select_ball_path=ball,
                 periods=spans or None,
+                motion=motion_file,
                 progress=progress,
             )
         except (AnalysisError, OSError) as e:

@@ -74,10 +74,16 @@ def track_analysis(
     ball: BallSpec | None = None,
     select_ball_path: bool = True,
     periods: list[tuple[int, int]] | None = None,
+    motion: str | os.PathLike[str] | None = None,
     progress=None,
     cancel=None,
 ) -> TrackResult:
     """Track the detections of an analysis file (a job, see ``openpitch.core.jobs``).
+
+    ``motion``: the video's motion file (``openpitch.core.schema.motion``). Boxes are then
+    mapped into the reference picture before the pitch area test, tracking and ball
+    selection, so a swaying camera neither moves the pitch area nor the players' motion;
+    the detections written keep their source pixels.
 
     ``area``: the pitch area polygon in source pixels; people whose feet are outside it
     (by more than ``area_margin`` times their height) are not tracked, and ball
@@ -86,7 +92,9 @@ def track_analysis(
     ``select_ball_path=False`` leaves the ball candidates alone.
     """
     from openpitch.core.jobs import checked_progress
+    from openpitch.core.motion import map_boxes
     from openpitch.core.pitch import DEFAULT_MARGIN, PitchArea
+    from openpitch.core.schema.motion import MotionTrack, digest
 
     report = checked_progress(progress, cancel)
     report(0.0)
@@ -95,6 +103,7 @@ def track_analysis(
     pitch = PitchArea(area) if area is not None else None
     margin = DEFAULT_MARGIN if area_margin is None else area_margin
     detections = Path(detections)
+    track = MotionTrack.load(motion) if motion is not None else None
     records = iter_records(detections)
     source = next(records, None)
     if not isinstance(source, Header):
@@ -122,6 +131,11 @@ def track_analysis(
                 **({"area": pitch.as_list(), "area_margin": margin} if pitch is not None else {}),
                 **({"ball": ball.model_dump()} if ball is not None else {}),
                 **({"periods": [list(p) for p in sorted(periods)]} if periods else {}),
+                **(
+                    {"motion": {"file": Path(motion).name, "digest": digest(motion)}}
+                    if motion is not None
+                    else {}
+                ),
             },
         }
     )
@@ -132,7 +146,9 @@ def track_analysis(
         out.unlink()  # other settings: derived data, track again
     started = time.perf_counter()
     ball_ids = (
-        _ball_ids(detections, source, ball, pitch, total, periods) if ball is not None else {}
+        _ball_ids(detections, source, ball, pitch, total, periods, track)
+        if ball is not None
+        else {}
     )
     segments = len({t for ids in ball_ids.values() for t in ids.values()})
     bt = ByteTracker(tracker, first_id=segments + 1, fps=_fps(detections, source))
@@ -160,10 +176,13 @@ def track_analysis(
             dt = 1.0 if previous is None else float(record.frame - previous)
             previous = record.frame
             tracked = [i for i, d in enumerate(dets) if d.cls not in UNTRACKED]
+            # In the reference picture, when the camera moved.
+            warp = track.at(record.frame) if track is not None else None
+            mapped = map_boxes(np.array([d.bbox for d in dets]).reshape(-1, 4), warp)
             if pitch is not None and tracked:
-                inside = pitch.on_pitch(np.array([dets[i].bbox for i in tracked]), margin)
+                inside = pitch.on_pitch(mapped[tracked], margin)
                 tracked = [i for i, keep in zip(tracked, inside, strict=True) if keep]
-            boxes = np.array([dets[i].bbox for i in tracked], np.float64).reshape(-1, 4)
+            boxes = mapped[tracked].reshape(-1, 4)
             scores = np.array([dets[i].conf for i in tracked])
             classes = np.array([dets[i].cls for i in tracked], dtype=object)
             ids = bt.update(boxes, scores, classes, dt)
@@ -197,9 +216,14 @@ def _ball_ids(
     pitch,
     total: int,
     periods: list[tuple[int, int]] | None = None,
+    track=None,
 ) -> dict[int, dict[int, int]]:
-    """The chosen ball candidates: frame -> {detection index: track id (segment + 1)}."""
+    """The chosen ball candidates: frame -> {detection index: track id (segment + 1)}.
+    With ``track`` (a ``MotionTrack``), candidates are seen in the reference picture,
+    where leaves and lights stay put while the camera sways."""
     from fractions import Fraction
+
+    from openpitch.core.motion import map_boxes
 
     time_base = Fraction(header.video.time_base)
     keys: list[tuple[int, list[int]]] = []
@@ -216,8 +240,9 @@ def _ball_ids(
             continue  # no ball chosen outside the playing time
         index = [i for i, d in enumerate(record.detections) if d.cls == BALL]
         rows = []
-        for i in index:
-            x1, y1, x2, y2 = record.detections[i].bbox
+        warp = track.at(record.frame) if track is not None else None
+        boxes = map_boxes(np.array([record.detections[i].bbox for i in index]), warp)
+        for i, (x1, y1, x2, y2) in zip(index, boxes, strict=True):
             size = max(x2 - x1, y2 - y1)
             rows.append(((x1 + x2) / 2, (y1 + y2) / 2, record.detections[i].conf, size))
         keys.append((record.frame, index))

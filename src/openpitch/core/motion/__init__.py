@@ -12,6 +12,8 @@ lazily.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 
 IDENTITY = np.eye(3)
@@ -65,3 +67,33 @@ def displacement(h: np.ndarray | None, width: int, height: int) -> float:
         return 0.0
     corners = np.array([(0, 0), (width, 0), (width, height), (0, height)], np.float64)
     return float(np.abs(apply(h, corners) - corners).max())
+
+
+#: Below this many pixels of corner displacement a frame counts as unmoved.
+STILL_PX = 1.0
+
+
+def write_motion(
+    path,
+    video,
+    frames,
+    pts,
+    matrices,
+    *,
+    params: dict | None = None,
+    still_px: float = STILL_PX,
+) -> None:
+    """Write a motion file with one reference (the first frame's picture) from known
+    homographies (frame -> reference): for the synthetic benchmark's exact motion."""
+    from openpitch.core.schema.motion import Header, Motion, MotionWriter, Reference
+
+    path = Path(path)
+    if path.exists():
+        path.unlink()
+    header = Header(video=video, params=params or {"method": "given"})
+    with MotionWriter.open(path, header) as writer:
+        writer.write(Reference(id=0, frame=int(frames[0]), pts=int(pts[0])))
+        for f, p, h in zip(frames, pts, matrices, strict=True):
+            moved = displacement(h, video.width, video.height) >= still_px
+            h = np.asarray(h).ravel() if moved else None
+            writer.write(Motion(frame=int(f), pts=int(p), h=h))

@@ -120,7 +120,21 @@ union, append-only. Small files that coaches can send around.
 {"type":"frame","frame":0,"pts":0,"calibration_id":"c1","homography":[1,0,0,0,1,0,0,0,1],"detections":[{"track_id":7,"cls":"player","conf":0.91,"bbox":[100,200,160,330],"team":0}]}
 ```
 
-## Labels file (per video, ground truth), PROPOSED
+## Motion file (per video, machine output)
+`openpitch.core.schema.motion`, `schema_version` 0: how a static camera moved (sway, a
+knock; [pipeline.md](pipeline.md), "Camera sway"). `<video file name>.motion.jsonl`, next
+to the video or in the user data directory like analyses. Append-only; a run with the
+same header continues.
+
+| type | fields |
+|---|---|
+| `header` | `kind: "motion"`, `video` (as in the analysis header), `params` (how it was measured) |
+| `reference` | `id`, `frame`, `pts`; from this frame on, homographies map to this frame's picture. The first is the picture the pitch area and calibration were drawn on; a later one (after a knock) has `to_previous` (its picture mapped to the previous reference's, row-major 3x3) if that could be measured. |
+| `frame` | `frame`, `pts`, `h` (the frame's picture mapped to the current reference's, row-major 3x3; omitted while within a pixel of it), `error` (median reprojection error of the matched background, px) |
+
+A tracked analysis made with motion records the motion file's name and content digest
+in `params.motion`; its detections keep their source pixels.
+
 [0013](../decisions/0013-labels-file-for-ground-truth.md); implemented as
 `openpitch.core.schema.labels`, `schema_version` 0. `<video file name>.labels.jsonl`,
 located like the annotations file. Coordinates only, never images.
