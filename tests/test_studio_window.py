@@ -762,3 +762,46 @@ def test_edit_pitch_area_on_a_moving_camera(app, window):
     stored = window.view.area[0]
     assert abs(stored[0] - 13) < 0.5 and abs(stored[1] - 12) < 0.5  # same move, reference
     window.cancel_mark()
+
+
+def test_suggestions_confirm_adjust_reject(app, window):
+    from openpitch.core.schema.annotations import PERIOD, Annotations, Event, Generator
+
+    index = window.video.index
+
+    def suggestion(a, b):
+        return Event(
+            id=f"auto-{a}",
+            event_type=PERIOD,
+            pts_start=index.pts_of(a),
+            pts_end=index.pts_of(b),
+            source="auto",
+            status="suggested",
+            generator=Generator(stage="whistles"),
+            confidence=0.6,
+        )
+
+    window.annotations.seed([suggestion(5, 20), suggestion(30, 40), suggestion(50, 60)], "whistles")
+    window._refresh_clips()
+    assert [m.suggested for m in window.timeline.clips] == [True, True, True]
+    assert window.clip_list.topLevelItem(0).text(4).startswith("suggested (0.6)")
+    window.timeline.grab()  # draws suggestions hatched
+
+    def select(row):
+        window.clip_list.clearSelection()
+        window.clip_list.topLevelItem(row).setSelected(True)
+
+    select(0)
+    window.confirm_action.trigger()  # C
+    select(1)
+    window.seek(42)
+    window.move_out()  # adjusting confirms it
+    select(2)
+    window.delete_clips()  # rejects it
+    saved = Annotations.load(window.annotations.path)
+    assert [(e.id, e.status) for e in saved.events] == [
+        ("auto-5", "confirmed"),
+        ("auto-30", "confirmed"),
+    ]
+    assert set(saved.rejected) == {"auto-50"}
+    assert [m.suggested for m in window.timeline.clips] == [False, False]

@@ -100,9 +100,16 @@ uv run openpitch whistles game-part1.mp4 game-part2.mp4 game-part3.mp4 --apply
 ```
 
 The first prints the whistles it took for the referee's and the suggested playing time;
-`--apply` saves it, and Studio shows it like playing time you marked. The end of each
-half (the long whistles) is usually right; the kick-off may be off by a few minutes,
-so check it and move the In if needed.
+`--apply` saves it as suggestions, which Studio draws hatched on the timeline and
+marks "suggested" in the clip list. The end of each half (the long whistles) is usually
+right; the kick-off may be off by a few minutes, so check it:
+- **C** (Clips > Confirm suggestion) keeps the selected suggestions as they are, or all
+  of them if none is selected.
+- Moving an In or Out, or renaming, confirms it too.
+- **Delete** rejects it: running the whistles again will not bring it back.
+
+Running `--apply` again (say, after an update) replaces only suggestions nobody has
+confirmed, adjusted or deleted.
 
 ## Export clips
 File > Export clips (Ctrl+E) exports the selected clips, or all of them if none is

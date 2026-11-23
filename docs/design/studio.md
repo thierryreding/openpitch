@@ -42,6 +42,12 @@ they can be edited and deleted like clips), are drawn green on the timeline with
 time outside them shaded, and are not exported by Export clips unless selected.
 Detection, tracking and the ball review from Studio use them.
 
+Machine suggestions (so far the playing time from `openpitch whistles --apply`) are
+drawn hatched with a dashed outline and marked "suggested" with their confidence in the
+list. Clips > Confirm suggestion (C) confirms the selected ones, or all; an edit (In,
+Out, title, P) confirms one as well, and Delete rejects it, which later runs respect
+([0005](../decisions/0005-per-video-annotations-file.md)).
+
 ## Decoding
 The UI thread never decodes. A frame server (`studio/frames.py`) owns one
 `VideoDecoder` on a `QThread` of its own. The UI posts requests and the server always

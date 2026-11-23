@@ -18,7 +18,16 @@ from dataclasses import dataclass
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QMouseEvent, QPainter, QPaintEvent, QPen, QWheelEvent
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QFont,
+    QMouseEvent,
+    QPainter,
+    QPaintEvent,
+    QPen,
+    QWheelEvent,
+)
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from openpitch.core.video import FrameIndex
@@ -66,6 +75,8 @@ class ClipMark:
     snapped_end: int
     #: Playing time (an annotations ``period``) rather than a clip.
     period: bool = False
+    #: A machine suggestion nobody reviewed yet: drawn hatched.
+    suggested: bool = False
 
 
 class Timeline(QWidget):
@@ -332,7 +343,12 @@ class Timeline(QWidget):
             p.fillRect(QRectF(x0, lane.top(), max(1.0, x1 - x0), lane.height()), snapped)
             x0, x1 = self.x_of(self.time_of(clip.start)), self.x_of(self.time_of(clip.end))
             inner = QRectF(x0, lane.top() + 4, max(1.0, x1 - x0), lane.height() - 8)
-            p.fillRect(inner, color)
+            if clip.suggested:
+                p.fillRect(inner, QBrush(color, Qt.BrushStyle.BDiagPattern))
+                p.setPen(QPen(color, 1, Qt.PenStyle.DashLine))
+                p.drawRect(inner)
+            else:
+                p.fillRect(inner, color)
             if selected:
                 p.setPen(QPen(text, 1))
                 p.drawRect(inner)

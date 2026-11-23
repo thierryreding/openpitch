@@ -620,6 +620,13 @@ class MainWindow(QMainWindow):
         self.period_action.setToolTip(
             "Mark the selected clips as playing time (kick-off to the whistle), or back"
         )
+        self.confirm_action = self._action(
+            clips, "&Confirm suggestion", "C", self.confirm_suggestions
+        )
+        self.confirm_action.setToolTip(
+            "Keep the selected suggestions (for example playing time found from whistles) as"
+            " they are; adjusting one confirms it too, deleting it rejects it"
+        )
         self._action(
             clips, "&Delete clip", [QKeySequence.StandardKey.Delete, "Backspace"], self.delete_clips
         )
@@ -1557,8 +1564,31 @@ class MainWindow(QMainWindow):
         self.selected = None
         self._refresh_clips()
 
+    def confirm_suggestions(self) -> None:
+        """Confirm the selected suggestions, or all of them if none is selected."""
+        if self.annotations is None:
+            return
+        ids = self.clip_list.selected_ids() or ([self.selected] if self.selected else [])
+        events = [e for e in (self.annotations.get(i) for i in ids) if e is not None]
+        if not events:
+            events = [e for e in self.annotations.events if e.suggested]
+        events = [e for e in events if e.suggested]
+        if not events:
+            self.statusBar().showMessage("No suggestions to confirm")
+            return
+        try:
+            for event in events:
+                self.annotations.confirm(event.id)
+        except OSError as exc:
+            QMessageBox.critical(self, "Could not save the clip", str(exc))
+        self._refresh_clips()
+        self.statusBar().showMessage(f"{len(events)} suggestions confirmed")
+
     def _put(self, event: Event) -> Event:
+        """Save an event; a suggestion the user changed counts as reviewed."""
         assert self.annotations is not None
+        if event.suggested:
+            event = event.model_copy(update={"status": "confirmed"})
         try:
             stored = self.annotations.put(event)
         except OSError as exc:
@@ -1620,7 +1650,15 @@ class MainWindow(QMainWindow):
             else:
                 clip_number += 1
                 default = f"Clip {clip_number}"
-            marks.append(ClipMark(event.id, start, end, snap_start, snap_end, period))
+            if event.suggested:
+                exported = (
+                    f"suggested ({event.confidence:.1f}), C confirms"
+                    if (event.confidence is not None)
+                    else "suggested, C confirms"
+                )
+            marks.append(
+                ClipMark(event.id, start, end, snap_start, snap_end, period, event.suggested)
+            )
             t_in, t_out = self.timeline.time_of(start), self.timeline.time_of(end)
             item = QTreeWidgetItem(
                 [
