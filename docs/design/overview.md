@@ -100,12 +100,14 @@ Phase 1 was accepted on 2026-11-08. Phases 2-6 are still proposed.
    - Set pieces from positions and the ball: corners, goal kicks, throw-ins.
    - Later, models trained on the events coaches mark (like the ball on labels).
 
-   Suggestions are written to the analysis with `source: auto` and a confidence, and
-   Studio shows them on the timeline as provisional events (drawn apart from the coaches'
-   own). A coach accepts, adjusts (moves or re-times, changes the team) or removes each
-   one; the decision is a `review` in the annotations file
-   ([0005](../decisions/0005-per-video-annotations-file.md)), so machine output never
-   overwrites what a person decided and re-analysis keeps the decisions. The score at
+   Suggestions are seeded into the annotations file with `source: auto`, `status:
+   suggested` and a confidence, so coaches without the analysis see them too, and
+   Studio shows them on the timeline as provisional events (drawn apart from the
+   coaches' own). Whoever prepares the footage, or a coach, confirms, adjusts (moves or
+   re-times, changes the team) or deletes each one
+   ([0005](../decisions/0005-per-video-annotations-file.md)); a re-run replaces only
+   unreviewed suggestions, so machine output never overwrites what a person decided.
+   The playing time from whistles works this way already. The score at
    any moment follows from the accepted goals, which coaches can also mark by hand.
 6. Live capture on Jetson.
 

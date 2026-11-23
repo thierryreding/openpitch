@@ -26,7 +26,7 @@ Template:
 | [0002](0002-package-dependency-direction.md) | Package dependency direction and lazy heavy imports | accepted |
 | [0003](0003-jsonl-analysis-file-principles.md) | JSONL analysis file principles | accepted |
 | [0004](0004-overlay-file-for-user-corrections.md) | User corrections live in a separate overlay file | accepted |
-| [0005](0005-per-video-annotations-file.md) | Per-video annotations file for coach events and views | proposed |
+| [0005](0005-per-video-annotations-file.md) | Per-video annotations file for coach events and views | accepted |
 | [0006](0006-clip-markers-snap-to-keyframes.md) | Clip export by stream copy, markers snap to keyframes | accepted |
 | [0007](0007-ultralytics-as-baseline-detector.md) | Ultralytics YOLO as the baseline detector | accepted |
 | [0008](0008-sampled-content-fingerprint.md) | Sampled content fingerprint identifies video files | accepted |

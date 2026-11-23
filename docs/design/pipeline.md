@@ -112,10 +112,11 @@ in the audio track and suggests the playing time: the first event suggestion of 
   in the video); the first half's start came about 2.5 minutes early, at whistles
   around the line-up, since that kick-off whistle was too weak to tell apart. Ends are
   reliable, starts need a look.
-- Decided for now: suggestions are printed, and `--apply` saves them as `period` events
-  with `source: "auto"` in each video's annotations. Running `--apply` is the review
-  until Studio can show suggestions on the timeline (phase 5); applied periods are
-  adjusted or deleted in Studio like marked ones. No new file format.
+- Suggestions are printed, and `--apply` seeds them into each video's annotations as
+  `period` suggestions (`source: "auto"`, `status: "suggested"`, the generator and a
+  confidence; [0005](../decisions/0005-per-video-annotations-file.md)). Studio draws
+  them hatched; a person confirms (C), adjusts or deletes each one. Running `--apply`
+  again replaces only the suggestions nobody reviewed.
 - Open: a learned whistle-versus-voice classifier (labels from these candidates), the
   kick-off from positions once the pitch is calibrated, and whistles marking stoppages
   as events.

@@ -37,9 +37,13 @@ import os
 from collections.abc import Iterator
 from fractions import Fraction
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict
+
+if TYPE_CHECKING:
+    from openpitch.core.schema.annotations import SeedResult
 
 #: Analysis sample rate: whistles and their first harmonic fit below 8 kHz.
 RATE = 16000
@@ -394,6 +398,9 @@ def _creation_time(value: str | None) -> _dt.datetime | None:
         return None
 
 
+STAGE = "whistles"
+
+
 # -- the playing time ---------------------------------------------------------------------
 
 
@@ -485,24 +492,56 @@ def suggest_periods(
     return out, pitch
 
 
-def apply_periods(suggestions: list[PeriodSuggestion]) -> list[Path]:
-    """Write suggested periods into their videos' annotations as ``period`` events with
-    ``source: "auto"`` (Studio shows them like marked ones, to adjust or delete)."""
-    from openpitch.core.schema.annotations import PERIOD, Event, open_for_video
+def apply_periods(
+    suggestions: list[PeriodSuggestion],
+    whistle_spec: WhistleSpec | None = None,
+    referee_spec: RefereeSpec | None = None,
+) -> list[tuple[Path, SeedResult]]:
+    """Seed suggested periods into their videos' annotations as ``period`` suggestions
+    (docs/decisions/0005): Studio shows them to confirm, adjust or delete. A run
+    repeated changes nothing; reviewed and rejected periods stay as the person left
+    them. ``whistle_spec`` and ``referee_spec``: the settings the suggestions came from
+    (their digest is recorded)."""
+    from openpitch.core.schema.annotations import (
+        PERIOD,
+        Event,
+        Generator,
+        auto_id,
+        open_for_video,
+        params_digest,
+    )
     from openpitch.core.video import load_frame_index
 
-    written = []
+    generator = Generator(
+        stage=STAGE,
+        params=params_digest(
+            {
+                "whistle": (whistle_spec or WhistleSpec()).model_dump(),
+                "referee": (referee_spec or RefereeSpec()).model_dump(),
+            }
+        ),
+    )
+    by_path: dict[str, list[PeriodSuggestion]] = {}
     for s in suggestions:
-        index = load_frame_index(s.path)
-        annotations = open_for_video(s.path, index)
-        annotations.put(
+        by_path.setdefault(s.path, []).append(s)
+    written = []
+    for path, found in by_path.items():
+        index = load_frame_index(path)
+        annotations = open_for_video(path, index)
+        content_hash = annotations.header.video.content_hash
+        events = [
             Event(
+                id=auto_id(content_hash, STAGE, PERIOD, s.pts_start, s.pts_end),
                 event_type=PERIOD,
                 pts_start=s.pts_start,
                 pts_end=s.pts_end,
-                title=f"Playing time {s.half + 1} (suggested from whistles)",
+                title=f"Playing time {s.half + 1} (from whistles)",
                 source="auto",
+                status="suggested",
+                generator=generator,
+                confidence=s.confidence,
             )
-        )
-        written.append(annotations.path)
+            for s in found
+        ]
+        written.append((annotations.path, annotations.seed(events, STAGE)))
     return written

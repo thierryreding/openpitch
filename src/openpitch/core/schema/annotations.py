@@ -9,16 +9,24 @@ export (docs/decisions/0006). A *period* is a span event of type ``period``: pla
 time (kick-off to the half-time whistle, and so on). When a video has periods, the
 pipeline only analyzes, tracks and scores frames inside them (``periods``).
 
+Machine suggestions (whistles, later goals and corners) are events with ``source:
+"auto"`` and ``status: "suggested"``, seeded into the file by ``Annotations.seed``. A
+person reviews them like any event: an edit or ``confirm`` makes them ``confirmed``, a
+delete rejects them. A later run replaces only suggestions nobody reviewed, and never
+brings back a rejected one (docs/decisions/0005).
+
 The file lives next to its video as ``<video file name>.annotations.jsonl``, or in the
 user data directory when the video's folder is read-only (``locate``). It is tied to the
 video by its content fingerprint, not by the name.
 
-Not implemented yet: ``view`` and ``review`` records.
+Not implemented yet: ``crop``, ``sport`` and ``pitch_model`` of views.
 """
 
 from __future__ import annotations
 
 import datetime as _dt
+import hashlib
+import json
 import os
 import uuid
 from pathlib import Path
@@ -66,6 +74,24 @@ class Header(BaseModel):
     derived_from: list[ProvenanceStep] = []
 
 
+class Generator(BaseModel):
+    """What produced a suggestion: a pipeline stage, its version and settings."""
+
+    model_config = ConfigDict(frozen=True)
+
+    #: The stage, e.g. ``whistles``.
+    stage: str
+    version: str = __version__
+    #: A short digest of the stage's settings.
+    params: str | None = None
+
+
+def params_digest(params: dict) -> str:
+    """A short digest of settings, for ``Generator.params``."""
+    text = json.dumps(params, sort_keys=True, default=str)
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
 class Event(BaseModel):
     """A point event (``pts``) or a span (``pts_start``/``pts_end``, a virtual clip)."""
 
@@ -84,8 +110,17 @@ class Event(BaseModel):
     note: str | None = None
     tags: list[str] = []
     source: Literal["manual", "auto"] = "manual"
+    #: Machine suggestions: "suggested" until a person confirms, adjusts or deletes it.
+    status: Literal["suggested", "confirmed"] | None = None
+    generator: Generator | None = None
+    #: 0..1, how sure the generator was.
+    confidence: float | None = None
     author: str | None = None
     created_at: str = Field(default_factory=_now)
+
+    @property
+    def suggested(self) -> bool:
+        return self.status == "suggested"
 
     @model_validator(mode="after")
     def _time(self) -> Event:
@@ -151,6 +186,9 @@ class Delete(BaseModel):
 
     type: Literal["delete"] = "delete"
     id: str
+    #: "replaced": a newer run of the generator took over an unreviewed suggestion. Any
+    #: other delete of a suggestion rejects it, and later runs leave it out.
+    reason: Literal["replaced"] | None = None
     author: str | None = None
     created_at: str = Field(default_factory=_now)
 
@@ -166,6 +204,39 @@ def dump_record(record: Header | Event | View | Delete) -> str:
 
 def parse_record(line: str) -> Header | Event | View | Delete:
     return _RECORD.validate_json(line)
+
+
+def auto_id(content_hash: str, stage: str, event_type: str, *times: int | None) -> str:
+    """The id of a suggestion: the same video, stage, type and time give the same id, so
+    files of coaches who ran the same detector merge without duplicates."""
+    key = "|".join([content_hash, stage, event_type, *(str(t) for t in times)])
+    return "auto-" + hashlib.sha256(key.encode()).hexdigest()[:20]
+
+
+def _bounds(event: Event) -> tuple[int, int]:
+    if event.is_span:
+        return event.pts_start, event.pts_end  # type: ignore[return-value]
+    return event.pts, event.pts  # type: ignore[return-value]
+
+
+def _same_moment(a: Event, b: Event, tolerance: int) -> bool:
+    """Whether two events of one type are about the same thing: spans that overlap,
+    points within ``tolerance`` pts."""
+    if a.event_type != b.event_type:
+        return False
+    (a0, a1), (b0, b1) = _bounds(a), _bounds(b)
+    if a.is_span and b.is_span:
+        return a0 < b1 and b0 < a1
+    return a0 - tolerance <= b1 and b0 - tolerance <= a1
+
+
+class SeedResult(BaseModel):
+    added: int = 0
+    #: Unreviewed suggestions of an earlier run taken over or removed.
+    replaced: int = 0
+    #: Left out: a person already reviewed or rejected the same moment.
+    kept_reviewed: int = 0
+    kept_rejected: int = 0
 
 
 FOLDER = "annotations"
@@ -291,6 +362,8 @@ class Annotations:
         self.header = header
         self._events = events
         self._views = views or {}
+        #: Suggestions a person deleted (rejected), by id.
+        self.rejected: dict[str, Event] = {}
         #: Lines that could not be read (a torn last line after a crash).
         self.skipped: list[int] = []
         self._log = userfile.AppendOnly(path)
@@ -309,11 +382,68 @@ class Annotations:
         self._events[event.id] = event
         return event
 
-    def delete(self, event_id: str, author: str | None = None) -> None:
+    def delete(
+        self, event_id: str, author: str | None = None, reason: Literal["replaced"] | None = None
+    ) -> None:
         if event_id not in self._events:
             raise KeyError(event_id)
-        self._append(Delete(id=event_id, author=author))
-        del self._events[event_id]
+        self._append(Delete(id=event_id, author=author, reason=reason))
+        event = self._events.pop(event_id)
+        if event.source == "auto" and reason is None:
+            self.rejected[event_id] = event
+
+    def confirm(self, event_id: str, author: str | None = None) -> Event:
+        """Mark a suggestion as reviewed and right."""
+        event = self._events[event_id]
+        if not event.suggested:
+            return event
+        return self.put(event.model_copy(update={"status": "confirmed", "author": author}))
+
+    def seed(self, suggestions: list[Event], stage: str, tolerance: int = 0) -> SeedResult:
+        """Put a generator's suggestions into the file.
+
+        Unreviewed suggestions of an earlier run of ``stage`` are replaced; a suggestion
+        is left out when a person already confirmed, adjusted or rejected an event of
+        the same type at the same moment (spans that overlap, points within
+        ``tolerance`` pts). Suggestions need ``auto_id`` ids, so a run repeated gives
+        the same ids and changes nothing.
+        """
+        result = SeedResult()
+        for event in suggestions:
+            if not (event.suggested and event.generator and event.generator.stage == stage):
+                raise ValueError("seed takes suggestions of its stage (status 'suggested')")
+        new_ids = {e.id for e in suggestions}
+        for old in self.events:
+            ours = old.suggested and old.generator and old.generator.stage == stage
+            if ours and old.id not in new_ids:
+                self.delete(old.id, reason="replaced")
+                result.replaced += 1
+        reviewed = [
+            e
+            for e in self.events
+            if e.source == "auto" and not e.suggested and e.generator and e.generator.stage == stage
+        ]
+        for event in suggestions:
+            live = self._events.get(event.id)
+            if live is not None and live.suggested:
+                if live.model_dump(exclude={"created_at"}) != event.model_dump(
+                    exclude={"created_at"}
+                ):
+                    self.put(event)
+                    result.replaced += 1
+                continue
+            if live is not None or any(_same_moment(event, r, tolerance) for r in reviewed):
+                result.kept_reviewed += 1
+            elif event.id in self.rejected or any(
+                _same_moment(event, r, tolerance)
+                for r in self.rejected.values()
+                if r.generator and r.generator.stage == stage
+            ):
+                result.kept_rejected += 1
+            else:
+                self.put(event)
+                result.added += 1
+        return result
 
     @property
     def views(self) -> list[View]:
@@ -342,6 +472,7 @@ class Annotations:
         header: Header | None = None
         events: dict[str, Event] = {}
         views: dict[str, View] = {}
+        rejected: dict[str, Event] = {}
         for number, record in lines:
             if header is None:
                 if not isinstance(record, Header):
@@ -355,8 +486,10 @@ class Annotations:
             elif isinstance(record, View):
                 views[record.id] = record
             else:
-                events.pop(record.id, None)
+                gone = events.pop(record.id, None)
                 views.pop(record.id, None)
+                if gone is not None and gone.source == "auto" and record.reason is None:
+                    rejected[record.id] = gone
         if header is None:
             raise AnnotationsError(f"{path}: no header")
         if header.schema_version > SCHEMA_VERSION:
@@ -365,6 +498,7 @@ class Annotations:
                 f" OpenPitch ({SCHEMA_VERSION})"
             )
         result = cls(path, header, events, views)
+        result.rejected = rejected
         result.skipped = lines.skipped
         # Bytes of a write that never finished are cut on the next append.
         result._log = userfile.AppendOnly(path, lines.valid_size)

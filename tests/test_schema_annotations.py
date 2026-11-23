@@ -250,3 +250,96 @@ def test_periods(videos, tmp_path):
     path = tmp_path / "game.mp4.analysis.jsonl"
     AnalysisWriter.open(path, AHeader(video=video, params={"stage": "detect"})).close()
     assert periods_for_analysis(path) == spans
+
+
+def _suggestion(start, end, stage="whistles", digest="a"):
+    from openpitch.core.schema.annotations import PERIOD, Generator, auto_id
+
+    return Event(
+        id=auto_id(VIDEO.content_hash, stage, PERIOD, start, end),
+        event_type=PERIOD,
+        pts_start=start,
+        pts_end=end,
+        source="auto",
+        status="suggested",
+        generator=Generator(stage=stage, params=digest),
+        confidence=0.6,
+    )
+
+
+def test_seed_suggestions_and_review(tmp_path):
+    path = tmp_path / "game.mp4.annotations.jsonl"
+    a = Annotations.open(path, VIDEO)
+    clip = a.put(Event(pts_start=0, pts_end=50))  # a coach's clip: never touched
+    first, second, third = _suggestion(100, 200), _suggestion(300, 400), _suggestion(500, 600)
+    result = a.seed([first, second, third], "whistles")
+    assert result.added == 3 and a.get(first.id).suggested
+
+    # The same run again: nothing changes, not even a line.
+    size = path.stat().st_size
+    assert a.seed([first, second, third], "whistles").added == 0
+    assert path.stat().st_size == size
+
+    # A person confirms the first, adjusts the second, rejects the third.
+    a.confirm(first.id, author="coach")
+    a.put(second.model_copy(update={"pts_end": 420, "status": "confirmed"}))
+    a.delete(third.id)
+    again = Annotations.load(path)
+    assert again.get(first.id).status == "confirmed" and again.get(first.id).author == "coach"
+    assert third.id in again.rejected
+
+    # A better run: slightly other times, ids change. Reviewed and rejected moments stay
+    # as the person left them; an unreviewed suggestion of the old run is replaced.
+    unreviewed = _suggestion(700, 800)
+    again.seed([unreviewed], "whistles")
+    newer = [_suggestion(105, 200), _suggestion(310, 400), _suggestion(505, 600)]
+    newer.append(_suggestion(705, 800, digest="b"))
+    result = again.seed(newer, "whistles")
+    assert (result.added, result.replaced) == (1, 1)
+    assert (result.kept_reviewed, result.kept_rejected) == (2, 1)
+    final = Annotations.load(path)
+    spans = sorted((e.pts_start, e.pts_end, e.status) for e in final.events)
+    assert spans == [
+        (0, 50, None),
+        (100, 200, "confirmed"),
+        (300, 420, "confirmed"),
+        (705, 800, "suggested"),
+    ]
+    assert final.get(clip.id) == clip
+    # Replaced suggestions are not rejections.
+    assert set(final.rejected) == {third.id}
+
+
+def test_seed_takes_only_suggestions_of_its_stage(tmp_path):
+    a = Annotations.open(tmp_path / "game.mp4.annotations.jsonl", VIDEO)
+    with pytest.raises(ValueError):
+        a.seed([_suggestion(0, 10, stage="goals")], "whistles")
+    with pytest.raises(ValueError):
+        a.seed([Event(pts_start=0, pts_end=10)], "whistles")
+    a.seed([_suggestion(0, 10, stage="goals")], "goals")
+    a.seed([_suggestion(20, 30)], "whistles")
+    # A run that finds nothing removes its unreviewed suggestions, not another stage's.
+    assert a.seed([], "whistles").replaced == 1
+    assert [e.generator.stage for e in a.events] == ["goals"]
+
+
+def test_points_match_within_tolerance(tmp_path):
+    from openpitch.core.schema.annotations import Generator, auto_id
+
+    a = Annotations.open(tmp_path / "game.mp4.annotations.jsonl", VIDEO)
+
+    def goal(pts):
+        return Event(
+            id=auto_id(VIDEO.content_hash, "goals", "goal", pts),
+            event_type="goal",
+            pts=pts,
+            source="auto",
+            status="suggested",
+            generator=Generator(stage="goals"),
+        )
+
+    g = goal(1000)
+    a.seed([g], "goals")
+    a.delete(g.id)  # rejected
+    result = a.seed([goal(1040), goal(5000)], "goals", tolerance=60)
+    assert (result.added, result.kept_rejected) == (1, 1)

@@ -236,3 +236,31 @@ def test_whistles_cli(tmp_path):
 def test_a_video_without_audio(videos, missing):
     with pytest.raises(ValueError, match="no audio"):
         whistles_in_video(videos["regular"])
+
+
+def test_apply_periods_seeds_suggestions(videos, tmp_path):
+    from openpitch.core.events.whistles import PeriodSuggestion, apply_periods
+    from openpitch.core.schema.annotations import Annotations
+    from openpitch.core.video import load_frame_index
+
+    src = tmp_path / "game.mp4"
+    src.write_bytes(videos["regular"].read_bytes())
+    p = load_frame_index(src).pts_of
+    suggestion = PeriodSuggestion(
+        path=str(src),
+        start=0.3,
+        end=2.0,
+        pts_start=p(10),
+        pts_end=p(60),
+        start_from="whistle",
+        end_from="whistle",
+        confidence=0.6,
+        half=0,
+    )
+    ((path, result),) = apply_periods([suggestion])
+    assert result.added == 1
+    (event,) = Annotations.load(path).events
+    assert event.suggested and event.source == "auto" and event.generator.stage == "whistles"
+    assert (event.pts_start, event.pts_end, event.confidence) == (p(10), p(60), 0.6)
+    ((_, again),) = apply_periods([suggestion])
+    assert again.added == 0 and len(Annotations.load(path).events) == 1

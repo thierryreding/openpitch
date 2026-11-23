@@ -26,8 +26,9 @@ def _clock(seconds: float) -> str:
 @click.option(
     "--apply",
     is_flag=True,
-    help="Save the suggested playing time to the videos' annotations (Studio shows it to"
-    " adjust or delete).",
+    help="Save the suggested playing time to the videos' annotations as suggestions, which"
+    " Studio shows to confirm, adjust or delete. Running it again replaces only"
+    " suggestions nobody reviewed.",
 )
 def whistles_cmd(videos: tuple[Path, ...], show_all: bool, as_json: bool, apply: bool) -> None:
     """Find referee whistles in the audio of VIDEOS and suggest the playing time.
@@ -100,5 +101,10 @@ def whistles_cmd(videos: tuple[Path, ...], show_all: bool, as_json: bool, apply:
                 f" to {_clock(s.end)} ({s.end_from}), confidence {s.confidence:.1f}"
             )
     if apply and suggestions:
-        for path in apply_periods(suggestions):
-            click.echo(f"saved to {path}", err=as_json)
+        for path, seeded in apply_periods(suggestions):
+            kept = seeded.kept_reviewed + seeded.kept_rejected
+            click.echo(
+                f"{path}: {seeded.added} suggested, {seeded.replaced} replaced,"
+                f" {kept} left as reviewed",
+                err=as_json,
+            )
