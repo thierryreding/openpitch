@@ -16,6 +16,7 @@ from openpitch.cli.proxy import proxy_cmd
 from openpitch.cli.recode import recode_cmd
 from openpitch.cli.track import track_cmd
 from openpitch.cli.upload import upload_cmd
+from openpitch.cli.whistles import whistles_cmd
 
 
 @click.group()
@@ -36,3 +37,4 @@ main.add_command(area_cmd)
 main.add_command(proxy_cmd)
 main.add_command(camera_cmd)
 main.add_command(upload_cmd)
+main.add_command(whistles_cmd)
