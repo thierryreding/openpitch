@@ -348,8 +348,20 @@ not touch the area are left out; the near part is the whole-frame pass's. On the
 wide view, players in the far 40% of the pitch were a median 58 to 74 px tall (20 to 25
 px at the network's 1280 px input), from there on 140 to 370 px; the ball, about a
 seventh of a player's height, needs tiles somewhat further. With the area drawn there,
-this gives one row of 4 tiles instead of 12, so 5 network runs per frame instead of 13:
-about 2.6 times faster (to be measured, and its effect on recall checked with labels).
+this gives one row of 4 tiles instead of 12, so 5 network runs per frame instead of 13.
+Measured on a minute of play (stride 2, 1798 frames, yolo26m, RTX 3080 laptop):
+
+| tiles | frames/s | people on the pitch per frame | of them under 80 px | ball candidates per frame | frames with a chosen ball |
+|---|---|---|---|---|---|
+| whole frame (12 + 1) | 2.7 | 22.2 | 14.5 | 45.0 | 76% |
+| far part of the area (4 + 1) | 6.9 | 22.2 | 14.6 | 44.9 | 67% |
+
+2.5 times faster, and the detections are the same. The chosen ball agreed in place
+in 901 frames; of the 270 frames where only the whole-frame run chose one, 180 were a
+leaf lying still on the turf for 47 s that it had taken for a resting ball, and in 197
+of the 270 the far-tiled run had a candidate at the same spot (ball selection decided
+otherwise, not detection). How the remaining differences split into right and wrong
+needs labels.
 
 Measured on the RTX 3080 laptop, 10-30 s of real footage, COCO weights:
 
