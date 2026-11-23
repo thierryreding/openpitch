@@ -4,6 +4,7 @@
 import click
 
 from openpitch import __version__
+from openpitch.cli.area import area_cmd
 from openpitch.cli.bench import bench_decode_cmd
 from openpitch.cli.camera import camera_cmd
 from openpitch.cli.clip import clip_cmd
@@ -31,6 +32,7 @@ main.add_command(detect_cmd)
 main.add_command(track_cmd)
 main.add_command(eval_cmd)
 main.add_command(motion_cmd)
+main.add_command(area_cmd)
 main.add_command(proxy_cmd)
 main.add_command(camera_cmd)
 main.add_command(upload_cmd)

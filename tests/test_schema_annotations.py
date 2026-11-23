@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from openpitch.core.schema.annotations import (
     Annotations,
     AnnotationsError,
+    AreaSource,
     Delete,
     Event,
     Header,
@@ -54,6 +55,10 @@ VIDEO = VideoRef(content_hash="opfp1:" + "ab" * 32, path_hint="game.mp4", time_b
         Event(event_type="goal", pts=9000, author="coach"),
         Delete(id="abc"),
         View(area=[(0.0, 10.5), (100.0, 10.0), (50.0, 80.0)], label="Pitch"),
+        View(
+            area=[(0.0, 10.5), (100.0, 10.0), (50.0, 80.0)],
+            area_from=AreaSource(content_hash="opfp1:" + "cd" * 32, inliers=412, error=0.8),
+        ),
         View(id="b"),
     ],
 )

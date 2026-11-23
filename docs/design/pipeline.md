@@ -106,6 +106,15 @@ one analysis.
 - Only for cameras that do not move. On a panning camera the pitch moves in the
   picture; there the area has to come from the pitch outline projected through the
   per-frame calibration (phase 4).
+- Another recording of the same setup (the camera stopped and started again, e.g. a
+  mast lowered at half-time to change batteries) takes the area over instead of having
+  it drawn again (`openpitch.core.pitch.transfer`, `openpitch area copy FROM TO`): the two recordings' reference pictures are matched on the static background
+  with the motion estimator, and the area is mapped through the homography between
+  them. The area lies on the ground, and points of one plane map exactly through a
+  homography between two views even if the camera moved a little. A match needs 60
+  background points with a median error of at most 2.5 px per 1000 px of width, or it
+  is refused unless forced; the view records where the area came from and how well the
+  pictures matched (`area_from`).
 
 ## Camera sway (static cameras)
 A camera on a tall mast sways in the wind: small, quick rotations about the mount. The

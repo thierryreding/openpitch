@@ -104,6 +104,19 @@ class Event(BaseModel):
         return self.pts is None
 
 
+class AreaSource(BaseModel):
+    """Where a pitch area taken over from another recording came from, and how well the
+    two pictures matched (``openpitch.core.pitch.transfer``)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    content_hash: str
+    path_hint: str | None = None
+    #: Matched background points that fit, and their median error (source pixels).
+    inliers: int
+    error: float
+
+
 class View(BaseModel):
     """A view of the video (docs/decisions/0003): for now its pitch area.
 
@@ -119,6 +132,8 @@ class View(BaseModel):
     label: str | None = None
     #: ``[[x, y], ...]`` in source pixels, at least three points; None: no pitch area.
     area: list[tuple[float, float]] | None = None
+    #: Set when the area was taken over from another recording, not drawn here.
+    area_from: AreaSource | None = None
     author: str | None = None
     created_at: str = Field(default_factory=_now)
 
