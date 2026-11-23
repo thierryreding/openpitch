@@ -1,6 +1,6 @@
 # 0012: Two-camera recordings become one panorama video
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-11-22
 
 ## Context
@@ -19,7 +19,7 @@ combined at three levels:
 - at ingest, by stitching them into one panorama video;
 - in the analysis, by detecting per camera and merging in pitch coordinates.
 
-## Decision (proposed)
+## Decision
 - Two-camera recordings are combined at ingest into one panorama video per half, by a
   new core job and CLI command (`openpitch stitch`). It joins each camera's split files,
   synchronizes the cameras from their audio, warps both onto one cylindrical panorama,

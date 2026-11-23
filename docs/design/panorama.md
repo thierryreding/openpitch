@@ -1,4 +1,4 @@
-# Two-camera panorama (proposed)
+# Two-camera panorama
 
 How a recording from the two-camera rig becomes one panorama video
 ([0012](../decisions/0012-two-camera-recordings-become-one-panorama.md)). Nothing here

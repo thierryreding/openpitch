@@ -1,6 +1,6 @@
 # 0013: Ground truth lives in a per-video labels file
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-11-22
 
 ## Context
@@ -16,7 +16,7 @@ events (the annotations file, 0005), which coaches send each other. They are man
 (thousands of frames), include negatives (this candidate is not the ball), and are used
 by developers and training jobs rather than by coaches.
 
-## Decision (proposed)
+## Decision
 - Each video gets a labels file, `<video file name>.labels.jsonl`, located like the
   annotations file (0011): next to the video, or in the user data directory when the
   folder is read-only. JSONL, `type`-discriminated, append-only, tied to the video by
