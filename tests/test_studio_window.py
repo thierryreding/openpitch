@@ -594,3 +594,83 @@ def test_review_dialog_labels_right_and_wrong(app, window):
         assert [label.verdict for label in again.at(wrong, "ball")] == ["not"]
     finally:
         dialog.done(0)
+
+
+def test_playing_time(app, window, tmp_path):
+    from openpitch.core.schema.analysis import Analysis
+    from openpitch.core.schema.annotations import PERIOD, Annotations
+
+    window.seek(10)
+    window.mark_in()
+    window.seek(60)
+    window.mark_out()  # a clip [10, 60)
+    window.seek(70)
+    window.mark_in()
+    window.seek(80)
+    window.mark_out()  # another clip, stays a clip
+    first = window.clip_list.topLevelItem(0)
+    window.clip_list.clearSelection()
+    first.setSelected(True)
+    window.period_action.trigger()  # P
+    saved = Annotations.load(window.annotations.path)
+    assert [e.event_type for e in sorted(saved.events, key=lambda e: e.pts_start)] == [
+        PERIOD,
+        "clip",
+    ]
+    index = window.video.index
+    assert window.periods() == [(index.pts_of(10), index.pts_of(61))]  # Out includes 60
+    item = window.clip_list.topLevelItem(0)
+    assert item.text(0) == "Playing time 1" and item.font(0).italic()
+    assert item.text(4) == "playing time"
+    assert window.clip_list.topLevelItem(1).text(0) == "Clip 1"
+    assert [m.period for m in window.timeline.clips] == [True, False]
+    window.timeline.grab()  # shades outside the playing time
+
+    # Export without a selection: clips only.
+    window.clip_list.clearSelection()
+    out = tmp_path / "clips"
+    out.mkdir()
+    from openpitch.studio import window as window_module
+
+    assert [e.event_type for e in window_module._exportable(window.annotations)] == ["clip"]
+
+    # Tracking from Studio passes the playing time.
+    path = _tracked_with_ball(window)  # a tracked file stands in for a detection run
+    from openpitch.core.schema.analysis import (
+        AnalysisWriter,
+        Detection,
+        Frame,
+        default_analysis_path,
+    )
+
+    det = default_analysis_path(window.video.path, index.content_hash).with_name("d.analysis.jsonl")
+    header = Analysis.load(path).header.model_copy(update={"params": {"stage": "detect"}})
+    with AnalysisWriter.open(det, header) as w:
+        for f in range(90):
+            box = Detection(cls="person", conf=0.9, bbox=(10, 10, 16, 30))
+            w.write(Frame(frame=f, pts=index.pts_of(f), detections=[box]))
+    job = window.track(det)
+    _until(app, lambda: window.job is None, timeout=120)
+    assert job.outcome.kind == "done", job.outcome
+    tracked = Analysis.load(job.outcome.value.output)
+    assert tracked.header.params["periods"] == [[index.pts_of(10), index.pts_of(61)]]
+    assert not any(d.track_id for d in tracked.frames[5].detections)
+    assert any(d.track_id for d in tracked.frames[20].detections)
+
+    # And back to a clip.
+    window.clip_list.clearSelection()
+    window.clip_list.topLevelItem(0).setSelected(True)
+    window.period_action.trigger()
+    assert window.periods() == []
+
+
+def test_review_picks_only_the_playing_time(app, window):
+    from openpitch.core.schema.analysis import Analysis
+    from openpitch.core.schema.labels import open_for_video
+    from openpitch.studio.review import pick
+
+    analysis = Analysis.load(_tracked_with_ball(window))
+    labels = open_for_video(window.video.path, window.video.index)
+    p = window.video.index.pts_of
+    items = pick(analysis, labels, window.video.index, 100, [(p(20), p(30))])
+    assert [it.frame for it in items] == list(range(20, 30))

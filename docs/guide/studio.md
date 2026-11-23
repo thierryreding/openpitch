@@ -81,9 +81,20 @@ too. If the video's folder cannot be written (a camera card, a read-only or shar
 drive), clips are saved in OpenPitch's data folder instead, and the status bar keeps a
 warning: hover over it to see where the file is.
 
+### Mark the playing time
+Recordings usually include the warm-up, the line-up before kick-off and half-time.
+Mark the playing time once per video, and detection, tracking and labeling leave the
+rest out:
+1. Go to the kick-off and press **I**, go to the half-time whistle and press **O**.
+2. With that clip selected, press **P** (Clips > Playing time). It turns green on the
+   timeline and the time outside it is shaded.
+
+Do the same for the second half if it is in the same video. P again turns playing
+time back into a clip. Nothing is cut: the video stays whole.
+
 ## Export clips
 File > Export clips (Ctrl+E) exports the selected clips, or all of them if none is
-selected. Choose the folder to export to; Studio suggests the last folder you
+selected (playing time only when selected). Choose the folder to export to; Studio suggests the last folder you
 exported to. Files are named after the video and their times, for example
 `game_001230-001315.mp4` for 12:30 to 13:15, and existing files are never
 overwritten.
@@ -178,21 +189,23 @@ prints how often the detector found the ball and how often the chosen ball was r
 ### Labeling your first match
 1. Open the video (for DJI cameras the `.MP4`; the `.LRF` next to it makes it play
    smoothly).
-2. Draw the pitch area (Analysis > Draw pitch area), along the bottom of the boards or
+2. Mark the playing time (I at kick-off, O at the whistle, then P), so the warm-up and
+   half-time are left out.
+3. Draw the pitch area (Analysis > Draw pitch area), along the bottom of the boards or
    fences around the pitch, so that lights and people beyond them are left out.
-3. Analysis > Detection settings: *Tiles* and *Every 2nd frame*. Then Analysis > Detect
+4. Analysis > Detection settings: *Tiles* and *Every 2nd frame*. Then Analysis > Detect
    players. A half takes a few hours on a laptop GPU; you can cancel and continue later,
    or run it on the command line instead:
-   `uv run openpitch detect game.mp4 --stride 2`. Studio continues a run with the same
-   settings either way.
-4. When detection is done, tracking and the choice of the ball follow on their own (on
+   `uv run openpitch detect game.mp4 --stride 2 --periods auto`. Studio continues a run
+   with the same settings either way.
+5. When detection is done, tracking and the choice of the ball follow on their own (on
    the command line: `uv run openpitch track game.mp4.analysis.jsonl`). The yellow box
    is the ball Studio chose.
-5. Analysis > Review the chosen ball: judge pages of 40 close-ups, a few seconds each to
+6. Analysis > Review the chosen ball: judge pages of 40 close-ups, a few seconds each to
    load. Ten pages make a good first set.
-6. Analysis > Label the ball (B) for frames the review cannot cover: where Studio chose
+7. Analysis > Label the ball (B) for frames the review cannot cover: where Studio chose
    nothing or the wrong thing. Click the ball, or N if there is none.
-7. Measure: `uv run openpitch eval game.mp4.tracks.analysis.jsonl`.
+8. Measure: `uv run openpitch eval game.mp4.tracks.analysis.jsonl`.
 
 ## Privacy
 Footage of youth teams shows minors. Analysis files hold the positions of every person

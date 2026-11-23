@@ -64,6 +64,8 @@ class ClipMark:
     end: int
     snapped_start: int
     snapped_end: int
+    #: Playing time (an annotations ``period``) rather than a clip.
+    period: bool = False
 
 
 class Timeline(QWidget):
@@ -302,12 +304,25 @@ class Timeline(QWidget):
                     x = self.x_of(self.time_of(int(k)))
                     p.drawLine(QPointF(x, key_top), QPointF(x, key_top + KEY_LANE_H))
 
+        # Outside the playing time, if any is marked: shaded.
+        periods = [c for c in self.clips if c.period]
+        if periods:
+            shade = QColor(0, 0, 0, 40)
+            edges = [0.0]
+            for c in sorted(periods, key=lambda c: c.start):
+                edges += [self.x_of(self.time_of(c.start)), self.x_of(self.time_of(c.end))]
+            edges.append(float(width))
+            for x0, x1 in zip(edges[::2], edges[1::2], strict=True):
+                if x1 > x0:
+                    p.fillRect(QRectF(x0, RULER_H, x1 - x0, height - RULER_H), shade)
+
         # Clips: snapped range (what is exported) behind the marked range.
         highlight = pal.highlight().color()
         lane = QRectF(0, RULER_H + 2, width, CLIP_LANE_H - 4)
         for clip in self.clips:
             selected = clip.id == self.selected
-            color = QColor(highlight if selected else QColor("#4a90d9"))
+            base = QColor("#3fa34d") if clip.period else QColor("#4a90d9")
+            color = QColor(highlight if selected else base)
             snapped = QColor(color)
             snapped.setAlpha(70)
             x0, x1 = (

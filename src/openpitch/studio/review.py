@@ -8,11 +8,12 @@ ones as "not a ball" (a negative), then shows the next page. Judging a crop take
 less time than finding the ball in a frame, and the wrong ones are exactly the hard
 cases (boots, leaves, lights) a model has to learn.
 
-Frames are picked among those with a chosen ball that are not labeled yet, spread over
-the whole video, keyframes first: a keyframe decodes on its own, while any other frame
-needs the frames from the keyframe before it. On 4K60 HEVC with a keyframe a second
-that made a page of 40 crops take about 4 s instead of 76 s in software. Crops are
-decoded on a thread of their own, in frame order, and shown as they arrive.
+Frames are picked among those with a chosen ball that are not labeled yet, inside the
+playing time if it is marked, spread over the whole video, keyframes first: a keyframe
+decodes on its own, while any other frame needs the frames from the keyframe before
+it. On 4K60 HEVC with a keyframe a second that made a page of 40 crops take about 4 s
+instead of 76 s in software. Crops are decoded on a thread of their own, in frame
+order, and shown as they arrive.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from PySide6.QtWidgets import (
 )
 
 from openpitch.core.schema.analysis import Analysis
+from openpitch.core.schema.annotations import in_periods
 from openpitch.core.schema.labels import BALL, Label, Labels
 from openpitch.core.video import FrameIndex
 
@@ -57,13 +59,21 @@ class Item:
     wrong: bool = False
 
 
-def pick(analysis: Analysis, labels: Labels, index: FrameIndex, count: int) -> list[Item]:
+def pick(
+    analysis: Analysis,
+    labels: Labels,
+    index: FrameIndex,
+    count: int,
+    periods: list[tuple[int, int]] | None = None,
+) -> list[Item]:
     """Up to ``count`` frames with a chosen ball and no ball label yet (neither the ball
-    nor a rejected one), spread evenly."""
+    nor a rejected one), inside the playing time if ``periods``, spread evenly."""
     keyframes = set(index.keyframes)
     at_keys, others = [], []
     for f in sorted(analysis.frames):
         if labels.is_done(f, BALL) or labels.at(f, BALL):
+            continue
+        if not in_periods(analysis.frames[f].pts, periods):
             continue
         chosen = [d for d in analysis.frames[f].detections if d.cls == BALL and d.track_id]
         if chosen:
@@ -199,10 +209,12 @@ class BallReview(QDialog):
         labels: Labels,
         hwaccel: str | None = None,
         parent: QWidget | None = None,
+        periods: list[tuple[int, int]] | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Review the chosen ball")
         self.index, self.analysis, self.labels = index, analysis, labels
+        self.periods = periods
         self.items: list[Item] = []
         self.page = 0
         self.saved_right = self.saved_wrong = 0
@@ -235,7 +247,7 @@ class BallReview(QDialog):
 
     def next_page(self) -> None:
         self.page += 1
-        self.items = pick(self.analysis, self.labels, self.index, PAGE)
+        self.items = pick(self.analysis, self.labels, self.index, PAGE, self.periods)
         for tile, item in zip(self.tiles, [*self.items, *[None] * PAGE], strict=False):
             tile.set_item(item)
         self.save_button.setEnabled(bool(self.items))
@@ -244,7 +256,7 @@ class BallReview(QDialog):
             self.loader.load(self.page, [(i, it.frame, it.bbox) for i, it in enumerate(self.items)])
 
     def _caption(self) -> None:
-        left = len(pick(self.analysis, self.labels, self.index, 10**9))
+        left = len(pick(self.analysis, self.labels, self.index, 10**9, self.periods))
         self.caption.setText(
             f"Saved {self.saved_right} right, {self.saved_wrong} wrong;"
             f" {left} chosen balls not labeled yet"

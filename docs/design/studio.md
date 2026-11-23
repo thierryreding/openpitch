@@ -35,6 +35,13 @@ or in the user data directory when the video's folder is read-only
 in the status bar, with the file's path as its tooltip: copying the video does not
 copy the clips.
 
+Playing time (a `period` event, [pipeline.md](pipeline.md), "Playing time") is marked
+like a clip: In and Out, then Clips > Playing time (P) turns the selected clips into
+periods, or periods back into clips. Periods stay in the clip list (in italics, so
+they can be edited and deleted like clips), are drawn green on the timeline with the
+time outside them shaded, and are not exported by Export clips unless selected.
+Detection, tracking and the ball review from Studio use them.
+
 ## Decoding
 The UI thread never decodes. A frame server (`studio/frames.py`) owns one
 `VideoDecoder` on a `QThread` of its own. The UI posts requests and the server always

@@ -50,11 +50,13 @@ from openpitch.core.jobs import Job
 from openpitch.core.pitch import PitchArea
 from openpitch.core.schema.analysis import DEFAULT_VIEW, Analysis, Detection
 from openpitch.core.schema.annotations import (
+    PERIOD,
     Annotations,
     AnnotationsError,
     Event,
     View,
     open_for_video,
+    periods,
 )
 from openpitch.core.track.run import UNTRACKED, track_analysis
 from openpitch.core.video import FrameIndex, plan_clip, snap_frames
@@ -301,9 +303,15 @@ class ClipList(QTreeWidget):
 
 
 def _clip_events(annotations: Annotations | None) -> list[Event]:
+    """Clips and periods (playing time), in time order."""
     if annotations is None:
         return []
     return sorted((e for e in annotations.events if e.is_span), key=lambda e: e.pts_start)
+
+
+def _exportable(annotations: Annotations | None) -> list[Event]:
+    """What Export clips exports when nothing is selected: clips, not playing time."""
+    return [e for e in _clip_events(annotations) if e.event_type != PERIOD]
 
 
 def detection_unavailable() -> str | None:
@@ -479,6 +487,10 @@ class MainWindow(QMainWindow):
         self._action(clips, "Move clip In here", "Shift+I", self.move_in)
         self._action(clips, "Move clip Out here", "Shift+O", self.move_out)
         self._action(clips, "Cancel In / deselect", "Escape", self.cancel_mark)
+        self.period_action = self._action(clips, "&Playing time", "P", self.toggle_period)
+        self.period_action.setToolTip(
+            "Mark the selected clips as playing time (kick-off to the whistle), or back"
+        )
         self._action(
             clips, "&Delete clip", [QKeySequence.StandardKey.Delete, "Backspace"], self.delete_clips
         )
@@ -553,7 +565,9 @@ class MainWindow(QMainWindow):
         self.play_button.setEnabled(has_video)
         busy = self.job is not None
         self.export_action.setEnabled(
-            has_video and not busy and bool(_clip_events(self.annotations))
+            has_video
+            and not busy
+            and bool(_exportable(self.annotations) or self.clip_list.selected_ids())
         )
         self.proxy_action.setEnabled(has_video and not busy)
         self.detect_action.setEnabled(has_video and not busy and not self.detect_reason)
@@ -753,7 +767,13 @@ class MainWindow(QMainWindow):
             return None
         self.pause()
         self.review = BallReview(
-            video.path, video.index, overlay.analysis, labels, self.hwaccel, parent=self
+            video.path,
+            video.index,
+            overlay.analysis,
+            labels,
+            self.hwaccel,
+            parent=self,
+            periods=self.periods() or None,
         )
         result = self.review.exec()
         self.statusBar().showMessage(
@@ -1215,6 +1235,29 @@ class MainWindow(QMainWindow):
             self._refresh_clips()
         self._update_time_label()
 
+    def periods(self) -> list[tuple[int, int]]:
+        """The playing time marked for the open video (empty: none)."""
+        return periods(self.annotations) if self.annotations is not None else []
+
+    def toggle_period(self) -> None:
+        """Turn the selected clips into playing time, or playing time back into clips."""
+        if self.annotations is None:
+            return
+        ids = self.clip_list.selected_ids() or ([self.selected] if self.selected else [])
+        events = [e for e in (self.annotations.get(i) for i in ids) if e is not None]
+        if not events:
+            self.statusBar().showMessage("Select a clip first: mark In and Out, then P")
+            return
+        to_period = not all(e.event_type == PERIOD for e in events)
+        for event in events:
+            self._put(event.model_copy(update={"event_type": PERIOD if to_period else "clip"}))
+        self._refresh_clips()
+        what = "playing time" if to_period else "clips"
+        self.statusBar().showMessage(
+            f"{len(events)} marked as {what}; tracking and the ball review use"
+            f" {len(self.periods())} periods of playing time"
+        )
+
     def delete_clips(self) -> None:
         if self.labeler is not None:
             self.clear_ball_label()
@@ -1276,7 +1319,9 @@ class MainWindow(QMainWindow):
         marks: list[ClipMark] = []
         self.clip_list.blockSignals(True)
         self.clip_list.clear()
-        for number, event in enumerate(events, 1):
+        clip_number = period_number = 0
+        for event in events:
+            period = event.event_type == PERIOD
             start, end = self._frame_of(event.pts_start), self._frame_of(event.pts_end)
             try:
                 snap_start, snap_end = self.snapped_frames(event)
@@ -1284,11 +1329,18 @@ class MainWindow(QMainWindow):
                 exported = f"{format_time(t0)} – {format_time(t1)}"
             except ValueError as exc:
                 snap_start, snap_end, exported = start, end, f"not exportable: {exc}"
-            marks.append(ClipMark(event.id, start, end, snap_start, snap_end))
+            if period:
+                period_number += 1
+                exported = "playing time"
+                default = f"Playing time {period_number}"
+            else:
+                clip_number += 1
+                default = f"Clip {clip_number}"
+            marks.append(ClipMark(event.id, start, end, snap_start, snap_end, period))
             t_in, t_out = self.timeline.time_of(start), self.timeline.time_of(end)
             item = QTreeWidgetItem(
                 [
-                    event.title or f"Clip {number}",
+                    event.title or default,
                     format_time(t_in),
                     format_time(t_out),
                     format_time(t_out - t_in),
@@ -1297,6 +1349,11 @@ class MainWindow(QMainWindow):
             )
             item.setData(0, Qt.ItemDataRole.UserRole, event.id)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsEditable)
+            if period:
+                font = item.font(0)
+                font.setItalic(True)
+                for column in range(item.columnCount()):
+                    item.setFont(column, font)
             self.clip_list.addTopLevelItem(item)
             if event.id == self.selected:
                 item.setSelected(True)
@@ -1311,10 +1368,11 @@ class MainWindow(QMainWindow):
     def export_dialog(self) -> None:
         if self.video is None or self.job is not None:
             return
-        events = _clip_events(self.annotations)
         chosen = set(self.clip_list.selected_ids())
-        if chosen:
-            events = [e for e in events if e.id in chosen]
+        if chosen:  # selected: exported, playing time too
+            events = [e for e in _clip_events(self.annotations) if e.id in chosen]
+        else:
+            events = _exportable(self.annotations)
         if not events:
             return
         directory = QFileDialog.getExistingDirectory(
@@ -1406,11 +1464,13 @@ class MainWindow(QMainWindow):
 
         path = self.video.path
         options = self.detection_settings()
+        spans = self.periods() or None
         output = output_for(
             path,
             detector=options.get("detector"),
             tiles=options["tiles"],
             stride=options["stride"],
+            periods=spans,
         )
 
         def done(result) -> None:
@@ -1423,7 +1483,8 @@ class MainWindow(QMainWindow):
                 self.track(Path(result.output))
 
         label = f"Detecting players in {path.name}…"
-        return self._run_job(Job(detect_video, path, output, **options), label, "Detection", done)
+        job = Job(detect_video, path, output, periods=spans, **options)
+        return self._run_job(job, label, "Detection", done)
 
     def _detections_file(self) -> Path | None:
         """The detection run behind the analysis on screen: itself, or the one a tracked
@@ -1458,7 +1519,7 @@ class MainWindow(QMainWindow):
                 self.loader.load(Path(result.output))
 
         label = f"Tracking players in {source.name}…"
-        job = Job(track_analysis, source, area=self.view.area)
+        job = Job(track_analysis, source, area=self.view.area, periods=self.periods() or None)
         return self._run_job(job, label, "Tracking", done)
 
     def _toggle_proxy(self, checked: bool) -> None:
