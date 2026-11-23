@@ -163,6 +163,18 @@ any of them per frame is not the answer; measuring the sway is.
   method works for any camera, so it came first.
 - The two cameras of the rig sit on one bracket and sway together: the stitch geometry
   between them stays fixed, and the panorama as a whole is measured like one camera.
+- What sway costs, on the synthetic benchmark (9v9, pitch area; "Synthetic benchmark"
+  below): a sway of up to 0.5, 0.3 and 0.15 degrees (yaw, pitch, roll; 13 px at the
+  centre of a 4K picture) raised id switches from 43 to 64 a minute and tracks per
+  person from 1.2 to 2.2, and cut ball precision from 0.93 to 0.87 and recall from 0.55
+  to 0.48 (leaves and lights no longer stay put). Up to a degree with a 1.5 degree knock
+  half-way wrecked it: 431 switches a minute, ball precision 0.40. With the motion
+  compensated, exact or with the estimator's errors measured on real footage (about
+  half a pixel), all of it came back to the scores of a still camera.
+- Studio: Analysis > Measure camera motion ([studio.md](studio.md)).
+- Still to do: measuring sway on real windy footage from the mast; the gyroscope as a
+  second source; the motion file is read whole when a video opens (fine for a half,
+  about 5 MB).
 
 ## Ball
 The detector keeps ball candidates down to a score of 0.05, and tracking picks the one
@@ -234,6 +246,11 @@ the detector reported the true ball, "in play" without dead balls), after tuning
 | 9v9, no false ball candidates | 0.91 | 0.90 | 42 | 1.2 | 3% | 1.00 | 0.55 | 0.53 | 1.00 | 4.3 |
 | 9v9, ball never dead | 0.91 | 0.87 | 47 | 1.2 | 3% | 0.95 | 0.56 | 0.56 | 0.98 | 3.3 |
 | 11v11 (105x68 m, 8 m mast), pitch area | 0.79 | 0.83 | 44 | 1.2 | 4% | 0.86 | 0.33 | 0.36 | 0.83 | 9.3 |
+| 9v9, swaying camera, not compensated | 0.89 | 0.84 | 64 | 2.2 | 5% | 0.87 | 0.48 | 0.53 | 0.82 | 3.7 |
+| 9v9, swaying camera, exact motion | 0.91 | 0.89 | 43 | 1.2 | 3% | 0.94 | 0.56 | 0.55 | 0.95 | 1.3 |
+| 9v9, swaying camera, estimated motion | 0.91 | 0.88 | 46 | 1.3 | 3% | 0.94 | 0.56 | 0.55 | 0.96 | 1.7 |
+| 9v9, strong sway and a knock, not compensated | 0.85 | 0.49 | 431 | 6.4 | 6% | 0.40 | 0.26 | 0.29 | 0.45 | 1.3 |
+| 9v9, strong sway and a knock, estimated motion | 0.91 | 0.90 | 43 | 1.2 | 4% | 0.94 | 0.56 | 0.55 | 0.96 | 2.0 |
 
 Before tuning, 9v9 with the pitch area scored MOTA 0.81, IDF1 0.82, 49 id switches a
 minute, ball recall 0.46 and 79% of the detected ball frames kept; every 2nd frame broke

@@ -18,16 +18,19 @@ from pathlib import Path
 
 import numpy as np
 
+from openpitch.core.motion import rotation_homography, write_motion
 from openpitch.core.schema.analysis import Analysis
 from openpitch.core.sim import (
     Camera,
     NoiseSpec,
     SceneSpec,
+    SwaySpec,
     ball_metrics,
     simulate,
     synthesize,
     tracking_metrics,
 )
+from openpitch.core.sim.detect import TIME_BASE
 from openpitch.core.track.run import track_analysis
 
 
@@ -41,6 +44,10 @@ class Scenario:
     stride: int = 1
     area: bool = True
     area_margin: float | None = None
+    sway: SwaySpec | None = None
+    #: With sway: "none" (no compensation), "exact" (the true motion) or "estimated"
+    #: (the true motion plus errors of the size the estimator showed on real footage).
+    motion: str = "none"
 
 
 def scenarios(duration: float) -> list[Scenario]:
@@ -55,18 +62,54 @@ def scenarios(duration: float) -> list[Scenario]:
         Scenario("9v9, no false ball candidates", nine, noise=clean),
         Scenario("9v9, ball never dead", replace(nine, dead_balls=False)),
         Scenario("11v11, pitch area", eleven, mast=8.0, behind=6.0),
+        Scenario("9v9, swaying camera, not compensated", nine, sway=SwaySpec()),
+        Scenario("9v9, swaying camera, exact motion", nine, sway=SwaySpec(), motion="exact"),
+        Scenario(
+            "9v9, swaying camera, estimated motion", nine, sway=SwaySpec(), motion="estimated"
+        ),
+        Scenario("9v9, strong sway and a knock, not compensated", nine, sway=STRONG),
+        Scenario(
+            "9v9, strong sway and a knock, estimated motion", nine, sway=STRONG, motion="estimated"
+        ),
     ]
+
+
+#: Up to a degree of swing, and a knock of 1.5 degrees half-way.
+STRONG = SwaySpec(yaw=1.0, pitch=0.6, roll=0.3, knock_at=30.0)
+#: The estimator's errors on real footage (docs/design/pipeline.md, "Camera sway"): about
+#: half a 4K pixel, as a small random rotation (degrees) per frame.
+ESTIMATE_NOISE = (0.02, 0.02, 0.01)
+
+
+def _motion_file(s: Scenario, seed: int, det: Path, truth, camera: Camera) -> Path | None:
+    if s.sway is None or s.motion == "none":
+        return None
+    rng = np.random.default_rng(seed + 77)
+    matrices = truth.motion
+    if s.motion == "estimated":
+        center = (camera.width / 2, camera.height / 2)
+        matrices = [
+            rotation_homography(*rng.normal(0, ESTIMATE_NOISE), camera.focal, center) @ m
+            for m in matrices
+        ]
+    step = int(round(TIME_BASE / s.scene.fps))
+    pts = [int(f) * step for f in truth.frames]
+    video = Analysis.load(det).header.video
+    out = det.with_name("synthetic.mp4.motion.jsonl")
+    write_motion(out, video, truth.frames, pts, matrices)
+    return out
 
 
 def run(s: Scenario, seed: int, work: Path) -> dict[str, float]:
     scene = simulate(replace(s.scene, seed=seed))
     camera = Camera.for_pitch(s.scene.length, s.scene.width, mast=s.mast, behind=s.behind)
     det = work / f"s{seed}.analysis.jsonl"
-    truth = synthesize(scene, camera, det, noise=s.noise, stride=s.stride)
+    truth = synthesize(scene, camera, det, noise=s.noise, stride=s.stride, sway=s.sway)
     area = truth.area if s.area else None
+    motion = _motion_file(s, seed, det, truth, camera)
     started = time.perf_counter()
     result = track_analysis(
-        det, work / f"s{seed}.tracks.jsonl", area=area, area_margin=s.area_margin
+        det, work / f"s{seed}.tracks.jsonl", area=area, area_margin=s.area_margin, motion=motion
     )
     seconds = time.perf_counter() - started
     analysis = Analysis.load(result.output)
