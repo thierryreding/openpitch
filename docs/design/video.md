@@ -135,6 +135,37 @@ with hash and offset) forming one virtual timeline, or the ingest pass joins the
 one game file by stream copy. For the two-camera rig, `openpitch stitch` reads the
 segments of each camera as one stream ([panorama.md](panorama.md)).
 
+## Checking footage
+`openpitch footage PATH...` (`openpitch.core.video.footage`) checks a folder of
+recordings before anything is analyzed. It reads every MP4 and MOV under the paths
+(DJI `.LRF` proxies are noted, not counted as recordings) and nothing is written.
+- Per file: resolution, frame rate, codec and bit depth, duration, audio, and the start:
+  the container `creation_time` (whole seconds), or finer, the modification time minus
+  the duration (the cameras write a file when its recording stops), used when the two
+  agree within 3 s or there is no creation time (the same rule as the audio sync's
+  starting guess, `estimate_offset`). Of DJI files also the camera's model, serial
+  number, FOV setting and stabilization from the `CAM meta` header (below).
+- Cameras: by serial number where the metadata has one (so two cameras of one model in
+  one folder are told apart), else one camera per folder.
+- Recordings: files of one camera that start within 5 s of the previous one's end, in
+  the same mode, continue it (the 16 GiB split above) and are one recording; a longer
+  gap (a battery change, half-time) starts a new one.
+- With two or more cameras, recordings of different cameras are paired when they
+  overlap by at least a quarter of the shorter one (a camera started a few seconds
+  before the other stopped its last recording is no pair), with the overlap and the
+  offset the files' times suggest.
+- Warnings: a pair recorded in different modes (resolution, frame rate, FOV setting,
+  stabilization), a recording overlapping two of another camera, a recording without a
+  partner, an FOV setting without a lens profile (only Standard (Dewarp) is calibrated,
+  [camera.md](camera.md)) and stabilization on (it crops, has no profile and its
+  geometry varies over time: bad for stitching).
+- `--json` gives the full result. On a real two-camera training session it found a
+  pair recorded at 1080p30 on one camera and 4K60 on the other, one segment recorded
+  on Natural Wide on both, and a recording of one camera spanning two of the other;
+  on a match folder from one Osmo next to a Falcon it joined each half's split files
+  into one recording and paired them with the Falcon's halves. Reading 20 files of up
+  to 17 GB takes one or two seconds.
+
 ## Clip export
 `openpitch clip` (`openpitch.core.video.clip`) exports ranges by stream copy, without
 re-encoding ([0006](../decisions/0006-clip-markers-snap-to-keyframes.md)). It runs

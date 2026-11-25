@@ -1,0 +1,474 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Check a folder of recordings: what each file is, which files make one recording, and
+which recordings of two cameras belong together (docs/design/video.md, "Checking
+footage").
+
+Per file: resolution, frame rate, codec, duration, audio, when it started, and for DJI
+files the camera, its serial number and its FOV and stabilization settings
+(``openpitch.core.video.dji``). The start is the container ``creation_time`` (whole
+seconds) or, finer, the modification time minus the duration (the cameras write a file
+when its recording stops), when the two agree (``openpitch.core.stitch.sync``).
+
+Cameras are told apart by their serial number where the metadata has one; other files
+count as one camera per folder. A camera splits a long recording into files (16 GiB on
+the Osmo) that start where the previous one ends: those make one recording. With two or
+more cameras, recordings are paired by overlapping time, and the check warns about
+pairs recorded in different modes, recordings without a partner, and settings that
+have no lens profile or are bad for stitching.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import os
+from collections.abc import Iterable
+from pathlib import Path
+
+import av
+from pydantic import BaseModel
+
+#: Video files a camera writes (DJI ``.LRF`` proxies are not recordings of their own).
+VIDEO_SUFFIXES = {".mp4", ".mov"}
+PROXY_SUFFIXES = (".LRF", ".lrf")
+
+#: A file that starts within this of the previous one's end (s) continues its recording
+#: (like ``RefereeSpec.continuation`` for playing time).
+CONTINUATION = 5.0
+#: Recordings of two cameras are a pair when they overlap by at least this (s) and this
+#: share of the shorter one: a camera started some seconds before the other stopped its
+#: previous recording does not make a pair.
+MIN_OVERLAP = 1.0
+MIN_SHARE = 0.25
+#: Frame rates that differ by less than this (fps) are the same.
+FPS_TOLERANCE = 0.01
+
+#: FOV setting and stabilization of the modes with a lens profile (docs/design/camera.md).
+CALIBRATED = {("standard", False)}
+
+FOV_NAMES = {
+    "wide": "Wide",
+    "standard": "Standard (Dewarp)",
+    "ultra_wide": "Ultra Wide",
+    "natural_wide": "Natural Wide",
+}
+
+
+class FootageFile(BaseModel):
+    path: str
+    size: int
+    width: int
+    height: int
+    fps: float | None
+    codec: str
+    pix_fmt: str | None
+    bit_depth: int | None
+    #: Seconds, from the container.
+    duration: float | None
+    audio: bool
+    #: Container ``creation_time`` (whole seconds, usually UTC).
+    created: _dt.datetime | None = None
+    #: Modification time (POSIX seconds): when the camera stopped recording.
+    modified: float | None = None
+    #: Modification time minus duration (POSIX seconds).
+    start_from_file_times: float | None = None
+    #: The start used (POSIX seconds): the file times when they agree with the creation
+    #: time (or there is none), else the creation time; and which it was.
+    start: float | None = None
+    start_from: str | None = None
+    #: The camera's own proxy next to it (DJI ``.LRF``), if any.
+    proxy: str | None = None
+    #: Which camera recorded it (``Camera.id``).
+    camera: str
+    model: str | None = None
+    serial: str | None = None
+    #: DJI FOV setting ("standard", "wide", ...) and stabilization; None if unknown.
+    fov: str | None = None
+    stabilization: bool | None = None
+
+    @property
+    def end(self) -> float | None:
+        if self.start is None or self.duration is None:
+            return None
+        return self.start + self.duration
+
+
+class Camera(BaseModel):
+    #: "serial:<serial>" or "folder:<path>".
+    id: str
+    #: Short name: the folder (and the serial's end where several cameras share one).
+    label: str
+    model: str | None = None
+    serial: str | None = None
+    folders: list[str] = []
+
+
+class Recording(BaseModel):
+    """One or more files of one camera that continue each other."""
+
+    camera: str
+    files: list[str]
+    start: float | None
+    duration: float
+    width: int
+    height: int
+    fps: float | None
+    fov: str | None = None
+    stabilization: bool | None = None
+
+    @property
+    def end(self) -> float | None:
+        return None if self.start is None else self.start + self.duration
+
+    @property
+    def name(self) -> str:
+        first = Path(self.files[0]).name
+        return first if len(self.files) == 1 else f"{first} +{len(self.files) - 1}"
+
+
+class Pair(BaseModel):
+    """Recordings of two cameras that overlap in time."""
+
+    a: int
+    b: int
+    #: Seconds both cover.
+    overlap: float
+    #: How much later recording ``b`` started than ``a`` (s), from the files' times
+    #: (``estimate_offset``), and where that came from.
+    offset: float | None
+    offset_from: str | None = None
+    #: What differs between them: "resolution", "frame rate", "FOV", "stabilization".
+    differs: list[str] = []
+
+
+class FootageWarning(BaseModel):
+    kind: str
+    message: str
+    #: Indices into ``FootageReport.recordings``.
+    recordings: list[int] = []
+
+
+class FootageReport(BaseModel):
+    files: list[FootageFile]
+    cameras: list[Camera]
+    recordings: list[Recording]
+    pairs: list[Pair]
+    warnings: list[FootageWarning]
+    #: Files that could not be read, with the reason.
+    errors: dict[str, str] = {}
+
+
+# -- scanning -----------------------------------------------------------------------------
+
+
+def find_videos(paths: Iterable[str | os.PathLike[str]]) -> list[Path]:
+    """Video files among ``paths`` and, recursively, in the folders among them."""
+    found: list[Path] = []
+    for p in map(Path, paths):
+        candidates = sorted(p.rglob("*")) if p.is_dir() else [p]
+        for c in candidates:
+            video = c.is_file() and c.suffix.lower() in VIDEO_SUFFIXES
+            if video and not c.name.startswith(".") and c not in found:
+                found.append(c)
+    return found
+
+
+def _proxy(path: Path) -> str | None:
+    for suffix in PROXY_SUFFIXES:
+        candidate = path.with_suffix(suffix)
+        if candidate.exists():
+            return str(candidate)
+    return None
+
+
+def _start(
+    created: _dt.datetime | None, from_files: float | None
+) -> tuple[float | None, str | None]:
+    from openpitch.core.stitch.sync import AGREE
+
+    created_s = created.timestamp() if created is not None and created.tzinfo else None
+    if from_files is not None and (created_s is None or abs(from_files - created_s) <= AGREE):
+        return from_files, "file times"
+    if created_s is not None:
+        return created_s, "creation time"
+    return None, None
+
+
+def read_file(path: str | os.PathLike[str]) -> FootageFile:
+    """The facts of one video file. Raises ``ValueError`` or ``OSError`` if it cannot
+    be read."""
+    from openpitch.core.audio import creation_time
+    from openpitch.core.stitch.sync import _file_times
+    from openpitch.core.video.dji import read_header
+    from openpitch.core.video.probe import probe
+
+    path = Path(path)
+    try:
+        info = probe(path)
+        with av.open(str(path)) as container:
+            audio = bool(container.streams.audio)
+        created = creation_time(path)
+        header = read_header(path)
+    except av.error.FFmpegError as e:
+        raise ValueError(f"{path}: {e}") from e
+    modified, duration = _file_times(path)
+    from_files = modified - duration if modified is not None and duration is not None else None
+    start, start_from = _start(created, from_files)
+    serial = header.serial if header is not None else None
+    fps = info.fps_avg or info.fps_nominal
+    return FootageFile(
+        path=str(path),
+        size=info.size,
+        width=info.width,
+        height=info.height,
+        fps=float(fps) if fps else None,
+        codec=info.codec,
+        pix_fmt=info.pix_fmt,
+        bit_depth=info.bit_depth,
+        duration=duration,
+        audio=audio,
+        created=created,
+        modified=modified,
+        start_from_file_times=from_files,
+        start=start,
+        start_from=start_from,
+        proxy=_proxy(path),
+        camera=f"serial:{serial}" if serial else f"folder:{path.parent}",
+        model=header.model if header is not None else None,
+        serial=serial,
+        fov=header.fov if header is not None else None,
+        stabilization=header.stabilization if header is not None else None,
+    )
+
+
+# -- grouping -----------------------------------------------------------------------------
+
+
+def _cameras(files: list[FootageFile]) -> list[Camera]:
+    cams: dict[str, Camera] = {}
+    for f in files:
+        folder = str(Path(f.path).parent)
+        cam = cams.get(f.camera)
+        if cam is None:
+            cam = cams[f.camera] = Camera(id=f.camera, label="", model=f.model, serial=f.serial)
+        if folder not in cam.folders:
+            cam.folders.append(folder)
+    by_folder: dict[str, int] = {}
+    for cam in cams.values():
+        for folder in cam.folders:
+            by_folder[folder] = by_folder.get(folder, 0) + 1
+    for cam in cams.values():
+        folders = ", ".join(Path(d).name or d for d in cam.folders)
+        shared = any(by_folder[d] > 1 for d in cam.folders)
+        if cam.serial and shared:
+            cam.label = f"{cam.model or 'camera'} ...{cam.serial[-4:]}"
+        elif shared:
+            cam.label = f"{folders} (no serial)"
+        else:
+            cam.label = folders
+    return sorted(cams.values(), key=lambda c: (c.label, c.id))
+
+
+def _same_fps(a: float | None, b: float | None) -> bool:
+    return a is None or b is None or abs(a - b) < FPS_TOLERANCE
+
+
+def _recordings(files: list[FootageFile], cameras: list[Camera]) -> list[Recording]:
+    out: list[Recording] = []
+    for cam in cameras:
+        mine = [f for f in files if f.camera == cam.id]
+        mine.sort(key=lambda f: (f.start is None, f.start or 0.0, f.path))
+        current: list[FootageFile] = []
+        for f in mine:
+            if current:
+                prev = current[-1]
+                continues = (
+                    prev.end is not None
+                    and f.start is not None
+                    and abs(f.start - prev.end) <= CONTINUATION
+                    and (f.width, f.height) == (prev.width, prev.height)
+                    and _same_fps(f.fps, prev.fps)
+                    and (f.fov, f.stabilization) == (prev.fov, prev.stabilization)
+                )
+                if not continues:
+                    out.append(_recording(current))
+                    current = []
+            current.append(f)
+        if current:
+            out.append(_recording(current))
+    return out
+
+
+def _recording(files: list[FootageFile]) -> Recording:
+    first = files[0]
+    return Recording(
+        camera=first.camera,
+        files=[f.path for f in files],
+        start=first.start,
+        duration=sum(f.duration or 0.0 for f in files),
+        width=first.width,
+        height=first.height,
+        fps=first.fps,
+        fov=first.fov,
+        stabilization=first.stabilization,
+    )
+
+
+def _differs(a: Recording, b: Recording) -> list[str]:
+    out = []
+    if (a.width, a.height) != (b.width, b.height):
+        out.append("resolution")
+    if not _same_fps(a.fps, b.fps):
+        out.append("frame rate")
+    if a.fov is not None and b.fov is not None and a.fov != b.fov:
+        out.append("FOV")
+    if (
+        a.stabilization is not None
+        and b.stabilization is not None
+        and a.stabilization != b.stabilization
+    ):
+        out.append("stabilization")
+    return out
+
+
+def _pair_offset(a: Recording, b: Recording, by_path: dict[str, FootageFile]):
+    from openpitch.core.stitch.sync import estimate_offset
+
+    fa, fb = by_path[a.files[0]], by_path[b.files[0]]
+    return estimate_offset(
+        (fa.created, fb.created), (fa.modified, fb.modified), (fa.duration, fb.duration)
+    )
+
+
+def fov_name(fov: str | None) -> str:
+    if fov is None:
+        return "-"
+    return FOV_NAMES.get(fov, fov)
+
+
+def describe(rec: Recording) -> str:
+    fps = f"{rec.fps:.2f}" if rec.fps else "?"
+    return f"{rec.width}x{rec.height} at {fps} fps"
+
+
+def check_footage(paths: Iterable[str | os.PathLike[str]]) -> FootageReport:
+    """Read every video under ``paths`` (files or folders, recursively), group the files
+    into cameras and recordings, pair the recordings of different cameras and collect
+    the warnings."""
+    files: list[FootageFile] = []
+    errors: dict[str, str] = {}
+    for path in find_videos(paths):
+        try:
+            files.append(read_file(path))
+        except (ValueError, OSError) as e:
+            errors[str(path)] = str(e)
+    by_path = {f.path: f for f in files}
+    cameras = _cameras(files)
+    label = {c.id: c.label for c in cameras}
+    recordings = _recordings(files, cameras)
+
+    def name(i: int) -> str:
+        return f"{label[recordings[i].camera]}/{recordings[i].name}"
+
+    pairs: list[Pair] = []
+    warnings: list[FootageWarning] = []
+    for ci, ca in enumerate(cameras):
+        for cb in cameras[ci + 1 :]:
+            for i, ra in enumerate(recordings):
+                if ra.camera != ca.id or ra.start is None:
+                    continue
+                for j, rb in enumerate(recordings):
+                    if rb.camera != cb.id or rb.start is None:
+                        continue
+                    overlap = min(ra.end, rb.end) - max(ra.start, rb.start)  # type: ignore[type-var]
+                    shorter = min(ra.duration, rb.duration)
+                    if overlap < MIN_OVERLAP or overlap < MIN_SHARE * shorter:
+                        continue
+                    estimate = _pair_offset(ra, rb, by_path)
+                    pairs.append(
+                        Pair(
+                            a=i,
+                            b=j,
+                            overlap=overlap,
+                            offset=estimate.offset,
+                            offset_from=estimate.source,
+                            differs=_differs(ra, rb),
+                        )
+                    )
+
+    for p in pairs:
+        if p.differs:
+            ra, rb = recordings[p.a], recordings[p.b]
+            details = []
+            if "resolution" in p.differs or "frame rate" in p.differs:
+                details.append(f"{describe(ra)} against {describe(rb)}")
+            if "FOV" in p.differs:
+                details.append(f"FOV {fov_name(ra.fov)} against {fov_name(rb.fov)}")
+            if "stabilization" in p.differs:
+                details.append(
+                    f"stabilization {'on' if ra.stabilization else 'off'} against"
+                    f" {'on' if rb.stabilization else 'off'}"
+                )
+            warnings.append(
+                FootageWarning(
+                    kind="mismatch",
+                    message=f"{name(p.a)} and {name(p.b)} differ in"
+                    f" {', '.join(p.differs)}: {'; '.join(details)}",
+                    recordings=[p.a, p.b],
+                )
+            )
+    if len(cameras) > 1:
+        for i, rec in enumerate(recordings):
+            for cam in cameras:
+                if cam.id == rec.camera:
+                    continue
+                partners = [
+                    p.b if p.a == i else p.a
+                    for p in pairs
+                    if i in (p.a, p.b) and recordings[p.b if p.a == i else p.a].camera == cam.id
+                ]
+                if len(partners) > 1:
+                    warnings.append(
+                        FootageWarning(
+                            kind="several partners",
+                            message=f"{name(i)} overlaps {len(partners)} recordings of"
+                            f" {cam.label}: {', '.join(name(k) for k in partners)}",
+                            recordings=[i, *partners],
+                        )
+                    )
+        for i, rec in enumerate(recordings):
+            if not any(i in (p.a, p.b) for p in pairs):
+                why = "" if rec.start is not None else " (no start time)"
+                warnings.append(
+                    FootageWarning(
+                        kind="no partner",
+                        message=f"{name(i)} overlaps no recording of another camera{why}",
+                        recordings=[i],
+                    )
+                )
+    for i, rec in enumerate(recordings):
+        if rec.fov is None:
+            continue
+        problems = []
+        if rec.fov not in {fov for fov, _ in CALIBRATED}:
+            problems.append(f"FOV {fov_name(rec.fov)} has no lens profile")
+        if rec.stabilization:
+            problems.append(
+                "stabilization on (it crops, has no lens profile, and the geometry varies"
+                " over time: bad for stitching)"
+            )
+        if problems:
+            warnings.append(
+                FootageWarning(
+                    kind="settings",
+                    message=f"{name(i)}: {'; '.join(problems)}",
+                    recordings=[i],
+                )
+            )
+    return FootageReport(
+        files=files,
+        cameras=cameras,
+        recordings=recordings,
+        pairs=pairs,
+        warnings=warnings,
+        errors=errors,
+    )
