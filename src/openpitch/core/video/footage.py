@@ -197,7 +197,7 @@ def read_file(path: str | os.PathLike[str]) -> FootageFile:
     """The facts of one video file. Raises ``ValueError`` or ``OSError`` if it cannot
     be read."""
     from openpitch.core.audio import creation_time
-    from openpitch.core.stitch.sync import _file_times
+    from openpitch.core.stitch.sync import file_times
     from openpitch.core.video.dji import read_header
     from openpitch.core.video.probe import probe
 
@@ -210,7 +210,7 @@ def read_file(path: str | os.PathLike[str]) -> FootageFile:
         header = read_header(path)
     except av.error.FFmpegError as e:
         raise ValueError(f"{path}: {e}") from e
-    modified, duration = _file_times(path)
+    modified, duration = file_times(path)
     from_files = modified - duration if modified is not None and duration is not None else None
     start, start_from = _start(created, from_files)
     serial = header.serial if header is not None else None

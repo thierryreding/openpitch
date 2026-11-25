@@ -404,7 +404,7 @@ def estimate_offset(
     return StartEstimate(offset=None, source=None, from_file_times=from_files)
 
 
-def _file_times(path) -> tuple[float | None, float | None]:
+def file_times(path) -> tuple[float | None, float | None]:
     """Modification time (POSIX s) and duration (s) of a media file."""
     import av
 
@@ -435,7 +435,7 @@ def sync_videos(
     spec = spec or SyncSpec()
     report = checked_progress(progress, cancel)
     report(0.0)
-    (end_a, dur_a), (end_b, dur_b) = _file_times(left), _file_times(right)
+    (end_a, dur_a), (end_b, dur_b) = file_times(left), file_times(right)
     estimate = estimate_offset(
         (creation_time(left), creation_time(right)), (end_a, end_b), (dur_a, dur_b)
     )
