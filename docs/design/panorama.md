@@ -1,16 +1,17 @@
 # Two-camera panorama
 
 How a recording from the two-camera rig becomes one panorama video
-([0012](../decisions/0012-two-camera-recordings-become-one-panorama.md)). Built so far:
-the audio sync (step 2), measured on a training recording with two cameras. The other
-numbers are estimates from the single-camera measurements in [camera.md](camera.md) and
-[video.md](video.md).
+([0012](../decisions/0012-two-camera-recordings-become-one-panorama.md)). Built: the
+audio sync (step 2) and `openpitch stitch` (steps 3 to 7, one file per camera at a
+time), measured on a training recorded with the two-camera rig. Not built: joining a
+camera's split files (step 1). How to use it: [guide/stitch.md](../guide/stitch.md).
 
 ## The rig
 Two cameras of the same model side by side on a bracket, angled outwards, in a
 rectilinear FOV with stabilization off: Standard (Dewarp) on the Osmo Action 6, 103.5°
-wide, f about 1515 px at 3840x2880. With the axes 76° apart they cover 180° with 28° of
-overlap ([camera.md](camera.md)). Exposure, ISO, shutter and white balance are set by
+wide, f about 1515 px at 3840x2880. With the axes 76° apart they would cover 180° with
+28° of overlap ([camera.md](camera.md)); the rig as built has them about 81° apart:
+185° with 22.5° of overlap. Exposure, ISO, shutter and white balance are set by
 hand, the same on both cameras, so that the two pictures match at the seam.
 
 ## Steps of `openpitch stitch` (a job)
@@ -74,24 +75,128 @@ hand, the same on both cameras, so that the two pictures match at the seam.
    frames. A setup that changed (bracket readjusted) needs it again. The geometry is
    stored next to the panorama and referenced by its lineage, so pixels can be mapped
    back to either camera.
+
+   **Built** (`openpitch.core.stitch.geometry`). The cameras are 10 cm apart, so beyond
+   a few metres their pictures differ by a pure rotation ``R`` (``d_left = R d_right``
+   for the bearings of one point, camera axes x right, y down, z forward). From three
+   frame pairs spread over the recording, at full resolution: grayscale with CLAHE
+   (3.0, 16x16 tiles; night footage), SIFT (20000 features, contrast threshold 0.01)
+   only in the overlap strips (the left camera's right 40%, the right camera's left
+   40%), brute-force matching with Lowe's ratio 0.75, the matches of all pairs pooled,
+   a homography by MAGSAC (3 px) for the inliers, then ``R`` by Kabsch (SVD) on the
+   bearing vectors ``K^-1 [u v 1]``, refitted three times without the matches above
+   max(3 px, 90th percentile). The focal lengths are not fitted: they come from the
+   profile, 1515 px at 3840 px wide with the principal point in the centre, the same
+   for 4:3 and 16:9 (the 16:9 modes crop the sensor vertically; the fits below confirm
+   it) and scaled for smaller sizes. Recordings in another mode (by the DJI metadata)
+   or without metadata are refused unless a focal length is given. Fewer than 50
+   inliers stop it with an error instead of a wrong panorama. The geometry is a JSON
+   model (`StitchGeometry`) and goes into `<output>.stitch.json` with the sync, the
+   layout and the gains; `--geometry` takes that file for another recording of the
+   same setup (the sync is reused only for the same two files, by fingerprint).
+
+   Measured on a training recorded with the two-camera rig (inliers of the pooled
+   matches, reprojection error in the left camera):
+
+   | part | inliers | median | 95th pct | angle |
+   |---|---|---|---|---|
+   | 4:3 4K60, level | 337 of 447 | 1.28 px | 2.57 px | 81.10° |
+   | 16:9 4K60, elevated position | 270 of 359 | 1.30 px | 2.61 px | 80.57° |
+   | left 16:9 1080p30, right 4K60 | 386 of 483 | 0.85 px (1080p) | 2.11 px | 81.11° |
+   | 16:9, rig tilted down a little | 65 of 170 | 2.02 px | 4.14 px | 81.55° |
+   | 16:9, rig tilted down steeply | 74 of 158 | 2.29 px | 3.73 px | 81.60° |
+
+   The rotation is almost purely about the cameras' vertical axis (rotation vector
+   [−0.93, 81.10, −0.16]° on the level part). A by-hand scan of the focal length
+   gave the lowest error at 1500 to 1515 px, which confirms the profile. Tilted down,
+   the overlap shows more of the near pitch, where the 10 cm between the cameras
+   shows as parallax, and less far scenery: fewer inliers and larger errors, still
+   above the limit. The bracket was set up again between parts, so the angle varies
+   by half a degree: the geometry is per setup.
 4. **Project.** Both images are warped onto a cylinder around the vertical axis:
    vertical lines (players, goal posts) stay vertical, and 180° fit in one image. At the
    cameras' own angular resolution, 180° are about 4800 px wide.
+
+   **Built** (`openpitch.core.stitch.panorama`). The middle frame is half the rotation
+   (``H = exp(w/2)`` for ``R = exp(w)``: a bearing ``d`` of the middle frame is ``H d``
+   in the left camera and ``H^T d`` in the right one). The cylinder's axis is the
+   rotation axis between the cameras, which is the bracket's pivot and about vertical
+   when the rig is level. Column = azimuth, row = tan(elevation), a pixel looks along
+   (sin θ, h, cos θ), at the larger camera focal length per radian (`--scale` changes
+   it). Remap grids for both cameras are computed once; a still shows the warp.
+   A rig tilted down tilts the axis with it and the horizon bends into an arch:
+   `--tilt` (the rig looks down by that many degrees) and `--roll` (it leans right)
+   turn the axis back by hand. On the training recording a rig tilted down steeply was
+   levelled with `--tilt 35` (the far touchline straight); automatic levelling is open
+   (below).
 5. **Crop.** The pitch fills a horizontal band; the sky above and the foreground below
    are cut. The band is set once per setup (in Studio, like the pitch area) and gives a
    panorama of about 4800x1600 to 4800x2000 px.
+
+   **Built** as `--top`/`--bottom` (elevation in degrees). By default the rows where
+   some camera covers at least 90% of the azimuth, limited to 30° up and 45° down: on
+   the level 4:3 part 185° of azimuth, 4892x1926 px (+30° to −34.7°), on 16:9 parts
+   about 4870x1580. Sizes are even. After `--tilt` the cameras' footprints curve and
+   the default band gets thin, so the crop is set by hand. Setting it in Studio is
+   still to come.
 6. **Blend.** Across the overlap a narrow, feathered seam, placed where it cuts the
    fewest people. A seam that moves around people is left for later, if a fixed one
    shows too much.
+
+   **Built** with a fixed seam: each camera's weight follows its distance to its image
+   border, the seam is where both are equal (the middle of the 22.5° overlap, at about
+   the halfway line on the training recording), feathered over 3° (`--feather`).
+   Per-channel gains, measured in the overlap on the geometry's frame pairs (the ratio
+   of the means of pixels neither dark nor clipped, each camera moved halfway), hide
+   most of the exposure and white balance difference; on the training the cameras'
+   blue channels differed by about a third in the overlap (gains 0.86 and 1.17). Seen on the 4:3 part: the halfway line, the centre circle, the far
+   fence and goals continue across the seam with no visible step. A player 5 to 10 m
+   from the rig, right at the seam, shows a faint doubled leg, and the halfway line on
+   the near pitch, 2 to 4 m away, a ghost a few pixels wide. The near railing (1 to
+   2 m) is at the outer edges of the panorama, not in the overlap.
 7. **Encode.** HEVC (H.264 stops at 4096 px wide), with NVENC when it works, keyframes
    as for other recodes, the audio of the first camera, and the provenance tag with the
    `stitch` step (0012). Then a proxy, like for any video.
 
-## Speed (estimate)
-The stitch decodes two 4K60 10-bit HEVC streams. NVDEC decoded one of them at about
-82 frames/s on the development laptop (video.md), and two share that decoder, so a
-60 fps panorama would take roughly 1.5 times the length of the half there, warping on the
-GPU. A 30 fps panorama halves the encode but not the decode.
+   **Built** (`openpitch.core.stitch.run`, a job). The panorama follows the left
+   camera's frames and frame rate; each is paired with the nearest right frame by the
+   sync. Both videos decode on threads of their own (NVDEC when it works), the encoder
+   runs on a third. HEVC yuv420p BT.709 limited range in MP4 (`hvc1`), NVENC or x265
+   with recode's "normal" quality and 5 s keyframes, timestamps starting at 0, the left
+   camera's audio for the same span by stream copy, and the provenance `stitch` step
+   (left camera as `source`, both cameras with the sync as `inputs`, the geometry; see
+   [video.md](video.md), "Provenance"). The video is encoded in 30 s parts that are
+   renamed into place when complete, so a cancelled run continues; they are joined at
+   the end. `--still` writes one frame as an image, `--start`/`--duration` a stretch.
+   Cameras recording different sizes work (the left one at 1080p30 and the right at
+   4K60: a 30 fps panorama at the finer resolution), with a warning.
+
+## Speed
+Measured on the development laptop (RTX 3080 laptop GPU, 16 threads), 4:3 4K60 10-bit
+HEVC from both cameras, 4892x1926 panorama, NVENC:
+
+| stage, alone | frames/s |
+|---|---|
+| decode both cameras (NVDEC, RGB on the CPU) | 44 pairs |
+| warp + blend, OpenCV `remap` (CPU) | 52 (36 with the YUV conversion) |
+| warp + blend, torch `grid_sample` (GPU, YUV on the GPU) | 49 (42 with the upload/download) |
+| NVENC HEVC encode | 48 |
+
+The whole job, with decoding, warping and encoding on separate threads: 28.5 frames/s
+with torch (30 s of a training in 63 s, plus about 20 s of setup: sync 11 s, frame
+index, geometry 4 s), 18.8 frames/s with OpenCV, where the remap competes with the
+decoders' RGB conversion for the CPU. At half size (2446x964) 33 and 31 frames/s:
+decoding is the limit. A half of 30 minutes at 60 fps takes about an hour with torch.
+The 1080p30 + 4K60 pair runs at 17 frames/s: the right camera's frames are all decoded
+and every other one is dropped.
+
+The bottleneck is decoding to RGB on the CPU (two 4K frames per panorama frame).
+Faster would be to keep the frames on the GPU from NVDEC to the warp. A 30 fps panorama
+from 60 fps cameras would still decode every frame (P-frames need their references) but
+convert only half of them to RGB, warp and encode half.
+
+Size: about 22 Mb/s at full size with NVENC "normal", 165 MB per minute (a training
+with little motion; a match will be more). About 5 GB per 30 minute half.
 
 ## Studio, sharing and analysis
 - Studio opens the panorama like any other video ([studio.md](studio.md)). Its proxy
@@ -107,15 +212,25 @@ GPU. A 30 fps panorama halves the encode but not the decode.
 ## Open
 - Whether audio sync works in a real match (wind, distance to the action, a whole half).
   So far it has only been measured on a training with the action near the cameras.
-- Where the sync result is stored: `openpitch sync` writes nothing; the stitch job will
-  keep it with the panorama's geometry and lineage. Sync across a camera's split files
-  (step 1) is not done yet: one file of each camera is synchronized at a time.
+- Joining a camera's split files (step 1): the stitch takes one file of each camera at
+  a time, and a half split at 16 GiB needs one run per pair of files, which the cameras
+  do not split at the same moment. The sync is stored in `<output>.stitch.json` and in
+  the lineage.
 - The by-hand shift in Studio for when the audio fails.
-- How visible the seam is with players near the camera, and whether a fixed seam is
-  good enough.
+- Automatic levelling: `--tilt`/`--roll` are by hand. Candidates: vertical lines
+  (goal posts, floodlight masts, fence posts) made vertical, or the gravity vector of the
+  DJI IMU in the `CAM meta` track ([video.md](video.md), "Footage facts").
+- Setting the crop band (and the levelling) in Studio, like the pitch area.
+- A seam that moves around people near the cameras, if the fixed one shows too much in
+  matches (a doubled leg at 5 to 10 m on the training).
+- Exposure that changes during a recording (automatic exposure): the gains are measured
+  once per run.
 - How much the bracket moves in wind. Both cameras sway together, so the panorama is
   corrected as one camera ([pipeline.md](pipeline.md), "Camera sway").
-- 60 or 30 frames/s for the panorama.
+- 60 or 30 frames/s for the panorama: 30 fps would halve the warp and the encode, but
+  not the decoding.
+- Decoding to the GPU without a round trip through system memory, which is the
+  bottleneck.
 
 ## Test recording
 To check the steps above, a few minutes from the rig with stabilization off, manual

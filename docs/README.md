@@ -1,6 +1,7 @@
 # OpenPitch documentation
 
 - [guide/](guide/): for users. [studio.md](guide/studio.md): using Studio.
+  [stitch.md](guide/stitch.md): stitching the two-camera rig into one panorama.
 - [decisions/](decisions/): decision records for hard-to-reverse choices. These are never
   rewritten. A change is a new record that supersedes the old one.
 - [design/](design/): living design docs, edited in place as the design evolves.
