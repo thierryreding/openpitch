@@ -319,35 +319,22 @@ def audio_blocks(path, progress=None, cancel=None) -> Iterator[tuple[float, np.n
     """``(t0, samples)`` blocks of the first audio track, mono at ``RATE``; ``t0`` is the
     stream time (s) of the first sample. Consecutive blocks overlap by one frame length
     minus a hop, so no frame is lost on the seams."""
-    import av
+    from openpitch.core.audio import mono_audio
 
-    with av.open(str(path)) as container:
-        if not container.streams.audio:
-            raise ValueError(f"{path} has no audio track")
-        stream = container.streams.audio[0]
-        total = float(stream.duration * stream.time_base) if stream.duration else None
-        resampler = av.AudioResampler(format="flt", layout="mono", rate=RATE)
-        buffer = np.zeros(0, np.float32)
-        t0: float | None = None
-        block = int(BLOCK_SECONDS * RATE)
-        for frame in container.decode(stream):
-            if cancel is not None:
-                cancel.check()
-            if t0 is None:
-                t0 = float((frame.pts or 0) * stream.time_base)
-            for out in resampler.resample(frame):
-                buffer = np.concatenate([buffer, out.to_ndarray().reshape(-1)])
-            if len(buffer) >= block + N_FFT:
-                usable = (len(buffer) - N_FFT) // HOP * HOP
-                yield t0, buffer[: usable + N_FFT - HOP]
-                buffer = buffer[usable:]
-                t0 += usable / RATE
-                if progress is not None and total:
-                    progress(min(0.999, t0 / total))
-        for out in resampler.resample(None):
-            buffer = np.concatenate([buffer, out.to_ndarray().reshape(-1)])
-        if t0 is not None and len(buffer) >= N_FFT:
-            yield t0, buffer
+    buffer = np.zeros(0, np.float32)
+    t0: float | None = None
+    block = int(BLOCK_SECONDS * RATE)
+    for start, samples in mono_audio(path, RATE, progress, cancel):
+        if t0 is None:
+            t0 = start
+        buffer = np.concatenate([buffer, samples])
+        if len(buffer) >= block + N_FFT:
+            usable = (len(buffer) - N_FFT) // HOP * HOP
+            yield t0, buffer[: usable + N_FFT - HOP]
+            buffer = buffer[usable:]
+            t0 += usable / RATE
+    if t0 is not None and len(buffer) >= N_FFT:
+        yield t0, buffer
 
 
 def whistles_in_video(
@@ -360,6 +347,7 @@ def whistles_in_video(
     """The whistles of a video's audio track (a job, see ``openpitch.core.jobs``)."""
     import av
 
+    from openpitch.core.audio import parse_creation_time
     from openpitch.core.jobs import checked_progress
 
     spec = spec or WhistleSpec()
@@ -373,7 +361,7 @@ def whistles_in_video(
             duration = float(audio.duration * audio.time_base)
         elif container.duration:
             duration = container.duration / 1_000_000
-        created = _creation_time(container.metadata.get("creation_time"))
+        created = parse_creation_time(container.metadata.get("creation_time"))
         time_base = str(video.time_base) if video is not None else "1/1000"
         start_pts = int(video.start_time or 0) if video is not None else 0
     parts = [frame_features(s, t0, spec) for t0, s in audio_blocks(path, report, cancel)]
@@ -387,15 +375,6 @@ def whistles_in_video(
         start_pts=start_pts,
         whistles=whistles,
     )
-
-
-def _creation_time(value: str | None) -> _dt.datetime | None:
-    if not value:
-        return None
-    try:
-        return _dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        return None
 
 
 STAGE = "whistles"
