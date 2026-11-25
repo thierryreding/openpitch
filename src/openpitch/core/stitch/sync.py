@@ -1,0 +1,406 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Synchronize the two cameras of a recording by their audio (docs/design/panorama.md,
+step 2).
+
+Both cameras hear the same whistles, shouts and kicks from 10 cm apart. They start at
+different moments and their clocks run at slightly different rates, so the relation
+between their stream times is a straight line, found in two stages:
+
+1. **Coarse.** The log energy of each track in 10 ms hops, with its slow changes (1 s)
+   taken out, cross-correlated over a range of lags: the creation-time difference
+   plus or minus a margin (the tag has whole seconds and the cameras are started by
+   hand), or every lag with enough overlap when a creation time is missing. That finds
+   the offset to a hop or so, however far apart the cameras were started.
+2. **Fine.** Windows of the left track (10 s, spread over the overlap) are each
+   searched for in the right track, within a second around the coarse offset, by
+   GCC-PHAT: the cross-power spectrum normalized by its magnitude (so every frequency
+   counts the same and the correlation peak is sharp), its inverse FFT, the argmax
+   refined between samples by a parabola. A window's score is the peak over the
+   standard deviation of the correlation; noise alone scores about 5, windows with a
+   common sound tens to over a hundred. A straight line through the windows that
+   score well (a robust fit: outliers by residual are dropped) gives offset and drift.
+
+**Convention.** ``offset(t) = offset + drift * t`` (``drift`` = ``drift_ppm * 1e-6``),
+with ``t`` in seconds of the left camera's stream timeline: a sound heard at left time
+``t`` is heard at right time ``t - offset(t)``. ``offset > 0``: the right camera
+started later than the left one (its stream time is behind). ``drift > 0``: the right
+camera's clock runs slower than the left one's, so the offset grows.
+
+Stream times are the files' own (seconds of the stream timeline, the same timeline as
+the video pts). ``nearest_frames`` maps the left camera's frames to the right one's.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+from typing import TYPE_CHECKING
+
+import numpy as np
+from pydantic import BaseModel, ConfigDict
+
+if TYPE_CHECKING:
+    from openpitch.core.video.index import FrameIndex
+
+
+class SyncError(ValueError):
+    """The two tracks could not be synchronized (no common sound, too little overlap)."""
+
+
+class SyncSpec(BaseModel):
+    """Audio sync settings."""
+
+    model_config = ConfigDict(frozen=True)
+
+    #: Analysis sample rate (Hz).
+    rate: int = 16000
+    #: Coarse stage: envelope hop and the slow changes removed from it (s).
+    hop: float = 0.01
+    smooth: float = 1.0
+    #: Lags searched around the creation-time difference (s).
+    margin: float = 120.0
+    #: Shortest overlap a coarse lag may leave (s); less if a track is shorter.
+    min_overlap: float = 30.0
+    #: Fine stage: window length, spacing (s) and the least number of windows.
+    window: float = 10.0
+    step: float = 30.0
+    min_count: int = 10
+    #: Search around the coarse offset (s); it must hold the drift over the overlap.
+    search: float = 1.0
+    #: Frequencies used by GCC-PHAT (Hz): wind and hum below are left out.
+    band: tuple[float, float] = (100.0, 7000.0)
+    #: A window takes part in the fit from this score (peak / std of the correlation).
+    min_score: float = 8.0
+    #: Largest residual of a window kept in the fit (ms).
+    max_residual: float = 2.0
+    #: Fewer windows than this in the fit: no sync (``SyncError``).
+    min_windows: int = 3
+    #: The result is confident with at least this fraction of the windows in the fit.
+    confident_fraction: float = 0.25
+
+
+class SyncWindow(BaseModel):
+    """One fine-stage window."""
+
+    #: Centre of the window, left stream seconds.
+    time: float
+    #: Measured offset there (s), and the score of the correlation peak.
+    offset: float
+    score: float
+    #: Whether it is in the line fit.
+    used: bool = False
+
+
+class SyncResult(BaseModel):
+    """How the right camera's stream time relates to the left one's (see the module
+    docstring for the convention)."""
+
+    #: Offset at left time 0 (s): > 0, the right camera started later.
+    offset: float
+    #: Drift of the offset (ppm of left time): > 0, the right camera's clock is slower.
+    drift_ppm: float
+    #: Standard deviation of the fit's residuals (ms).
+    residual_ms: float
+    windows_used: int
+    windows_total: int
+    #: Left stream seconds both tracks cover.
+    overlap: tuple[float, float]
+    #: Coarse stage: the offset it found, its score, and the offset expected from the
+    #: creation times (None without them).
+    coarse_offset: float
+    coarse_score: float
+    expected_offset: float | None = None
+    #: Enough windows agree (``SyncSpec.confident_fraction``).
+    confident: bool
+    method: str = "audio: envelope correlation, then GCC-PHAT windows and a line fit"
+    left: str | None = None
+    right: str | None = None
+    windows: list[SyncWindow] = []
+
+    @property
+    def drift(self) -> float:
+        return self.drift_ppm * 1e-6
+
+    def offset_at(self, left_time: float) -> float:
+        return self.offset + self.drift * left_time
+
+    def right_time(self, left_time):
+        """Right stream time (s) of left stream time ``left_time`` (scalar or array)."""
+        return np.asarray(left_time) * (1 - self.drift) - self.offset
+
+    def left_time(self, right_time):
+        """Left stream time (s) of right stream time ``right_time`` (scalar or array)."""
+        return (np.asarray(right_time) + self.offset) / (1 - self.drift)
+
+
+# -- coarse: energy envelopes --------------------------------------------------------------
+
+
+def envelope(samples: np.ndarray, rate: int, hop: float, smooth: float) -> np.ndarray:
+    """Log energy per ``hop`` seconds, minus its moving average over ``smooth`` seconds
+    (so loudness changes of minutes and the cameras' gains do not count)."""
+    n = int(round(hop * rate))
+    count = len(samples) // n
+    if count == 0:
+        return np.zeros(0)
+    x = np.asarray(samples[: count * n], np.float64).reshape(count, n)
+    power = np.mean(x * x, axis=1)
+    floor = max(float(np.median(power)) * 1e-3, 1e-12)  # digital silence: -30 dB
+    env = np.log(np.maximum(power, floor))
+    k = max(1, int(round(smooth / hop)))
+    c = np.concatenate([[0.0], np.cumsum(env)])
+    lo = np.clip(np.arange(count) - k // 2, 0, count)
+    hi = np.clip(np.arange(count) + k - k // 2, 0, count)
+    return env - (c[hi] - c[lo]) / (hi - lo)
+
+
+def coarse_lag(
+    a: np.ndarray, b: np.ndarray, lags: tuple[int, int], min_overlap: int
+) -> tuple[int, float]:
+    """The lag ``L`` in ``[lags[0], lags[1]]`` (``a[i]`` matches ``b[i - L]``) with the
+    highest normalized correlation over the overlap, and its score (peak over the
+    standard deviation of the correlation over the lags)."""
+    na, nb = len(a), len(b)
+    lo_lag = max(lags[0], -(nb - min_overlap))
+    hi_lag = min(lags[1], na - min_overlap)
+    if na == 0 or nb == 0 or hi_lag < lo_lag:
+        raise SyncError("the tracks do not overlap enough for the lags searched")
+    n = 1 << int(math.ceil(math.log2(na + nb)))
+    full = np.fft.irfft(np.fft.rfft(a, n) * np.conj(np.fft.rfft(b, n)), n)
+    lag = np.arange(lo_lag, hi_lag + 1)
+    corr = full[lag % n]
+    # Normalize by the energies of the overlapping parts.
+    ca = np.concatenate([[0.0], np.cumsum(a * a)])
+    cb = np.concatenate([[0.0], np.cumsum(b * b)])
+    i0 = np.maximum(0, lag)
+    i1 = np.minimum(na, nb + lag)
+    energy = (ca[i1] - ca[i0]) * (cb[i1 - lag] - cb[i0 - lag])
+    corr = corr / np.sqrt(np.maximum(energy, 1e-12))
+    k = int(np.argmax(corr))
+    std = float(np.std(corr))
+    score = float((corr[k] - np.median(corr)) / std) if std > 0 else 0.0
+    return int(lag[k]), score
+
+
+# -- fine: GCC-PHAT ------------------------------------------------------------------------
+
+
+def gcc_phat(
+    window: np.ndarray,
+    segment: np.ndarray,
+    rate: int | None = None,
+    band: tuple[float, float] | None = None,
+) -> tuple[float, float]:
+    """Where ``window`` best matches in ``segment``: the position ``m`` (samples, refined
+    between samples) such that ``window[n]`` matches ``segment[m + n]``, with ``0 <= m
+    <= len(segment) - len(window)``, and the score of the peak (over the standard
+    deviation of the correlation there). ``band`` (Hz, with ``rate``) limits the
+    frequencies used."""
+    w, s = len(window), len(segment)
+    if w == 0 or s < w:
+        raise ValueError("the segment must be at least as long as the window")
+    n = 1 << int(math.ceil(math.log2(w + s)))
+    spec = np.conj(np.fft.rfft(window, n)) * np.fft.rfft(segment, n)
+    spec /= np.abs(spec) + 1e-12 * float(np.abs(spec).max() or 1.0)
+    if band is not None and rate is not None:
+        f = np.fft.rfftfreq(n, 1 / rate)
+        spec[(f < band[0]) | (f > band[1])] = 0
+    r = np.fft.irfft(spec, n)[: s - w + 1]
+    k = int(np.argmax(r))
+    std = float(np.std(r))
+    score = float(r[k] / std) if std > 0 else 0.0
+    shift = 0.0
+    if 0 < k < len(r) - 1:
+        ym, y0, yp = r[k - 1], r[k], r[k + 1]
+        denom = ym - 2 * y0 + yp
+        if denom < 0:
+            shift = float(np.clip(0.5 * (ym - yp) / denom, -0.5, 0.5))
+    return k + shift, score
+
+
+def fit_line(times: np.ndarray, offsets: np.ndarray, max_residual: float) -> np.ndarray:
+    """Which of the points are on the robust line through them: Theil-Sen first (the
+    median of the pairwise slopes), then least squares on the points within
+    ``max_residual`` (s) and well within the spread of the residuals."""
+    t, y = np.asarray(times, float), np.asarray(offsets, float)
+    if len(t) < 2:
+        return np.ones(len(t), bool)
+    i, j = np.triu_indices(len(t), 1)
+    dt = t[j] - t[i]
+    ok = dt != 0
+    slope = float(np.median((y[j] - y[i])[ok] / dt[ok])) if ok.any() else 0.0
+    intercept = float(np.median(y - slope * t))
+    keep = np.ones(len(t), bool)
+    for _ in range(3):
+        res = y - (intercept + slope * t)
+        mad = float(np.median(np.abs(res[keep] - np.median(res[keep])))) * 1.4826
+        keep = np.abs(res) <= min(max_residual, max(5 * mad, 2.5e-4))
+        if keep.sum() < 2:
+            break
+        slope, intercept = np.polyfit(t[keep], y[keep], 1)
+    return keep
+
+
+# -- both stages ---------------------------------------------------------------------------
+
+
+def sync_samples(
+    left: np.ndarray,
+    right: np.ndarray,
+    spec: SyncSpec | None = None,
+    *,
+    left_t0: float = 0.0,
+    right_t0: float = 0.0,
+    expected: float | None = None,
+    progress=None,
+) -> SyncResult:
+    """Synchronize two mono tracks at ``spec.rate`` whose first samples are at stream
+    times ``left_t0`` and ``right_t0``. ``expected``: the offset the creation times
+    suggest (the coarse stage searches ``spec.margin`` around it), or None to search
+    every lag. Raises ``SyncError`` when too few windows agree."""
+    spec = spec or SyncSpec()
+    rate = spec.rate
+    left = np.asarray(left, np.float32)
+    right = np.asarray(right, np.float32)
+    left_end = left_t0 + len(left) / rate
+    right_end = right_t0 + len(right) / rate
+
+    # Coarse: offset = left_t0 - right_t0 + lag * hop.
+    hop_n = int(round(spec.hop * rate))
+    hop = hop_n / rate
+    env_a = envelope(left, rate, hop, spec.smooth)
+    env_b = envelope(right, rate, hop, spec.smooth)
+    base = left_t0 - right_t0
+    if expected is None:
+        lags = (-len(env_b), len(env_a))
+    else:
+        lags = (
+            int(math.floor((expected - spec.margin - base) / hop)),
+            int(math.ceil((expected + spec.margin - base) / hop)),
+        )
+    shorter = min(len(env_a), len(env_b))
+    min_overlap = min(int(spec.min_overlap / hop), shorter // 2)
+    lag, coarse_score = coarse_lag(env_a, env_b, lags, max(1, min_overlap))
+    coarse = base + lag * hop
+
+    # Fine: windows of the left track whose search range lies in the right track.
+    w = int(round(spec.window * rate))
+    s = int(round(spec.search * rate))
+    first = max(left_t0, right_t0 + coarse + spec.search)
+    last = min(left_end - spec.window, right_end + coarse - spec.window - spec.search)
+    overlap = (max(left_t0, right_t0 + coarse), min(left_end, right_end + coarse))
+    if last < first:
+        raise SyncError(
+            f"the tracks overlap too little for a {spec.window:g} s window"
+            f" (coarse offset {coarse:.2f} s)"
+        )
+    count = max(int((last - first) // spec.step) + 1, spec.min_count)
+    starts = np.linspace(first, last, count) if count > 1 else np.array([first])
+    windows: list[SyncWindow] = []
+    for k, start in enumerate(starts):
+        ia = int(round((start - left_t0) * rate))
+        jb = int(round((start - coarse - right_t0) * rate)) - s
+        ia = min(max(ia, 0), len(left) - w)
+        jb = min(max(jb, 0), len(right) - w - 2 * s)
+        m, score = gcc_phat(left[ia : ia + w], right[jb : jb + w + 2 * s], rate, spec.band)
+        t_a = left_t0 + ia / rate
+        t_b = right_t0 + (jb + m) / rate
+        windows.append(SyncWindow(time=t_a + spec.window / 2, offset=t_a - t_b, score=score))
+        if progress is not None:
+            progress((k + 1) / len(starts))
+
+    good = [i for i, win in enumerate(windows) if win.score >= spec.min_score]
+    times = np.array([windows[i].time for i in good])
+    offsets = np.array([windows[i].offset for i in good])
+    keep = fit_line(times, offsets, spec.max_residual / 1000) if good else np.zeros(0, bool)
+    used = [i for i, k in zip(good, keep, strict=True) if k]
+    if len(used) < spec.min_windows:
+        raise SyncError(
+            f"no common sound: {len(used)} of {len(windows)} windows agree"
+            f" (coarse offset {coarse:.2f} s, score {coarse_score:.1f})"
+        )
+    for i in used:
+        windows[i].used = True
+    t_used = np.array([windows[i].time for i in used])
+    y_used = np.array([windows[i].offset for i in used])
+    if np.ptp(t_used) > 0:
+        slope, intercept = np.polyfit(t_used, y_used, 1)
+    else:
+        slope, intercept = 0.0, float(np.mean(y_used))
+    residual = y_used - (intercept + slope * t_used)
+    confident = len(used) >= max(spec.min_windows, spec.confident_fraction * len(windows))
+    return SyncResult(
+        offset=float(intercept),
+        drift_ppm=float(slope * 1e6),
+        residual_ms=float(np.std(residual) * 1000),
+        windows_used=len(used),
+        windows_total=len(windows),
+        overlap=(float(overlap[0]), float(overlap[1])),
+        coarse_offset=float(coarse),
+        coarse_score=coarse_score,
+        expected_offset=expected,
+        confident=bool(confident),
+        windows=windows,
+    )
+
+
+def sync_videos(
+    left: str | os.PathLike[str],
+    right: str | os.PathLike[str],
+    spec: SyncSpec | None = None,
+    *,
+    progress=None,
+    cancel=None,
+) -> SyncResult:
+    """Synchronize two videos of one scene by their first audio tracks (a job, see
+    ``openpitch.core.jobs``). The creation times, when both files have one, narrow the
+    coarse search. Raises ``SyncError`` (a ``ValueError``) when it fails."""
+    from openpitch.core.audio import creation_time, decode_mono
+    from openpitch.core.jobs import checked_progress
+
+    spec = spec or SyncSpec()
+    report = checked_progress(progress, cancel)
+    report(0.0)
+    created = creation_time(left), creation_time(right)
+    expected = None
+    if created[0] is not None and created[1] is not None:
+        try:
+            expected = (created[1] - created[0]).total_seconds()
+        except TypeError:  # one with a time zone, one without
+            expected = None
+    t0a, a = decode_mono(left, spec.rate, lambda f: report(0.45 * f), cancel)
+    t0b, b = decode_mono(right, spec.rate, lambda f: report(0.45 + 0.45 * f), cancel)
+    result = sync_samples(
+        a,
+        b,
+        spec,
+        left_t0=t0a,
+        right_t0=t0b,
+        expected=expected,
+        progress=lambda f: report(0.9 + 0.1 * f),
+    )
+    report(1.0)
+    return result.model_copy(update={"left": str(left), "right": str(right)})
+
+
+def nearest_frames(
+    result: SyncResult,
+    left: FrameIndex,
+    right: FrameIndex,
+    frames: np.ndarray | None = None,
+) -> np.ndarray:
+    """For each frame of the left video (``frames``, default all), the nearest frame of
+    the right one by the sync (by pts, in each video's own time base), or -1 where the
+    time falls outside the right video (before its first frame by more than half a
+    frame interval, or after its end)."""
+    idx = np.arange(len(left)) if frames is None else np.asarray(frames, np.int64)
+    t_left = left.pts[idx].astype(np.float64) * float(left.time_base)
+    target = result.right_time(t_left) / float(right.time_base)  # right pts, fractional
+    pts = right.pts.astype(np.float64)
+    best = np.zeros(len(idx), np.int64)
+    if len(pts) > 1:
+        i = np.clip(np.searchsorted(pts, target), 1, len(pts) - 1)
+        before = np.abs(target - pts[i - 1]) <= np.abs(pts[i] - target)
+        best = np.where(before, i - 1, i).astype(np.int64)
+    outside = (target < pts[0] - right.frame_interval / 2) | (target >= right.end_pts)
+    return np.where(outside, -1, best)
