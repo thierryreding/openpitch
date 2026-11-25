@@ -1,6 +1,6 @@
 # 0015: Split recordings are joined into one file
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-11-25
 
 ## Context
