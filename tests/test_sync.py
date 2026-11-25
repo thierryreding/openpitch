@@ -190,14 +190,27 @@ def pair(tmp_path_factory):
     left = _video_with_audio(d / "left.mp4", scene[: 60 * RATE], "2026-01-01T10:00:00Z")
     right_track = camera(scene, 3.25, 20.0, 11)[: 60 * RATE]
     right = _video_with_audio(d / "right.mp4", right_track, "2026-01-01T10:00:03Z", fps=15)
+    _ended(left, 0.0)
+    _ended(right, 3.3)  # the file times are finer than the creation times
     return left, right
+
+
+def _ended(path, started: float) -> None:
+    """Set the modification time as a camera does: when the recording ended."""
+    import os
+
+    with av.open(str(path)) as c:
+        duration = c.duration / 1e6
+    t = 1_767_261_600 + started + duration  # 2026-01-01T10:00:00Z
+    os.utime(path, (t, t))
 
 
 def test_sync_videos(pair):
     left, right = pair
     seen = []
     r = sync_videos(left, right, progress=seen.append)
-    assert r.expected_offset == 3.0
+    assert abs(r.expected_offset - 3.3) < 0.01 and r.expected_from == "file times"
+    assert r.searched == "narrow"
     assert abs(r.offset - 3.25) < 0.5e-3  # both files have the same encoder delay
     assert abs(r.drift_ppm - 20) < 10  # a minute is short for drift
     assert r.confident and r.left == str(left)
@@ -240,3 +253,36 @@ def test_sync_cli_without_common_sound(tmp_path, pair):
     out = CliRunner().invoke(main, ["sync", str(pair[0]), str(other)])
     assert out.exit_code != 0
     assert "no sync" in out.output and "no common sound" in out.output
+
+
+def test_estimate_offset():
+    import datetime as dt
+
+    from openpitch.core.stitch.sync import estimate_offset
+
+    t = dt.datetime(2026, 1, 1, 10, tzinfo=dt.UTC)
+    created = (t, t + dt.timedelta(seconds=83))
+    # File times agree with the creation times: the finer file times win.
+    e = estimate_offset(created, (1000.0, 1050.0), (300.0, 268.42))
+    assert e.source == "file times" and abs(e.offset - 81.58) < 1e-9
+    assert e.from_creation == 83.0
+    # A copy reset one modification time: the creation times win.
+    e = estimate_offset(created, (1000.0, 9000.0), (300.0, 268.42))
+    assert e.source == "creation times" and e.offset == 83.0
+    # No creation times: the file times alone.
+    e = estimate_offset((None, None), (1000.0, 1050.0), (300.0, 268.42))
+    assert e.source == "file times"
+    e = estimate_offset((t, None), (None, 1050.0), (None, 268.42))
+    assert e.offset is None and e.source is None
+
+
+def test_a_wrong_estimate_falls_back_to_every_lag(pair, tmp_path):
+    left, _ = pair
+    scene = world(64.0, 10)
+    right_track = camera(scene, 3.25, 20.0, 11)[: 60 * RATE]
+    # The right camera's clock was a minute off, in the tag and the file time alike.
+    right = _video_with_audio(tmp_path / "right.mp4", right_track, "2026-01-01T10:01:03Z")
+    _ended(right, 63.0)
+    r = sync_videos(left, right)
+    assert r.expected_from == "file times" and abs(r.expected_offset - 63.0) < 0.01
+    assert r.searched == "every lag" and abs(r.offset - 3.25) < 0.5e-3

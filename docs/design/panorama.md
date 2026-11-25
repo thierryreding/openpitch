@@ -31,9 +31,13 @@ hand, the same on both cameras, so that the two pictures match at the seam.
    **Built: `openpitch sync LEFT RIGHT [--json]`** (`openpitch.core.stitch.sync`, a
    job). Both audio tracks are decoded to mono at 16 kHz. A coarse stage
    cross-correlates their log energy in 10 ms hops (slow changes over 1 s removed) over
-   the lags within 2 minutes of the creation-time difference (the tag has whole seconds,
-   and the cameras are started by hand), or over every lag with at least 30 s of overlap
-   when a creation time is missing. A fine stage searches 10 s windows of the left track
+   the lags within 10 s of the offset the files' own times suggest, or over every lag
+   with at least 30 s of overlap without them or when the narrow search finds no sync.
+   The estimate is the difference of the modification times minus the durations (the
+   cameras write a file when the recording stops), when it agrees within 3 s with the
+   creation times (whole seconds); else the creation times, since some copies reset
+   modification times. The command prints the estimate next to the result, so a camera
+   clock that is off shows. A fine stage searches 10 s windows of the left track
    (every 30 s, at least 10) within ±1 s of the coarse offset in the right track by
    GCC-PHAT (the cross-power spectrum normalized by its magnitude, 100 Hz to 7 kHz,
    argmax refined by a parabola). A window's score is the peak over the standard
@@ -59,8 +63,9 @@ hand, the same on both cameras, so that the two pictures match at the seam.
    | 4.9 min, camera B at 1080p30 | −45.163 s | −3.4 ppm | 0.11 ms | 10 of 10 |
    | 1 min | −31.466 s | −1.3 ppm | 0.04 ms | 10 of 10 |
 
-   The creation times were 0, 83, −45 and −31 s apart; the coarse stage found the same
-   offsets without them. The drift is the same few ppm in every part (about 2 ms over
+   The creation times were 0, 83, −45 and −31 s apart, the file times within 0.2 to
+   0.6 s of the audio's offsets (five pairs); the narrow search found every pair, and
+   the search over every lag found the same offsets without them. The drift is the same few ppm in every part (about 2 ms over
    10 minutes, a tenth of a frame at 60 fps), and the residuals are a hundredth of a
    frame. A by-hand prototype of the same method agreed within 0.1 ms and 0.2 ppm.
 3. **Geometry, once per rig setup.** The rig is rigid, so the warp is computed once and

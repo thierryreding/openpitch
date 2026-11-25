@@ -52,7 +52,13 @@ def sync_cmd(left: Path, right: Path, as_json: bool) -> None:
     click.echo(f"residual: {r.residual_ms:.3f} ms")
     click.echo(f"windows used: {r.windows_used} of {r.windows_total}")
     if r.expected_offset is not None:
-        click.echo(f"creation times: {r.expected_offset:+.0f} s apart")
+        click.echo(
+            f"expected from the {r.expected_from}: {r.expected_offset:+.2f} s"
+            f" (audio: {r.offset - r.expected_offset:+.2f} s from that;"
+            f" searched {r.searched})"
+        )
+    else:
+        click.echo("no start times in the files: searched every lag")
     if r.confident:
         click.echo("verdict: in sync, the windows agree")
     else:

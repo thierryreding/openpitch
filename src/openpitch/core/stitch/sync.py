@@ -7,10 +7,12 @@ different moments and their clocks run at slightly different rates, so the relat
 between their stream times is a straight line, found in two stages:
 
 1. **Coarse.** The log energy of each track in 10 ms hops, with its slow changes (1 s)
-   taken out, cross-correlated over a range of lags: the creation-time difference
-   plus or minus a margin (the tag has whole seconds and the cameras are started by
-   hand), or every lag with enough overlap when a creation time is missing. That finds
-   the offset to a hop or so, however far apart the cameras were started.
+   taken out, cross-correlated over a range of lags: a few seconds around the offset
+   the files' own times suggest (``estimate_offset``: the creation times, whole
+   seconds, and the modification times minus the durations, which the cameras write
+   at the end of a recording), or every lag with enough overlap without them. When the
+   narrow search finds no sync, every lag is searched. That finds the offset to a hop
+   or so, however far apart the cameras were started.
 2. **Fine.** Windows of the left track (10 s, spread over the overlap) are each
    searched for in the right track, within a second around the coarse offset, by
    GCC-PHAT: the cross-power spectrum normalized by its magnitude (so every frequency
@@ -32,6 +34,7 @@ the video pts). ``nearest_frames`` maps the left camera's frames to the right on
 
 from __future__ import annotations
 
+import datetime as _dt
 import math
 import os
 from typing import TYPE_CHECKING
@@ -57,8 +60,9 @@ class SyncSpec(BaseModel):
     #: Coarse stage: envelope hop and the slow changes removed from it (s).
     hop: float = 0.01
     smooth: float = 1.0
-    #: Lags searched around the creation-time difference (s).
-    margin: float = 120.0
+    #: Lags searched around the offset the files' times suggest (s); every lag is
+    #: searched when that finds no sync.
+    margin: float = 10.0
     #: Shortest overlap a coarse lag may leave (s); less if a track is shorter.
     min_overlap: float = 30.0
     #: Fine stage: window length, spacing (s) and the least number of windows.
@@ -105,11 +109,14 @@ class SyncResult(BaseModel):
     windows_total: int
     #: Left stream seconds both tracks cover.
     overlap: tuple[float, float]
-    #: Coarse stage: the offset it found, its score, and the offset expected from the
-    #: creation times (None without them).
+    #: Coarse stage: the offset it found, its score, the offset expected from the
+    #: files' times (None without them) and where that came from.
     coarse_offset: float
     coarse_score: float
     expected_offset: float | None = None
+    expected_from: str | None = None
+    #: "narrow" (around the expected offset) or "every lag".
+    searched: str = "every lag"
     #: Enough windows agree (``SyncSpec.confident_fraction``).
     confident: bool
     method: str = "audio: envelope correlation, then GCC-PHAT windows and a line fit"
@@ -339,9 +346,75 @@ def sync_samples(
         coarse_offset=float(coarse),
         coarse_score=coarse_score,
         expected_offset=expected,
+        searched="every lag" if expected is None else "narrow",
         confident=bool(confident),
         windows=windows,
     )
+
+
+class StartEstimate(BaseModel):
+    """The offset the files' own times suggest (same convention as ``SyncResult``)."""
+
+    offset: float | None
+    #: "file times" (modification time minus duration, agreeing with the creation
+    #: times when both have them), "creation times", or None.
+    source: str | None
+    from_creation: float | None = None
+    from_file_times: float | None = None
+
+
+#: Creation times (whole seconds) and file times agree within this (s).
+AGREE = 3.0
+
+
+def estimate_offset(
+    created: tuple[_dt.datetime | None, _dt.datetime | None],
+    ends: tuple[float | None, float | None],
+    durations: tuple[float | None, float | None],
+) -> StartEstimate:
+    """The start offset from the creation times (``created``) and from the modification
+    times (``ends``, POSIX seconds) minus the ``durations``. File times are finer (the
+    creation time has whole seconds) but are reset by some copies, so they are used
+    when they agree with the creation times or when there are no creation times."""
+    from_creation = None
+    if created[0] is not None and created[1] is not None:
+        try:
+            from_creation = (created[1] - created[0]).total_seconds()
+        except TypeError:  # one with a time zone, one without
+            from_creation = None
+    from_files = None
+    if None not in ends and None not in durations:
+        from_files = (ends[1] - durations[1]) - (ends[0] - durations[0])  # type: ignore[operator]
+    if from_files is not None and (
+        from_creation is None or abs(from_files - from_creation) <= AGREE
+    ):
+        return StartEstimate(
+            offset=from_files,
+            source="file times",
+            from_creation=from_creation,
+            from_file_times=from_files,
+        )
+    if from_creation is not None:
+        return StartEstimate(
+            offset=from_creation,
+            source="creation times",
+            from_creation=from_creation,
+            from_file_times=from_files,
+        )
+    return StartEstimate(offset=None, source=None, from_file_times=from_files)
+
+
+def _file_times(path) -> tuple[float | None, float | None]:
+    """Modification time (POSIX s) and duration (s) of a media file."""
+    import av
+
+    try:
+        end = os.stat(path).st_mtime
+        with av.open(str(path)) as container:
+            duration = container.duration / 1e6 if container.duration else None
+    except (OSError, av.error.FFmpegError):
+        return None, None
+    return end, duration
 
 
 def sync_videos(
@@ -353,34 +426,57 @@ def sync_videos(
     cancel=None,
 ) -> SyncResult:
     """Synchronize two videos of one scene by their first audio tracks (a job, see
-    ``openpitch.core.jobs``). The creation times, when both files have one, narrow the
-    coarse search. Raises ``SyncError`` (a ``ValueError``) when it fails."""
+    ``openpitch.core.jobs``). The files' times (``estimate_offset``) narrow the coarse
+    search; without them, or when that finds no sync, every lag is searched. Raises
+    ``SyncError`` (a ``ValueError``) when it fails."""
     from openpitch.core.audio import creation_time, decode_mono
     from openpitch.core.jobs import checked_progress
 
     spec = spec or SyncSpec()
     report = checked_progress(progress, cancel)
     report(0.0)
-    created = creation_time(left), creation_time(right)
-    expected = None
-    if created[0] is not None and created[1] is not None:
-        try:
-            expected = (created[1] - created[0]).total_seconds()
-        except TypeError:  # one with a time zone, one without
-            expected = None
+    (end_a, dur_a), (end_b, dur_b) = _file_times(left), _file_times(right)
+    estimate = estimate_offset(
+        (creation_time(left), creation_time(right)), (end_a, end_b), (dur_a, dur_b)
+    )
     t0a, a = decode_mono(left, spec.rate, lambda f: report(0.45 * f), cancel)
     t0b, b = decode_mono(right, spec.rate, lambda f: report(0.45 + 0.45 * f), cancel)
-    result = sync_samples(
-        a,
-        b,
-        spec,
-        left_t0=t0a,
-        right_t0=t0b,
-        expected=expected,
-        progress=lambda f: report(0.9 + 0.1 * f),
-    )
+
+    def run(expected: float | None) -> SyncResult:
+        return sync_samples(
+            a,
+            b,
+            spec,
+            left_t0=t0a,
+            right_t0=t0b,
+            expected=expected,
+            progress=lambda f: report(0.9 + 0.1 * f),
+        )
+
+    result: SyncResult | None = None
+    if estimate.offset is not None:
+        try:
+            result = run(estimate.offset)
+        except SyncError:
+            result = None
+        if result is not None and not result.confident:
+            try:
+                wide = run(None)
+            except SyncError:
+                wide = None
+            if wide is not None and wide.windows_used > result.windows_used:
+                result = wide
+    if result is None:
+        result = run(None)
     report(1.0)
-    return result.model_copy(update={"left": str(left), "right": str(right)})
+    return result.model_copy(
+        update={
+            "left": str(left),
+            "right": str(right),
+            "expected_offset": estimate.offset,
+            "expected_from": estimate.source,
+        }
+    )
 
 
 def nearest_frames(
