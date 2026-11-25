@@ -1,6 +1,6 @@
 # 0014: Every analysis is an OpenPitch tool, with no hosted service needed
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-11-25
 
 ## Context

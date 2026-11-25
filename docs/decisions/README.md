@@ -35,4 +35,4 @@ Template:
 | [0011](0011-annotations-file-location.md) | Where the annotations file lives | accepted |
 | [0012](0012-two-camera-recordings-become-one-panorama.md) | Two-camera recordings become one panorama video | accepted |
 | [0013](0013-labels-file-for-ground-truth.md) | Ground truth lives in a per-video labels file | accepted |
-| [0014](0014-every-analysis-is-an-openpitch-tool.md) | Every analysis is an OpenPitch tool, with no hosted service needed | proposed |
+| [0014](0014-every-analysis-is-an-openpitch-tool.md) | Every analysis is an OpenPitch tool, with no hosted service needed | accepted |
