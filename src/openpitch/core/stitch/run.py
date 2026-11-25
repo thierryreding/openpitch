@@ -106,6 +106,23 @@ class StitchFile(BaseModel):
         return cls.model_validate_json(Path(path).read_text(encoding="utf-8"))
 
 
+class StitchSources(BaseModel):
+    """The part of a stitch file that says which recordings it was made from and how
+    they are synchronized (Studio's second camera reads only this, so a stitch file of
+    another version still gives its sync)."""
+
+    kind: Literal["stitch"] = "stitch"
+    left: str
+    right: str
+    left_hash: str
+    right_hash: str
+    sync: SyncResult
+
+    @classmethod
+    def load(cls, path: str | os.PathLike[str]) -> StitchSources:
+        return cls.model_validate_json(Path(path).read_text(encoding="utf-8"))
+
+
 class StitchResult(BaseModel):
     output: str
     stitch_file: str

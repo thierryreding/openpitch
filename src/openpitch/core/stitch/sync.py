@@ -139,6 +139,47 @@ class SyncResult(BaseModel):
         """Left stream time (s) of right stream time ``right_time`` (scalar or array)."""
         return (np.asarray(right_time) + self.offset) / (1 - self.drift)
 
+    def shifted(self, seconds: float) -> SyncResult:
+        """The same sync with the offset changed by ``seconds`` (a shift by hand): > 0
+        shows the right camera earlier, as if it had started later."""
+        return self.model_copy(update={"offset": self.offset + seconds})
+
+    def swapped(self) -> SyncResult:
+        """The same sync seen from the right camera (it becomes the left one)."""
+        d = self.drift
+        offset = -self.offset / (1 - d)
+        lo, hi = (float(self.right_time(t)) for t in self.overlap)
+        return self.model_copy(
+            update={
+                "offset": offset,
+                "drift_ppm": (1 - 1 / (1 - d)) * 1e6,
+                "overlap": (lo, hi),
+                "coarse_offset": -self.coarse_offset,
+                "expected_offset": None if self.expected_offset is None else -self.expected_offset,
+                "left": self.right,
+                "right": self.left,
+                "windows": [],
+            }
+        )
+
+    @classmethod
+    def by_hand(cls, offset: float, left: str | None = None, right: str | None = None):
+        """A sync set by a person, without drift (when the audio has no common sound)."""
+        return cls(
+            offset=offset,
+            drift_ppm=0.0,
+            residual_ms=0.0,
+            windows_used=0,
+            windows_total=0,
+            overlap=(0.0, 0.0),
+            coarse_offset=offset,
+            coarse_score=0.0,
+            confident=False,
+            method="by hand",
+            left=left,
+            right=right,
+        )
+
 
 # -- coarse: energy envelopes --------------------------------------------------------------
 

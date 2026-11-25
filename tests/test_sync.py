@@ -212,3 +212,17 @@ def test_a_wrong_estimate_falls_back_to_every_lag(pair, tmp_path):
     r = sync_videos(left, right)
     assert r.expected_from == "file times" and abs(r.expected_offset - 63.0) < 0.01
     assert r.searched == "every lag" and abs(r.offset - 3.25) < 0.5e-3
+
+
+def test_shifted_swapped_and_by_hand():
+    r = _result(1.25, 40.0)
+    s = r.shifted(0.1)
+    assert s.offset == pytest.approx(1.35) and r.offset == 1.25
+    # Seen from the right camera, the mapping is the inverse one.
+    w = r.swapped()
+    for t in (0.0, 30.0, 59.0):
+        assert float(w.right_time(r.right_time(t))) == pytest.approx(t, abs=1e-9)
+    assert w.offset < 0 and w.drift_ppm == pytest.approx(-40.0, abs=0.01)
+    h = SyncResult.by_hand(-0.5)
+    assert h.method == "by hand" and not h.confident
+    assert float(h.right_time(10.0)) == pytest.approx(10.5)
