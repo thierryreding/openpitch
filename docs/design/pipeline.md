@@ -124,7 +124,21 @@ in the audio track and suggests the playing time: the first event suggestion of 
   for the referee's, with the detector settings and the referee pitch. It is bulk
   machine output, so it stays out of the annotations file (0005), and a new run
   replaces it. It is written always, not only with `--apply`: it is cheap and changes
-  no decision of a person.
+  no decision of a person. Studio draws it on the timeline, so a reviewer can jump
+  from whistle to whistle to find the real kick-off.
+- In Studio, Analysis > Suggest playing time from whistles does the same as a job
+  (`playing_time`): a dialog lists the files of the open video's camera in its folder
+  (`footage.match_files`: same serial, else same folder), a joined file in place of its
+  parts (by its lineage, [0015](../decisions/0015-split-recordings-are-joined-into-one-file.md)),
+  sorted by start, the open video and the others of the same day ticked. The open
+  video's suggestions are seeded through the annotations Studio holds, so they appear
+  at once and no second writer works on that file; the other videos' are seeded by
+  the job. On the match above (both halves joined, plus an 8 s clip between them) the
+  list was right as offered, and the job took about 45 s for 72 minutes of 4K footage
+  (43 GB, mostly reading the files). It found the same referee pitch (3650 Hz), both end whistles
+  and the second-half kick-off; the first-half start was again early, at a weak
+  whistle of the line-up, while the kick-off whistle (the loudest of the first ten
+  minutes, 43 dB) was 6 W presses further on.
 - Open: a learned whistle-versus-voice classifier (labels from these candidates), the
   kick-off from positions once the pitch is calibrated, and whistles marking stoppages
   as events.

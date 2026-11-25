@@ -48,6 +48,7 @@ Clips are always exported from the original, at full quality.
 | Shift+Left / Shift+Right | previous / next keyframe |
 | Ctrl+Left / Ctrl+Right | 10 s back / forward |
 | Home / End | start / end of the video |
+| W / Shift+W | next / previous referee whistle (once whistles were found) |
 | click or drag in the timeline | go there |
 | mouse wheel over the timeline | zoom in and out around the pointer |
 | Shift+wheel | scroll the timeline sideways |
@@ -92,24 +93,50 @@ rest out:
 Do the same for the second half if it is in the same video. P again turns playing
 time back into a clip. Nothing is cut: the video stays whole.
 
-The referee's whistles can suggest it for you. Give all files of the match, in order:
+The referee's whistles can suggest it for you:
+1. Open a video of the match and choose **Analysis > Suggest playing time from
+   whistles…**.
+2. The list shows the recordings of the same camera in the video's folder, by start
+   time, with their length. The open video and the others recorded that day are
+   ticked. Untick what is not part of the match (a warm-up clip, another game). A file
+   joined with `openpitch join` is listed instead of its parts.
+3. **Find whistles** runs in the background (Cancel is in the status bar), about a
+   minute for a whole match. When it is done, the status bar says which whistle it
+   took for the referee's, how many it found and how many halves it suggests.
+
+The suggestions appear at once, hatched on the timeline and marked "suggested" in the
+clip list; the other videos of the match get theirs when you open them. The whistles
+are drawn as small orange ticks under the timeline, the long ones at the end of a half
+taller. Hover over a tick to see its time and length, click it to go there. View >
+Show all whistle-like sounds also shows the sounds not taken for the referee's
+(shouts, other whistles), faint.
+
+Review each suggestion. The end of each half (the long whistles) is usually right;
+the kick-off may be a few minutes early, at a whistle during the line-up, so check it:
+- **W** jumps to the next referee whistle, **Shift+W** to the previous one. From the
+  suggested start, press W until you see the kick-off.
+- Select the suggestion and press **Shift+I** there (or drag its In on the timeline)
+  to move its start; **Shift+O** or dragging its Out moves the end. Adjusting a
+  suggestion confirms it.
+- **C** (Clips > Confirm suggestion) keeps the selected suggestions as they are, or all
+  of them if none is selected. Renaming confirms it too.
+- **Delete** rejects it: running the whistles again will not bring it back.
+
+Running it again (say, after an update) replaces only suggestions nobody has
+confirmed, adjusted or deleted, and replaces the whistles. They are saved next to the
+video as `game.mp4.whistles.jsonl` (or in OpenPitch's data folder if the video's
+folder cannot be written).
+
+The same from the command line, giving all files of the match in order:
 
 ```sh
 uv run openpitch whistles game-part1.mp4 game-part2.mp4 game-part3.mp4
 uv run openpitch whistles game-part1.mp4 game-part2.mp4 game-part3.mp4 --apply
 ```
 
-The first prints the whistles it took for the referee's and the suggested playing time;
-`--apply` saves it as suggestions, which Studio draws hatched on the timeline and
-marks "suggested" in the clip list. The end of each half (the long whistles) is usually
-right; the kick-off may be off by a few minutes, so check it:
-- **C** (Clips > Confirm suggestion) keeps the selected suggestions as they are, or all
-  of them if none is selected.
-- Moving an In or Out, or renaming, confirms it too.
-- **Delete** rejects it: running the whistles again will not bring it back.
-
-Running `--apply` again (say, after an update) replaces only suggestions nobody has
-confirmed, adjusted or deleted.
+The first prints the whistles it took for the referee's and the suggested playing time
+(and saves each video's whistles for the timeline); `--apply` also saves the playing
+time as suggestions.
 
 ## Two cameras side by side
 With the two-camera rig you can look at both recordings in sync before stitching them

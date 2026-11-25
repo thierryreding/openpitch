@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The timeline: time ruler, keyframes, clips and the playhead.
+"""The timeline: time ruler, keyframes, clips, whistles and the playhead.
 
 Positions are frames of the frame index; the x axis is time (seconds from the first
 frame), so variable frame rate footage is drawn true to time. Each clip is drawn twice:
@@ -9,6 +9,11 @@ the range as marked, and around it the keyframe-snapped range that the export co
 Mouse: click or drag to seek (``scrubbed``), clicking a clip also selects it. Dragging
 the edge of a clip's marked range moves its In or Out (``edgeDragged``). Wheel zooms
 around the pointer, Shift+wheel (or a horizontal wheel) pans.
+
+Whistles (the video's whistles file) are ticks in a lane of their own at the bottom:
+the referee's in orange, the long ones (ends of halves) taller, other whistle-like
+sounds faint and only with ``show_all_whistles``. Hovering a tick shows what it is,
+clicking it seeks there.
 """
 
 from __future__ import annotations
@@ -17,7 +22,7 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -28,13 +33,17 @@ from PySide6.QtGui import (
     QPen,
     QWheelEvent,
 )
-from PySide6.QtWidgets import QSizePolicy, QWidget
+from PySide6.QtWidgets import QSizePolicy, QToolTip, QWidget
 
 from openpitch.core.video import FrameIndex
 
 RULER_H = 22
 CLIP_LANE_H = 26
 KEY_LANE_H = 10
+WHISTLE_LANE_H = 12
+#: How close (pixels) the pointer must be to a whistle tick to hover or click it.
+WHISTLE_GRAB = 4.0
+WHISTLE_COLOR = "#e8730c"
 #: Keyframe ticks are drawn only when they are at least this far apart (pixels).
 MIN_KEY_SPACING = 4.0
 #: Smallest visible span (seconds).
@@ -79,6 +88,27 @@ class ClipMark:
     suggested: bool = False
 
 
+@dataclass(frozen=True)
+class WhistleMark:
+    """A whistle as the timeline draws it."""
+
+    #: Start, seconds from the first frame (the timeline's x), and length (s).
+    t: float
+    seconds: float
+    pitch: float
+    peak: float
+    referee: bool
+    #: Long enough to end a half: drawn taller.
+    tall: bool = False
+
+    def describe(self) -> str:
+        who = "referee whistle" if self.referee else "whistle-like sound (not the referee's)"
+        return (
+            f"{format_time(self.t)}: {who}, {self.seconds:.2f} s, {self.pitch:.0f} Hz,"
+            f" {self.peak:.0f} dB"
+        )
+
+
 class Timeline(QWidget):
     #: (frame, dragging): seek there; ``dragging`` is true while the button is held.
     scrubbed = Signal(int, bool)
@@ -89,7 +119,7 @@ class Timeline(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setMinimumHeight(RULER_H + CLIP_LANE_H + KEY_LANE_H + 8)
+        self.setMinimumHeight(RULER_H + CLIP_LANE_H + KEY_LANE_H + WHISTLE_LANE_H + 8)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setMouseTracking(True)  # for the edge cursor
         self.index: FrameIndex | None = None
@@ -100,6 +130,8 @@ class Timeline(QWidget):
         self.pending_in: int | None = None
         self.clips: list[ClipMark] = []
         self.selected: str | None = None
+        self.whistles: list[WhistleMark] = []
+        self.show_all_whistles = False
         self._dragging = False
         self._edge_drag: tuple[str, str] | None = None
 
@@ -119,7 +151,18 @@ class Timeline(QWidget):
         self.pending_in = None
         self.clips = []
         self.selected = None
+        self.whistles = []
         self.update()
+
+    def set_whistles(self, whistles: list[WhistleMark], show_all: bool | None = None) -> None:
+        self.whistles = sorted(whistles, key=lambda w: w.t)
+        if show_all is not None:
+            self.show_all_whistles = show_all
+        self.update()
+
+    @property
+    def shown_whistles(self) -> list[WhistleMark]:
+        return [w for w in self.whistles if w.referee or self.show_all_whistles]
 
     def set_playhead(self, frame: int) -> None:
         if frame != self.playhead:
@@ -198,6 +241,33 @@ class Timeline(QWidget):
                 return clip.id
         return None
 
+    @property
+    def whistle_top(self) -> float:
+        return RULER_H + CLIP_LANE_H + KEY_LANE_H + 4
+
+    def whistle_at(self, pos: QPointF) -> WhistleMark | None:
+        """The whistle tick under ``pos`` (the nearest one within ``WHISTLE_GRAB``)."""
+        if not self.whistle_top - 2 <= pos.y() <= self.whistle_top + WHISTLE_LANE_H + 2:
+            return None
+        best, best_d = None, WHISTLE_GRAB
+        for w in self.shown_whistles:
+            x0, x1 = self.x_of(w.t), self.x_of(w.t + w.seconds)
+            d = 0.0 if x0 <= pos.x() <= x1 else min(abs(pos.x() - x0), abs(pos.x() - x1))
+            if d <= best_d and (best is None or d < best_d or w.referee):
+                best, best_d = w, d
+        return best
+
+    def event(self, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.ToolTip:
+            whistle = self.whistle_at(QPointF(event.pos()))
+            if whistle is not None:
+                QToolTip.showText(event.globalPos(), whistle.describe(), self)
+            else:
+                QToolTip.hideText()
+                event.ignore()
+            return True
+        return super().event(event)
+
     def edge_at(self, pos: QPointF) -> tuple[str, str] | None:
         """``(clip id, "in" | "out")`` of a marked clip edge under ``pos``; the selected
         clip wins where edges overlap."""
@@ -224,6 +294,10 @@ class Timeline(QWidget):
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() != Qt.MouseButton.LeftButton or self.index is None:
+            return
+        whistle = self.whistle_at(event.position())
+        if whistle is not None:
+            self.scrubbed.emit(self.frame_at_time(whistle.t), False)
             return
         edge = self.edge_at(event.position())
         if edge is not None:
@@ -352,6 +426,24 @@ class Timeline(QWidget):
             if selected:
                 p.setPen(QPen(text, 1))
                 p.drawRect(inner)
+
+        # Whistles: the referee's in a strong colour (long ones taller), others faint.
+        top = self.whistle_top
+        lo = int(np.searchsorted([w.t for w in self.whistles], self.view[0] - 5.0))
+        for w in self.whistles[lo:]:
+            if w.t > self.view[1]:
+                break
+            if not (w.referee or self.show_all_whistles):
+                continue
+            x0, x1 = self.x_of(w.t), self.x_of(w.t + w.seconds)
+            if w.referee:
+                color = QColor(WHISTLE_COLOR)
+                h = WHISTLE_LANE_H if w.tall else WHISTLE_LANE_H * 0.55
+            else:
+                color = QColor(pal.mid().color())
+                color.setAlpha(140)
+                h = WHISTLE_LANE_H * 0.4
+            p.fillRect(QRectF(x0, top + WHISTLE_LANE_H - h, max(2.0, x1 - x0), h), color)
 
         if self.pending_in is not None:
             x = self.x_of(self.time_of(self.pending_in))

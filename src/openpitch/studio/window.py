@@ -71,7 +71,7 @@ from openpitch.studio.frames import FrameServer, OpenedVideo, Shown
 from openpitch.studio.labeling import BallLabeler
 from openpitch.studio.overlay import AnalysisLoader, Overlay
 from openpitch.studio.second import SecondCamera, camera_name, describe_sync
-from openpitch.studio.timeline import ClipMark, Timeline, format_time
+from openpitch.studio.timeline import ClipMark, Timeline, WhistleMark, format_time
 
 VIDEO_FILTER = "Videos (*.mp4 *.MP4 *.m4v *.mov *.MOV *.mkv *.LRF *.lrf);;All files (*)"
 STITCH_FILTER = "Stitch files (*.stitch.json);;All files (*)"
@@ -520,6 +520,9 @@ class MainWindow(QMainWindow):
         #: Extra keyword arguments for ``detect_video`` (tests pass a fake detector).
         #: Tiling and stride come from Analysis > Detection settings.
         self.detect_options: dict = {}
+        #: Extra keyword arguments for ``playing_time`` (``whistle_spec``,
+        #: ``referee_spec``; tests pass shorter halves).
+        self.whistle_options: dict = {}
         #: The frame whose exact (original) image is on screen, if any.
         self._exact_for: int | None = None
         self._play_from: tuple[float, float] | None = None
@@ -571,6 +574,9 @@ class MainWindow(QMainWindow):
         #: The video's camera motion (``openpitch.core.schema.motion``), if measured.
         self.motion = None
         self.motion_path: Path | None = None
+        #: The video's whistles file (``openpitch.core.schema.whistles``), if any.
+        self.whistles = None
+        self.whistles_path: Path | None = None
         self._pitch: PitchArea | None = None
         self.timeline = Timeline()
         self.timeline.scrubbed.connect(self._scrubbed)
@@ -675,6 +681,9 @@ class MainWindow(QMainWindow):
         self._action(play, "Back 10 s", "Ctrl+Left", lambda: self.skip(-10.0))
         self._action(play, "Start", "Home", lambda: self.seek(0))
         self._action(play, "End", "End", lambda: self.seek(self._frames() - 1))
+        play.addSeparator()
+        self._action(play, "Next whistle", "W", lambda: self.jump_whistle(1))
+        self._action(play, "Previous whistle", "Shift+W", lambda: self.jump_whistle(-1))
 
         clips = bar.addMenu("&Clips")
         self._action(clips, "Mark &In", "I", self.mark_in)
@@ -728,6 +737,13 @@ class MainWindow(QMainWindow):
         settings.addSeparator()
         self.stride2_action = QAction("Every 2nd frame (twice as fast)", self, checkable=True)
         settings.addAction(self.stride2_action)
+        self.whistles_action = self._action(
+            analysis, "Suggest playing time from &whistles…", None, self.whistles_dialog
+        )
+        self.whistles_action.setToolTip(
+            "Find the referee's whistles in the audio of this match's recordings and suggest"
+            " the playing time, to confirm or adjust"
+        )
         analysis.addSeparator()
         self.area_action = self._action(analysis, "Draw &pitch area", None, self.start_area)
         self.area_action.setToolTip(
@@ -834,6 +850,13 @@ class MainWindow(QMainWindow):
             view, "Show people off the pitch", None, self._update_overlay
         )
         self.show_off_pitch_action.setCheckable(True)
+        self.all_whistles_action = self._action(
+            view, "Show all whistle-like sounds", None, self._toggle_all_whistles
+        )
+        self.all_whistles_action.setCheckable(True)
+        self.all_whistles_action.setToolTip(
+            "Also the whistle-like sounds not taken for the referee's (shouts, other whistles)"
+        )
         self.use_proxy_action = self._action(view, "Preview from proxy", None, self._toggle_proxy)
         self.use_proxy_action.setCheckable(True)
         self.use_proxy_action.setChecked(True)
@@ -854,6 +877,7 @@ class MainWindow(QMainWindow):
         self.detect_action.setEnabled(has_video and not busy and not self.detect_reason)
         self.track_action.setEnabled(has_video and not busy and self._detections_file() is not None)
         self.motion_action.setEnabled(has_video and not busy and not self.motion_reason)
+        self.whistles_action.setEnabled(has_video and not busy and self.annotations is not None)
         drawing = self.drawing_area
         labeling = self.labeler is not None
         self.label_action.setEnabled(has_video and not drawing)
@@ -942,6 +966,7 @@ class MainWindow(QMainWindow):
         if video.index.content_hash:
             self.loader.find(video.path, video.index.content_hash)
         self._load_motion()
+        self._load_whistles()
         if video.proxy is not None:
             self.full.attach(video.path, video.index)
         decoder = video.hwaccel or "software"
@@ -2011,6 +2036,137 @@ class MainWindow(QMainWindow):
 
         label = f"Measuring the camera motion of {path.name}…"
         return self._run_job(Job(motion_video, path), label, "Camera motion", done)
+
+    # -- whistles ---------------------------------------------------------------------
+
+    def _load_whistles(self) -> None:
+        """Load the open video's whistles file, if it has one, onto the timeline."""
+        from openpitch.core.events.whistles import RefereeSpec
+        from openpitch.core.schema.whistles import WhistlesError, WhistlesFile, find_whistles
+
+        self.whistles, self.whistles_path = None, None
+        self.timeline.set_whistles([])
+        video = self.video
+        if video is None or not video.index.content_hash:
+            return
+        path = find_whistles(video.index.content_hash, video.path)
+        if path is None:
+            return
+        try:
+            self.whistles, self.whistles_path = WhistlesFile.load(path), path
+        except (WhistlesError, OSError) as exc:
+            self.statusBar().showMessage(f"Could not read the whistles: {exc}")
+            return
+        end_seconds = RefereeSpec.model_validate(
+            self.whistles.header.params.get("referee", {})
+        ).end_seconds
+        first = float(int(video.index.pts[0]) * video.index.time_base)
+        marks = [
+            WhistleMark(
+                t=w.start - first,
+                seconds=w.seconds,
+                pitch=w.pitch,
+                peak=w.peak,
+                referee=w.referee,
+                tall=w.referee and w.seconds >= end_seconds,
+            )
+            for w in self.whistles.whistles
+        ]
+        self.timeline.set_whistles(marks, self.all_whistles_action.isChecked())
+
+    def _toggle_all_whistles(self) -> None:
+        self.timeline.set_whistles(self.timeline.whistles, self.all_whistles_action.isChecked())
+
+    def jump_whistle(self, direction: int) -> None:
+        """Go to the next (1) or previous (-1) referee whistle (any shown whistle with
+        "Show all whistle-like sounds")."""
+        if self.video is None:
+            return
+        shown = self.timeline.shown_whistles
+        if not shown:
+            self.statusBar().showMessage(
+                "No whistles: Analysis > Suggest playing time from whistles finds them"
+            )
+            return
+        # A whistle starts inside a frame: the frame it starts in counts as "here".
+        here = self.timeline.frame_at_time
+        if direction > 0:
+            targets = [w for w in shown if here(w.t) > self.current]
+        else:
+            targets = [w for w in shown if here(w.t) < self.current][::-1]
+        if not targets:
+            where = "after" if direction > 0 else "before"
+            self.statusBar().showMessage(f"No more whistles {where} here")
+            return
+        target = targets[0]
+        self.pause()
+        self.seek(here(target.t))
+        self.statusBar().showMessage(target.describe())
+
+    def whistles_dialog(self) -> None:
+        if self.video is None or self.job is not None:
+            return
+        from openpitch.core.video.footage import match_files
+        from openpitch.studio.whistles import MatchFilesDialog
+
+        dialog = MatchFilesDialog(match_files(self.video.path), self)
+        if dialog.exec() and dialog.checked_paths():
+            self.suggest_playing_time(dialog.checked_paths())
+
+    def suggest_playing_time(self, paths: list[Path]) -> Job | None:
+        """Find the whistles of ``paths`` (the recordings of a match) as a job, suggest
+        the playing time and seed it into every video's annotations; the open video's
+        through the annotations Studio holds, so its suggestions appear at once."""
+        if self.video is None or self.job is not None or not paths:
+            return None
+        from openpitch.core.events.whistles import STAGE, period_events, playing_time
+
+        path = self.video.path
+
+        def done(result) -> None:
+            mine = [s for s in result.periods if Path(s.path).resolve() == path.resolve()]
+            seeded = None
+            if self.video is not None and self.video.path == path and self.annotations:
+                events = period_events(
+                    mine, self.annotations.header.video.content_hash, **self.whistle_options
+                )
+                try:
+                    seeded = self.annotations.seed(events, STAGE)
+                except OSError as exc:
+                    QMessageBox.critical(self, "Could not save the suggestions", str(exc))
+                self._refresh_clips()
+                self._load_whistles()
+            elif mine:
+                from openpitch.core.events.whistles import apply_periods
+
+                apply_periods(mine, **self.whistle_options)
+            pitch = (
+                f"referee whistle {result.referee_pitch:.0f} Hz"
+                if result.referee_pitch
+                else "no referee pitch found (too few clear whistles), every steady whistle counted"
+            )
+            if result.periods:
+                halves = "1 half" if result.halves == 1 else f"{result.halves} halves"
+                found = f"{halves} of playing time suggested"
+                files = len({s.path for s in result.periods})
+                if files > 1:
+                    found += f" over {files} files"
+                if seeded is not None and not seeded.added and not seeded.replaced:
+                    found += "; nothing new here, the suggestions were reviewed already"
+                elif mine:
+                    found += ": review the hatched ones (C confirms)"
+            else:
+                found = "no playing time found"
+            self.statusBar().showMessage(
+                f"Whistles: {pitch}, {result.referee_count} referee whistles in"
+                f" {len(result.files)} files; {found}"
+            )
+
+        label = f"Finding whistles in {len(paths)} files…"
+        job = Job(
+            playing_time, [str(p) for p in paths], seed_except=[str(path)], **self.whistle_options
+        )
+        return self._run_job(job, label, "Whistles", done)
 
     def track(self, source: Path | None = None) -> Job | None:
         """Track the players of a detection run (default: the one on screen) on the CPU,

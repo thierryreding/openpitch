@@ -805,3 +805,83 @@ def test_suggestions_confirm_adjust_reject(app, window):
     ]
     assert set(saved.rejected) == {"auto-50"}
     assert [m.suggested for m in window.timeline.clips] == [False, False]
+
+
+def test_suggest_playing_time_from_whistles(app, tmp_path, monkeypatch):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    from audiogen import video_with_audio
+    from openpitch.core.events.whistles import RefereeSpec
+    from openpitch.studio import whistles as dialog_module
+    from openpitch.studio.window import MainWindow
+    from test_whistles import match_audio, pink
+
+    folder = tmp_path / "match"
+    folder.mkdir()
+    game = video_with_audio(folder / "game.mp4", match_audio(), "2026-01-01T10:00:00.000000Z")
+    video_with_audio(folder / "warmup.mp4", pink(3.0), "2026-01-01T09:40:00.000000Z")
+    video_with_audio(folder / "other.mp4", pink(3.0), "2026-01-03T10:00:00.000000Z")
+
+    w = MainWindow(hwaccel=None)
+    w.whistle_options = {"referee_spec": RefereeSpec(min_half=5.0, min_break=1.0)}
+    w.show()
+    w.open(game)
+    _until(app, lambda: w.video is not None and w.view.image is not None)
+    assert w.timeline.whistles == [] and w.whistles_action.isEnabled()
+
+    shown = {}
+
+    def exec_(dialog):
+        shown["files"] = [(f.path.rsplit("/", 1)[-1], f.same_day) for f in dialog.files]
+        shown["checked"] = [p.name for p in dialog.checked_paths()]
+        return 1
+
+    monkeypatch.setattr(dialog_module.MatchFilesDialog, "exec", exec_)
+    w.whistles_dialog()
+    assert shown["files"] == [("warmup.mp4", True), ("game.mp4", True), ("other.mp4", False)]
+    assert shown["checked"] == ["warmup.mp4", "game.mp4"]
+    assert w.job is not None
+    _until(app, lambda: w.job is None, timeout=60)
+
+    # The suggestion is in the clip list and hatched on the timeline, without reopening.
+    assert [(m.period, m.suggested) for m in w.timeline.clips] == [(True, True)]
+    assert "suggested" in w.clip_list.topLevelItem(0).text(4)
+    (event,) = w.annotations.events
+    assert abs(event.pts_start * w.video.index.time_base - 2.0) < 0.15
+    message = w.statusBar().currentMessage()
+    assert "referee whistle 3" in message and "1 half of playing time" in message
+    assert (folder / "game.mp4.whistles.jsonl").exists()
+    assert (folder / "warmup.mp4.whistles.jsonl").exists()
+
+    # Whistle ticks: the referee's, the end of the half taller.
+    referee = [m for m in w.timeline.whistles if m.referee]
+    assert len(referee) == 5 and [m.tall for m in referee] == [False] * 4 + [True]
+    image = w.timeline.grab().toImage()
+    x = round(w.timeline.x_of(referee[-1].t + 0.5))
+    y = round(w.timeline.whistle_top + 10)
+    assert image.pixelColor(x, y).name() == "#e8730c"
+
+    # Next / previous whistle.
+    w.seek(0)
+    _until(app, lambda: w.shown == 0)
+    w.jump_whistle(1)
+    assert w.current == w.timeline.frame_at_time(referee[0].t)
+    w.jump_whistle(1)
+    assert w.current == w.timeline.frame_at_time(referee[1].t)
+    w.jump_whistle(-1)
+    assert w.current == w.timeline.frame_at_time(referee[0].t)
+
+    # Hover and click on a tick.
+    tick = QPoint(x, y)
+    assert w.timeline.whistle_at(tick.toPointF()) == referee[-1]
+    assert "referee whistle" in referee[-1].describe()
+    QTest.mouseClick(w.timeline, Qt.MouseButton.LeftButton, pos=tick)
+    assert w.current == w.timeline.frame_at_time(referee[-1].t)
+
+    # Seeded through the window's annotations: the file agrees, and C confirms.
+    w.confirm_action.trigger()
+    from openpitch.core.schema.annotations import Annotations
+
+    assert [e.status for e in Annotations.load(w.annotations.path).events] == ["confirmed"]
+    w.close()

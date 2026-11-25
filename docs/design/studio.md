@@ -24,7 +24,14 @@ by stream copy. Analysis views come later ([architecture.md](architecture.md)).
   frame on screen (plain I/O never change an existing clip: an earlier version did that
   for the selected clip, and since a new clip is selected, marking the next one changed
   the last one instead). Esc cancels a pending In and deselects. Delete or Backspace deletes the selected clips. Ctrl+E exports the
-  selected clips (all if none is selected).
+  selected clips (all if none is selected). W and Shift+W go to the next and previous
+  referee whistle.
+- Whistles (the video's whistles file, [schema.md](schema.md)) are ticks in a thin lane
+  at the bottom of the timeline: the referee's orange, those long enough to end a half
+  (`RefereeSpec.end_seconds`) full height. Other whistle-like sounds are hidden unless
+  View > Show all whistle-like sounds is on, then drawn faint. Hovering a tick shows
+  its time, length, pitch and peak; clicking it seeks there. The file is loaded when a
+  video opens and after the whistles job.
 
 ## Clips are annotations
 A clip is an `event` with `pts_start`/`pts_end` in the video's annotations file
@@ -42,8 +49,8 @@ they can be edited and deleted like clips), are drawn green on the timeline with
 time outside them shaded, and are not exported by Export clips unless selected.
 Detection, tracking and the ball review from Studio use them.
 
-Machine suggestions (so far the playing time from `openpitch whistles --apply`) are
-drawn hatched with a dashed outline and marked "suggested" with their confidence in the
+Machine suggestions (so far the playing time from whistles: Analysis > Suggest
+playing time from whistles, or `openpitch whistles --apply`) are drawn hatched with a dashed outline and marked "suggested" with their confidence in the
 list. Clips > Confirm suggestion (C) confirms the selected ones, or all; an edit (In,
 Out, title, P) confirms one as well, and Delete rejects it, which later runs respect
 ([0005](../decisions/0005-per-video-annotations-file.md)).
@@ -201,11 +208,21 @@ clipped and analyzed ([0012](../decisions/0012-two-camera-recordings-become-one-
   remembered between sessions.
 
 ## Jobs
-Export, proxy generation, the second camera's audio sync, detection and tracking run as
-jobs in a worker process (`openpitch.core.jobs`, [architecture.md](architecture.md)).
+Export, proxy generation, the second camera's audio sync, detection, tracking, camera
+motion and the whistles run as jobs in a worker process (`openpitch.core.jobs`, [architecture.md](architecture.md)).
 Progress and Cancel are in the status bar, so Studio stays usable during long jobs
 (detection of a whole match).
 Cancelling leaves no partial file (a detection run continues where it stopped).
+
+Suggest playing time from whistles first asks which recordings belong to the match
+(the files of the open video's camera in its folder, a joined file in place of its
+parts, the same day ticked; reading their headers takes well under a second). The job
+(`openpitch.core.events.whistles.playing_time`) writes every file's whistles file and
+seeds the other videos' annotations; the open video's suggestions come back with the
+result and are seeded through the `Annotations` Studio holds, since a second instance
+writing the same file would leave Studio's copy stale. The status bar then gives the
+referee pitch, the referee whistles and the halves suggested, or says that no referee
+pitch or playing time was found.
 
 Export always asks for the output folder. The dialog starts in the last export folder,
 else in the video's folder if it is writable, else in the home folder: exports are
