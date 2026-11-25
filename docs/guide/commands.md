@@ -38,3 +38,18 @@ a large displacement means the camera drifted slowly; a large one means it swaye
 New references are knocks or re-aims: check the pitch area at their times.
 
 See [design/pipeline.md](../design/pipeline.md), "Camera sway".
+
+## Compare two analyses
+```sh
+uv run openpitch compare game.mp4.analysis.jsonl game.mp4.tracks.analysis.jsonl
+uv run openpitch compare old.tracks.analysis.jsonl new.tracks.analysis.jsonl --json
+```
+Both files must be analyses of the same video. The report shows the settings of both
+runs side by side (a `*` marks what differs), people and ball candidates per frame
+(on the pitch area too, if one is drawn), and for tracked runs where the chosen balls
+agree. Where they do not, it lists the largest clusters, e.g. "180 frames over 47 s at
+(2679, 1843) from 20:09, still": jump to that time in Studio to see who was right. A
+still spot is often a leaf or a light taken for a resting ball. "had a candidate
+there" means both runs detected the thing and only chose differently.
+
+See [design/pipeline.md](../design/pipeline.md), "Comparing two analyses".

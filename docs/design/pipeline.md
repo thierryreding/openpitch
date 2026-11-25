@@ -292,6 +292,34 @@ detector had the ball among its candidates at all (the most selection can find),
 the precision and recall of the chosen ball of a tracked analysis, with a ball counted
 right within one ball size of the labeled one. Labels come from Studio.
 
+## Comparing two analyses
+`openpitch compare A B` (`openpitch.core.compare`) shows how two analyses of the same
+video differ, without labels: another detector or tiling, another stride, tracking with
+or without the camera motion. It refuses files of different videos (fingerprints) and
+writes nothing; `--json` gives everything.
+- Over the frames both analyzed: people per frame, on the pitch area (foot point
+  inside the polygon, no margin) if the video has one, and the small ones there (under
+  80 px tall, the far players a tiling change is about); ball candidates per frame.
+- The chosen ball (ball detections with a track id; a run that was not tracked says
+  so): frames where both chose one, in the same place (centres within 10 px) or not,
+  and frames where only one did. A's chosen ball where B chose none or another is
+  grouped into clusters by place and time (frames within 2 s and 60 px of the previous
+  one), and the same for B: frames, span, median spot, the time and frame to look at in
+  Studio, and whether it stayed still (90% of the frames within 10 px), which is how a
+  leaf or a light taken for a resting ball looks. For each, whether the other run had
+  a candidate at that spot: then the selection differed, not the detection.
+- The run settings side by side, flattened (`tiles.size`), with a tracked run's
+  detection settings lifted from `detections.params` so that a detection run and a
+  tracked one line up key by key; settings only one run has are summed up by group.
+- Analysis files of a half are about 300 MB: lines are parsed with the standard JSON
+  parser into arrays instead of validated as records (validation took 37 s per file,
+  plain parsing 3 s). A half against its tracked run takes about 11 s.
+- On a real half (tiled detection, every 2nd frame), tracking with the camera motion
+  against tracking without it: the ball was chosen in 77.8% of the frames either way,
+  in the same place in 97.8% of the frames where both chose one. The rest were about
+  240 short clusters a side (most of a second or two), and the other run always had a
+  candidate there: selection, not detection, differed, mostly at a few still spots.
+
 ## Synthetic benchmark
 Tracking and ball selection are measured on synthetic matches with exact ground truth
 (`openpitch.core.sim`, `tools/benchmarks/synth_tracking.py`). Nothing is rendered:
