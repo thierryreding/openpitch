@@ -14,6 +14,7 @@ from openpitch.cli.motion import motion_cmd
 from openpitch.cli.probe import probe_cmd
 from openpitch.cli.proxy import proxy_cmd
 from openpitch.cli.recode import recode_cmd
+from openpitch.cli.stitch import stitch_cmd
 from openpitch.cli.sync import sync_cmd
 from openpitch.cli.track import track_cmd
 from openpitch.cli.upload import upload_cmd
@@ -40,3 +41,4 @@ main.add_command(camera_cmd)
 main.add_command(upload_cmd)
 main.add_command(whistles_cmd)
 main.add_command(sync_cmd)
+main.add_command(stitch_cmd)

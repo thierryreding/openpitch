@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import itertools
 import os
-import queue
 import threading
 import time
 from pathlib import Path
@@ -31,6 +30,7 @@ from openpitch.core.schema.analysis import (
     default_analysis_path,
 )
 from openpitch.core.video import VideoDecoder, load_frame_index, probe
+from openpitch.core.video.decode import decode_ahead
 
 
 class DetectResult(BaseModel):
@@ -97,46 +97,6 @@ def detect_frame(
 
 #: Frames detected together (their tiles share detector calls).
 FRAMES_PER_CALL = 4
-#: Decoded frames waiting for the detector (the decoder runs ahead on its own thread).
-DECODE_AHEAD = 8
-
-
-def _decode_ahead(decoder, ranges: list[tuple[int, int]], stride: int, stop: threading.Event):
-    """``decoder.iter_frames`` over each ``[first, end)`` of ``ranges`` on a thread of its
-    own, so decoding overlaps detection (PyAV and the inference runtime both release the
-    GIL while they work)."""
-    frames: queue.Queue = queue.Queue(maxsize=DECODE_AHEAD)
-    done = object()
-
-    def run() -> None:
-        try:
-            for first, end in ranges:
-                for decoded in decoder.iter_frames(first, end, stride=stride):
-                    while not stop.is_set():
-                        try:
-                            frames.put(decoded, timeout=0.1)
-                            break
-                        except queue.Full:
-                            continue
-                    if stop.is_set():
-                        return
-            frames.put(done)
-        except BaseException as exc:  # handed to the consumer
-            frames.put(exc)
-
-    thread = threading.Thread(target=run, name="openpitch-detect-decode", daemon=True)
-    thread.start()
-    try:
-        while True:
-            item = frames.get()
-            if item is done:
-                return
-            if isinstance(item, BaseException):
-                raise item
-            yield item
-    finally:
-        stop.set()
-        thread.join()
 
 
 def _records(det: Detections) -> list[Detection]:
@@ -319,7 +279,7 @@ def detect_video(
             fmt = "bgr24" if channels == "bgr" else "rgb24"
             with VideoDecoder(video, index=index, format=fmt, hwaccel=hwaccel) as decoder:
                 pending: list = []
-                source = _decode_ahead(decoder, ranges, stride, stop)
+                source = decode_ahead(decoder, ranges, stride, stop, name="openpitch-detect-decode")
                 try:
                     for decoded in itertools.chain(source, [None]):  # None: flush
                         if decoded is not None:

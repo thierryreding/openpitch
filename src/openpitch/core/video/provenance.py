@@ -15,6 +15,12 @@ size to ``source.width`` x ``source.height``.
 
 Readers ignore fields they do not know, so steps can gain fields (e.g. a crop) without a
 new version.
+
+A ``stitch`` step (docs/decisions/0012) made a panorama from two cameras. Its ``source``
+is the first (left) camera, whose timeline the panorama follows, so time maps back as
+for the other steps. ``inputs`` lists both cameras with the sync (``offset``/``drift``,
+see ``openpitch.core.stitch.sync``), and ``geometry`` holds the rig geometry and the
+panorama layout: image coordinates map back through it, not by a scale.
 """
 
 from __future__ import annotations
@@ -49,15 +55,31 @@ class SourceRef(BaseModel):
     time_base: str
 
 
+class StitchInput(BaseModel):
+    """One camera of a ``stitch`` step and how its time relates to the first one's."""
+
+    model_config = ConfigDict(frozen=True)
+
+    source: SourceRef
+    #: Its stream time is ``t * (1 - drift_ppm * 1e-6) - offset`` at the first camera's
+    #: stream time ``t`` (0 and 0 for the first camera itself).
+    offset: float = 0.0
+    drift_ppm: float = 0.0
+
+
 class ProvenanceStep(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    op: Literal["clip", "recode"]
+    op: Literal["clip", "recode", "stitch"]
     source: SourceRef
     #: Added to a time converted to source pts (see the module docstring).
     pts_offset: int
     created_at: str
     tool: str
+    #: ``stitch`` only: every camera (the first is ``source``) and the geometry
+    #: (``openpitch.core.stitch``: rig geometry, panorama spec and layout).
+    inputs: list[StitchInput] | None = None
+    geometry: dict | None = None
 
     def source_pts(self, seconds: Fraction | float) -> int:
         """pts in the source of a time (seconds on the made file's timeline)."""
@@ -81,7 +103,7 @@ def read_provenance(metadata: dict[str, str]) -> list[ProvenanceStep]:
 
 
 def make_step(
-    op: Literal["clip", "recode"],
+    op: Literal["clip", "recode", "stitch"],
     src: Path,
     content_hash: str,
     width: int,
@@ -106,9 +128,8 @@ def make_step(
 
 def provenance_value(steps: list[ProvenanceStep]) -> str:
     """The tag value for ``steps``."""
-    return json.dumps(
-        {"v": VERSION, "steps": [s.model_dump() for s in steps]}, separators=(",", ":")
-    )
+    dumped = [s.model_dump(exclude_none=True) for s in steps]
+    return json.dumps({"v": VERSION, "steps": dumped}, separators=(",", ":"))
 
 
 def add_step(in_metadata: dict[str, str], out_metadata, step: ProvenanceStep) -> None:

@@ -215,6 +215,13 @@ first keyframe. MP4 needs `movflags=use_metadata_tags` to write a custom key; Ma
 upper-cases tag names. `openpitch probe` shows the lineage. Applying annotations made on
 a recode to the original is still to come.
 
+A panorama written by `stitch` ([0012](../decisions/0012-two-camera-recordings-become-one-panorama.md))
+has a `stitch` step: its `source` is the left camera, whose timeline the panorama
+follows (offset: the pts of its first frame), `inputs` lists both cameras with the
+audio sync (offset and drift), and `geometry` holds the rig geometry, the panorama
+layout and the gains. Image coordinates map back through that geometry, not by a scale.
+Readers that do not know `stitch` see no lineage (an unknown `op` fails validation).
+
 ## Encoder comparison
 Measured with `tools/benchmarks/encoder_matrix.py` and `bdrate.py` on a 2 minute excerpt
 of real Falcon footage (a match, lots of motion), converted to a lossless 1080p

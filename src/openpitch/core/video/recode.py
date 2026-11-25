@@ -196,7 +196,7 @@ def resolve_encoder(
     return chosen
 
 
-def _encoder_options(family: str, quality: int, preset: str) -> dict[str, str]:
+def encoder_options(family: str, quality: int, preset: str) -> dict[str, str]:
     if family == "x264":
         return {"crf": str(quality), "preset": preset}
     if family == "x265":
@@ -335,7 +335,7 @@ def _recode(
         cc = vout.codec_context
         cc.time_base = tb
         cc.color_range, cc.colorspace, cc.color_primaries, cc.color_trc = _TV, _BT709, 1, 1
-        vout.options = _encoder_options(family, quality, preset)
+        vout.options = encoder_options(family, quality, preset)
         # A keyframe every few seconds: cheap, and players seek quickly.
         cc.gop_size = max(1, round(float(rate) * settings.keyframe_seconds))
         if settings.codec == "hevc" and settings.container == "mp4":

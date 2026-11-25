@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 from click.testing import CliRunner
 
+from audiogen import RATE, camera, video_with_audio, world
 from openpitch.cli import main
 from openpitch.core.stitch.sync import (
     SyncError,
@@ -19,49 +20,6 @@ from openpitch.core.stitch.sync import (
     sync_videos,
 )
 from openpitch.core.video.index import FrameIndex
-
-RATE = 16000
-
-
-def world(seconds: float, seed: int, events: bool = True) -> np.ndarray:
-    """A scene: pink-ish noise plus sparse claps (noise bursts) and whistle-like tones."""
-    rng = np.random.default_rng(seed)
-    n = int(seconds * RATE)
-    spectrum = np.fft.rfft(rng.normal(size=n))
-    spectrum /= np.sqrt(np.maximum(np.fft.rfftfreq(n, 1 / RATE), 20.0))
-    x = np.fft.irfft(spectrum, n)
-    x = 0.05 * x / x.std()
-    if events:
-        t = np.arange(int(0.6 * RATE)) / RATE
-        for at in np.sort(rng.uniform(0, seconds - 1, int(seconds / 3))):
-            i = int(at * RATE)
-            if rng.random() < 0.5:  # a clap or kick: a short decaying burst
-                k = int(0.05 * RATE)
-                burst = rng.normal(size=k) * np.exp(-np.arange(k) / (0.01 * RATE))
-                x[i : i + k] += 0.4 * burst
-            else:  # a whistle or shout: a tone with harmonics, soft edges
-                dur = rng.uniform(0.2, 0.6)
-                tt = t[: int(dur * RATE)]
-                env = np.minimum(1, np.minimum(tt, dur - tt) / 0.02)
-                f0 = rng.uniform(300, 3500)
-                tone = sum(np.sin(2 * np.pi * f0 * k * tt) / k for k in (1, 2, 3))
-                x[i : i + len(tt)] += 0.2 * env * tone
-    return x
-
-
-def camera(scene: np.ndarray, offset: float, drift_ppm: float, seed: int, level=0.02):
-    """What the right camera hears of ``scene`` (the left camera's track): the sound at
-    left time t at right time t - offset - drift t, plus its own noise."""
-    rng = np.random.default_rng(seed)
-    d = drift_ppm * 1e-6
-    t_right = np.arange(int((len(scene) / RATE - offset) * (1 - d) * RATE)) / RATE
-    t_left = (t_right + offset) / (1 - d)
-    ok = (t_left >= 0) & (t_left < len(scene) / RATE)
-    out = np.interp(t_left[ok], np.arange(len(scene)) / RATE, scene)
-    if offset < 0:  # the right camera started first: silence-free lead-in of its own
-        lead = rng.normal(size=int(np.sum(t_left < 0))) * 0.05
-        out = np.concatenate([lead, out])
-    return (out + level * rng.normal(size=len(out))).astype(np.float32)
 
 
 def test_gcc_phat_finds_a_fractional_shift():
@@ -149,47 +107,15 @@ def test_nearest_frames():
     assert m[0] == 60 and m[479] == 299 and (m[481:] == -1).all()
 
 
-def _video_with_audio(path, samples: np.ndarray, created: str, fps: int = 10):
-    rate = 48000
-    up = np.interp(
-        np.arange(int(len(samples) * rate / RATE)) / rate, np.arange(len(samples)) / RATE, samples
-    )
-    with av.open(str(path), "w") as out:
-        out.metadata["creation_time"] = created
-        video = out.add_stream("libx264", rate=fps)
-        video.width, video.height, video.pix_fmt = 64, 48, "yuv420p"
-        audio = out.add_stream("aac", rate=rate)
-        audio.layout = "stereo"
-        black = np.zeros((48, 64, 3), np.uint8)
-        for i in range(int(len(samples) / RATE * fps)):
-            frame = av.VideoFrame.from_ndarray(black, format="rgb24")
-            frame.pts = i
-            for packet in video.encode(frame):
-                out.mux(packet)
-        for packet in video.encode(None):
-            out.mux(packet)
-        for start in range(0, len(up), 1024):
-            chunk = up[start : start + 1024].astype(np.float32)
-            frame = av.AudioFrame.from_ndarray(
-                np.stack([chunk, chunk]), format="fltp", layout="stereo"
-            )
-            frame.sample_rate, frame.pts = rate, start
-            for packet in audio.encode(frame):
-                out.mux(packet)
-        for packet in audio.encode(None):
-            out.mux(packet)
-    return path
-
-
 @pytest.fixture(scope="module")
 def pair(tmp_path_factory):
     """Two 60 s videos: the right camera started 3.25 s after the left (by its clock
     tag, 3 s), with a 20 ppm slower clock."""
     d = tmp_path_factory.mktemp("pair")
     scene = world(64.0, 10)
-    left = _video_with_audio(d / "left.mp4", scene[: 60 * RATE], "2026-01-01T10:00:00Z")
+    left = video_with_audio(d / "left.mp4", scene[: 60 * RATE], "2026-01-01T10:00:00Z")
     right_track = camera(scene, 3.25, 20.0, 11)[: 60 * RATE]
-    right = _video_with_audio(d / "right.mp4", right_track, "2026-01-01T10:00:03Z", fps=15)
+    right = video_with_audio(d / "right.mp4", right_track, "2026-01-01T10:00:03Z", fps=15)
     _ended(left, 0.0)
     _ended(right, 3.3)  # the file times are finer than the creation times
     return left, right
@@ -247,7 +173,7 @@ def test_sync_cli(pair):
 
 
 def test_sync_cli_without_common_sound(tmp_path, pair):
-    other = _video_with_audio(
+    other = video_with_audio(
         tmp_path / "other.mp4", world(60.0, 12)[: 60 * RATE], "2026-01-01T10:00:00Z"
     )
     out = CliRunner().invoke(main, ["sync", str(pair[0]), str(other)])
@@ -281,7 +207,7 @@ def test_a_wrong_estimate_falls_back_to_every_lag(pair, tmp_path):
     scene = world(64.0, 10)
     right_track = camera(scene, 3.25, 20.0, 11)[: 60 * RATE]
     # The right camera's clock was a minute off, in the tag and the file time alike.
-    right = _video_with_audio(tmp_path / "right.mp4", right_track, "2026-01-01T10:01:03Z")
+    right = video_with_audio(tmp_path / "right.mp4", right_track, "2026-01-01T10:01:03Z")
     _ended(right, 63.0)
     r = sync_videos(left, right)
     assert r.expected_from == "file times" and abs(r.expected_offset - 63.0) < 0.01

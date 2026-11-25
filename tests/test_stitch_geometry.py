@@ -162,3 +162,21 @@ def test_lens_profile_needs_a_known_camera(tmp_path, videos):
         lens_for(path, 64, 48)
     lens, warning = lens_for(path, 64, 48, focal=50.0)
     assert lens.focal == 50.0 and lens.cx == 32 and warning is None
+
+
+@pytest.mark.gpu
+def test_torch_warp_matches_opencv(views, geometry):
+    from openpitch.core.stitch.panorama import TorchWarper, torch_available
+
+    if not torch_available():
+        pytest.skip("no CUDA GPU")
+    _, left, right = views
+    spec = PanoramaSpec()
+    maps = build_maps(geometry, make_layout(geometry, spec), spec)
+    maps.gain_left, maps.gain_right = (1.0, 1.05, 0.95), (1.0, 0.95, 1.05)
+    a = warp(maps, left, right).astype(float)
+    tw = TorchWarper(maps)
+    b = tw.warp(left, right).astype(float)
+    assert np.abs(a - b).mean() < 1.0
+    yuv = tw.warp_yuv420(left, right)
+    assert yuv.shape == (maps.size[1] * 3 // 2, maps.size[0])

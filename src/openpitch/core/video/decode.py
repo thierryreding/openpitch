@@ -21,6 +21,7 @@ are matched to it by pts with a tolerance, never by exact equality.
 
 from __future__ import annotations
 
+import contextlib
 import os
 from collections import OrderedDict
 from collections.abc import Iterator
@@ -383,3 +384,61 @@ class VideoDecoder:
             return None
         pos = self.index.find_frame(vf.pts)
         return pos if pos is not None and pos < len(self.index) else None
+
+
+#: Decoded frames waiting for the consumer (the decoder runs ahead on its own thread).
+DECODE_AHEAD = 8
+
+
+def decode_ahead(
+    decoder: VideoDecoder,
+    ranges: list[tuple[int, int]],
+    stride: int,
+    stop,
+    *,
+    ahead: int = DECODE_AHEAD,
+    name: str = "openpitch-decode",
+) -> Iterator[DecodedFrame]:
+    """``decoder.iter_frames`` over each ``[first, end)`` of ``ranges`` on a thread of its
+    own, so decoding overlaps the consumer's work (PyAV, OpenCV and inference runtimes
+    release the GIL while they work). ``stop`` (a ``threading.Event``) ends the thread;
+    the consumer sets it, or closes the generator, before closing the decoder."""
+    import queue
+    import threading
+
+    frames: queue.Queue = queue.Queue(maxsize=ahead)
+    done = object()
+
+    def run() -> None:
+        try:
+            for first, end in ranges:
+                for decoded in decoder.iter_frames(first, end, stride=stride):
+                    while not stop.is_set():
+                        try:
+                            frames.put(decoded, timeout=0.1)
+                            break
+                        except queue.Full:
+                            continue
+                    if stop.is_set():
+                        return
+            frames.put(done)
+        except BaseException as exc:  # handed to the consumer
+            frames.put(exc)
+
+    thread = threading.Thread(target=run, name=name, daemon=True)
+    thread.start()
+    try:
+        while True:
+            item = frames.get()
+            if item is done:
+                return
+            if isinstance(item, BaseException):
+                raise item
+            yield item
+    finally:
+        stop.set()
+        # Unblock a producer waiting on a full queue, then wait for it.
+        while thread.is_alive():
+            with contextlib.suppress(queue.Empty):
+                frames.get(timeout=0.1)
+        thread.join()
