@@ -12,6 +12,7 @@ from openpitch.cli.compare import compare_cmd
 from openpitch.cli.detect import detect_cmd
 from openpitch.cli.evaluate import eval_cmd
 from openpitch.cli.footage import footage_cmd
+from openpitch.cli.join import join_cmd
 from openpitch.cli.motion import motion_cmd
 from openpitch.cli.probe import probe_cmd
 from openpitch.cli.proxy import proxy_cmd
@@ -46,3 +47,4 @@ main.add_command(sync_cmd)
 main.add_command(stitch_cmd)
 main.add_command(footage_cmd)
 main.add_command(compare_cmd)
+main.add_command(join_cmd)

@@ -8,7 +8,9 @@ from fractions import Fraction
 import av
 import numpy as np
 import pytest
+from click.testing import CliRunner
 
+from openpitch.cli import main
 from openpitch.core.fingerprint import fingerprint
 from openpitch.core.jobs import Cancelled, CancelToken
 from openpitch.core.schema.annotations import (
@@ -20,6 +22,7 @@ from openpitch.core.schema.annotations import (
     find_annotations,
 )
 from openpitch.core.video import build_frame_index, dji, probe
+from openpitch.core.video.footage import check_footage
 from openpitch.core.video.join import JoinError, carry_annotations, check_parts, join
 from openpitch.core.video.proxy import camera_proxy, find_proxy
 from videogen import VideoSpec, frame_id, make_video
@@ -189,6 +192,40 @@ def test_join_carries_views_and_events(parts, tmp_path):
     hashes = [fingerprint(p) for p in parts]
     again = carry_annotations(parts, hashes, tmp_path / "A1_joined.MP4", step)
     assert again.path is None and "already" in again.note
+
+
+def test_footage_shows_how_to_join(parts, tmp_path):
+    report = check_footage([tmp_path])
+    (rec,) = report.recordings
+    assert rec.join == f"openpitch join {parts[0]} {parts[1]}"
+    out = CliRunner().invoke(main, ["footage", str(tmp_path)])
+    assert out.exit_code == 0, out.output
+    assert f"join them: openpitch join {parts[0]} {parts[1]}" in out.output
+    assert (
+        '"join": "openpitch join'
+        in CliRunner().invoke(main, ["footage", "--json", str(tmp_path)]).output
+    )
+
+
+def test_join_cli_finds_the_parts_of_one_file(parts, tmp_path):
+    out = CliRunner().invoke(main, ["join", str(parts[0])])
+    assert out.exit_code == 0, out.output
+    assert "joining A1.MP4, A2.MP4" in out.output
+    assert "0:08, 80 frames" in out.output
+    assert (tmp_path / "A1_joined.MP4").is_file()
+    again = CliRunner().invoke(main, ["join", str(parts[0])])
+    assert again.exit_code != 0 and "not overwriting" in again.output
+    probed = CliRunner().invoke(main, ["probe", str(tmp_path / "A1_joined.MP4")])
+    assert "join of A1.MP4" in probed.output and "A2.MP4" in probed.output
+
+
+def test_join_cli_reports_why_files_do_not_continue(tmp_path):
+    a = _recorded(tmp_path / "A1.MP4", 0.0)
+    b = _recorded(tmp_path / "A2.MP4", 30.0)
+    out = CliRunner().invoke(main, ["join", str(a), str(b)])
+    assert out.exit_code != 0 and "--force" in out.output
+    single = CliRunner().invoke(main, ["join", str(a)])
+    assert single.exit_code != 0 and "no file in its folder continues" in single.output
 
 
 def test_join_keeps_the_dji_header(parts, monkeypatch):

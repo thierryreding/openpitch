@@ -24,6 +24,29 @@ Read the warnings before analyzing or stitching:
 
 See [design/video.md](../design/video.md), "Checking footage".
 
+## Join a recording the camera split
+```sh
+uv run openpitch join "path/X_0005_D.MP4" "path/X_0006_D.MP4"   # the parts, in order
+uv run openpitch join "path/X_0005_D.MP4"                       # finds the parts after it
+uv run openpitch join A.MP4 B.MP4 -o half1.mp4 --no-proxy
+```
+A camera splits a long recording into files of 16 GiB (about 28 minutes at 4K60). Join
+them before anything else: `openpitch footage` shows the files of each such recording
+and the `openpitch join` command for them. The joined file is named after the first
+part with `_joined` (e.g. `X_0005_D_joined.MP4`), next to it, unless `-o` is given. An
+existing file is never overwritten.
+
+Nothing is re-encoded: it takes as long as copying the files (under a minute for a
+19 GB half on a fast USB SSD) and needs that much free space. The DJI `.LRF` proxies
+are joined too (`X_0005_D_joined.LRF`), and the parts' pitch area and events are copied
+into the joined file's annotations if it has none yet. The parts stay as they are:
+keep them as the archive, and delete the joined file when it is no longer needed.
+
+It refuses files that do not continue each other (another mode, or a gap in time);
+`--force` joins them anyway. The joined file has video and audio only: the camera's
+settings (FOV, stabilization) are kept, but its per-frame data (motion sensor) is not;
+it stays in the parts. See [design/video.md](../design/video.md), "Multi-segment recordings".
+
 ## How far the camera moved
 ```sh
 uv run openpitch motion game.mp4                 # measure (needs the cv extra), then summarize

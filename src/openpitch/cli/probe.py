@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from fractions import Fraction
 from pathlib import Path
 
 import click
@@ -90,6 +91,16 @@ def probe_cmd(video: Path, as_json: bool, no_cache: bool) -> None:
                 f"{src.width}x{src.height}{offset})",
             )
         )
+        if step.op == "join" and step.inputs:
+            tb = Fraction(src.time_base)
+            for part in step.inputs:
+                at = _fmt_s(float((part.start or 0) * tb))
+                lines.append(
+                    (
+                        "  part",
+                        f"{part.source.file_name} ({part.source.content_hash[:18]}...) from {at}",
+                    )
+                )
     if not s.starts_with_keyframe:
         lines.append(("Warning", "stream does not start with a keyframe"))
     width = max(len(k) for k, _ in lines)
