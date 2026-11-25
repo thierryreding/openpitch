@@ -167,10 +167,44 @@ on a thread of their own, in frame order, and show as they arrive. Clicking a cr
 wrong; saving labels the right ones as the ball (`verified`) and the wrong ones as
 negatives, which keeps those frames out of later pages.
 
+## Second camera
+For a two-camera rig ([panorama.md](panorama.md)) people check the overlap and the sync
+themselves ([0014](../decisions/0014-every-analysis-is-an-openpitch-tool.md)): Second
+camera > Open second camera… shows the other camera's recording next to the open video
+(`studio/second.py`). It is a view, not a second timeline: the main video keeps the
+timeline, clips, annotations and overlays, and the panorama stays the video that is
+clipped and analyzed ([0012](../decisions/0012-two-camera-recordings-become-one-panorama.md)).
+- **Sync.** Opening it runs `sync_videos` (main = left in the sync's convention) as a
+  job with progress; it reads only the audio. The result (offset, drift, windows that
+  agree, verdict) stays in the status bar. On failure ("no common sound") the status
+  bar says so and the offset is set by hand (Set offset…, or the nudges). Open second
+  camera from a stitch file… takes the sync of a `<panorama>.stitch.json` instead
+  (`StitchSources`: only the sources, their hashes and the sync are read), found by
+  content hash whether the open video was the stitch's left or right camera
+  (`SyncResult.swapped`), and puts the stitch's left camera on the left.
+- **Following.** Every main frame asked for (seek, step, scrub, playback) asks a third
+  frame server, on a thread of its own, for the second camera's nearest frame by pts
+  (`nearest_frames`, with the shift by hand added to the offset: `SyncResult.shifted`),
+  in the same mode (keyframe while dragging). It decodes the second camera's proxy (the
+  DJI `.LRF`) like the main preview; there is no exact frame of its original. Where it
+  has no frame (it started later or stopped earlier) the view is blank with a note.
+- **Shift by hand.** Alt+Right/Alt+Left show the second camera one of its frames later
+  or earlier, Alt+Shift+Right/Left 0.1 s. The status bar shows the total offset and the
+  shift. The shift is not saved.
+- **Layout.** The two pictures side by side, each with its folder and file name, the
+  main one on the left until Swap sides (X): folders get mixed up, and which edges meet
+  matters for the overlap. Seam view (S) shows the left picture's right half next to the
+  right picture's left half, meeting in the middle, each in the space a whole
+  picture had (`VideoView.crop`; overlays and clicks map through the crop). Detections
+  and the pitch area stay on the main picture.
+- Closing it, or opening another video, returns to the single view. The pair is not
+  remembered between sessions.
+
 ## Jobs
-Export, proxy generation, detection and tracking run as jobs in a worker process
-(`openpitch.core.jobs`, [architecture.md](architecture.md)). Progress and Cancel are in
-the status bar, so Studio stays usable during long jobs (detection of a whole match).
+Export, proxy generation, the second camera's audio sync, detection and tracking run as
+jobs in a worker process (`openpitch.core.jobs`, [architecture.md](architecture.md)).
+Progress and Cancel are in the status bar, so Studio stays usable during long jobs
+(detection of a whole match).
 Cancelling leaves no partial file (a detection run continues where it stopped).
 
 Export always asks for the output folder. The dialog starts in the last export folder,

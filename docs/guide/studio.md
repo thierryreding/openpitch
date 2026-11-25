@@ -111,6 +111,42 @@ right; the kick-off may be off by a few minutes, so check it:
 Running `--apply` again (say, after an update) replaces only suggestions nobody has
 confirmed, adjusted or deleted.
 
+## Two cameras side by side
+With the two-camera rig you can look at both recordings in sync before stitching them
+([stitch.md](stitch.md)): is the overlap right, are the cameras in sync?
+1. Open one camera's recording as usual (say the left one).
+2. Second camera > Open second camera… and pick the other camera's recording of the same
+   time. Studio synchronizes the two by their sound, which takes a few seconds; the
+   status bar then says how much earlier or later the second camera started and whether
+   the sound agreed ("in sync" or "uncertain, check by eye").
+3. Play, step and scrub as usual: the second picture always shows the moment of the main
+   one. Where the second camera was not yet or no longer recording, it stays black with
+   a note.
+
+The main video is the one you work on: clips, playing time, detections and the pitch
+area belong to it. The second picture is for looking only.
+
+| Key | |
+|---|---|
+| X | swap sides (which camera is on the left) |
+| S | seam view: only the inner halves, larger, to look at the overlap |
+| Alt+Right / Alt+Left | second camera one frame later / earlier |
+| Alt+Shift+Right / Alt+Shift+Left | second camera 0.1 s later / earlier |
+
+Each picture shows its folder and file name, so you can tell which is which. Put the
+left camera (seen from behind the rig) on the left: in the seam view the lines (the
+halfway line, the centre circle) should run on from one half into the other.
+
+If the sound does not match (wind, a covered microphone), the status bar says
+"no common sound". Then set the offset yourself: Second camera > Set offset… (seconds
+the second camera started after the main one, negative if before), and fine-tune with
+the Alt keys while watching something sharp, like a ball being kicked. The status bar
+shows the total offset. It is not saved.
+
+After stitching, Second camera > Open second camera from a stitch file… takes the
+sync the panorama was made with from its `.stitch.json`, without listening again.
+Second camera > Close second camera returns to the single picture.
+
 ## Export clips
 File > Export clips (Ctrl+E) exports the selected clips, or all of them if none is
 selected (playing time only when selected). Choose the folder to export to; Studio suggests the last folder you

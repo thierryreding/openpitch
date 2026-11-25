@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QMainWindow,
     QMessageBox,
@@ -61,6 +62,7 @@ from openpitch.core.schema.annotations import (
     open_for_video,
     periods,
 )
+from openpitch.core.stitch.sync import SyncResult, sync_videos
 from openpitch.core.track.run import UNTRACKED, track_analysis
 from openpitch.core.video import FrameIndex, plan_clip, snap_frames
 from openpitch.core.video.clip import ClipRequest, export_clips, unique_outputs
@@ -68,9 +70,13 @@ from openpitch.core.video.proxy import camera_original, make_proxy
 from openpitch.studio.frames import FrameServer, OpenedVideo, Shown
 from openpitch.studio.labeling import BallLabeler
 from openpitch.studio.overlay import AnalysisLoader, Overlay
+from openpitch.studio.second import SecondCamera, camera_name, describe_sync
 from openpitch.studio.timeline import ClipMark, Timeline, format_time
 
 VIDEO_FILTER = "Videos (*.mp4 *.MP4 *.m4v *.mov *.MOV *.mkv *.LRF *.lrf);;All files (*)"
+STITCH_FILTER = "Stitch files (*.stitch.json);;All files (*)"
+#: Nudge of the second camera by hand (s), besides one of its frames.
+NUDGE_SECONDS = 0.1
 #: Playback timer period (ms). The frame shown follows the wall clock, so a slow
 #: decoder drops frames instead of slowing down.
 PLAY_TICK_MS = 10
@@ -139,13 +145,33 @@ class VideoView(QWidget):
         self.labeling = False
         self.ball_label: tuple[float, float, float, float] | None = None
         self.label_caption = ""
+        #: The part of the picture shown, as fractions of its width (the seam view
+        #: shows a half); a short text drawn in a corner (the camera's name).
+        self.crop: tuple[float, float] = (0.0, 1.0)
+        self.align = "center"
+        self.caption = ""
+        #: Where the whole picture is drawn (it may extend past the widget with a crop),
+        #: and the part of the widget it is visible in.
         self._target: QRectF | None = None
+        self._visible: QRectF | None = None
         self._hover: QPointF | None = None
         self.setMouseTracking(True)
 
     def set_image(self, image: QImage | None) -> None:
         self.image = image
         self.update()
+
+    def set_crop(self, crop: tuple[float, float], align: str = "center") -> None:
+        """Show part of the picture (fractions of its width), placed in the middle of
+        the widget or against its ``"left"`` or ``"right"`` edge."""
+        if (crop, align) != (self.crop, self.align):
+            self.crop, self.align = crop, align
+            self.update()
+
+    def set_caption(self, caption: str) -> None:
+        if caption != self.caption:
+            self.caption = caption
+            self.update()
 
     def set_detections(self, detections: list[Detection], off_pitch: list[bool] | None = None):
         off = off_pitch if off_pitch is not None else [False] * len(detections)
@@ -158,7 +184,8 @@ class VideoView(QWidget):
     def to_source(self, pos: QPointF) -> tuple[float, float] | None:
         """The source pixel under ``pos``, or None outside the picture."""
         t, size = self._target, self.source_size
-        if t is None or size is None or not t.contains(pos):
+        visible = self._visible
+        if t is None or size is None or visible is None or not visible.contains(pos):
             return None
         return (
             (pos.x() - t.left()) * size[0] / t.width(),
@@ -304,20 +331,39 @@ class VideoView(QWidget):
         if self.image is None or self.image.isNull():
             p.setPen(QColor("#aaaaaa"))
             p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.placeholder)
+            self._paint_caption(p)
             return
         w, h = self.width(), self.height()
-        scale = min(w / self.image.width(), h / self.image.height())
-        dw, dh = self.image.width() * scale, self.image.height() * scale
+        x0, x1 = self.crop
+        iw, ih = self.image.width(), self.image.height()
+        part = QRectF(x0 * iw, 0, (x1 - x0) * iw, ih)
+        scale = min(w / part.width(), h / ih)
+        dw, dh = part.width() * scale, ih * scale
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        target = QRectF((w - dw) / 2, (h - dh) / 2, dw, dh)
-        p.drawImage(target, self.image)
-        self._target = target
+        left = {"left": 0.0, "right": w - dw}.get(self.align, (w - dw) / 2)
+        visible = QRectF(left, (h - dh) / 2, dw, dh)
+        p.drawImage(visible, self.image, part)
+        # The whole picture's rectangle: source pixels map through it, crop or not.
+        target = QRectF(visible.left() - x0 * iw * scale, visible.top(), iw * scale, dh)
+        self._target, self._visible = target, visible
+        p.setClipRect(visible)
         if self.detections and self.source_size is not None:
             self._paint_detections(p, target)
         if self.source_size is not None and (self.area or self.area_draft is not None):
             self._paint_area(p)
         if self.labeling and self.source_size is not None:
             self._paint_label(p, target)
+        p.setClipping(False)
+        self._paint_caption(p)
+
+    def _paint_caption(self, p: QPainter) -> None:
+        if not self.caption:
+            return
+        box = p.fontMetrics().boundingRect(self.caption).adjusted(-4, -2, 4, 2)
+        box.moveTopLeft(self.rect().topLeft() + QPointF(6, 6).toPoint())
+        p.fillRect(box, QColor(0, 0, 0, 160))
+        p.setPen(QColor("white"))
+        p.drawText(box, Qt.AlignmentFlag.AlignCenter, self.caption)
 
     def _paint_label(self, p: QPainter, target: QRectF) -> None:
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -467,6 +513,7 @@ class MainWindow(QMainWindow):
         self.selected: str | None = None
         self.job: Job | None = None
         self._job_done = None  # called with the job's result
+        self._job_failed = None  # called with the error, instead of a message box
         self._job_title = ""
         self._reopen_at = 0
         self.use_proxy = True
@@ -502,6 +549,21 @@ class MainWindow(QMainWindow):
         self.exact_timer.timeout.connect(self._request_exact)
 
         self.view = VideoView()
+        # The second camera of a rig, view only, next to the main picture.
+        self.second = SecondCamera(hwaccel=hwaccel)
+        self.second.opened.connect(self._second_opened)
+        self.second.failed.connect(self._second_failed)
+        self.second.frameShown.connect(self._second_frame)
+        self.second_view = VideoView()
+        self.second_view.hide()
+        #: The second camera is drawn on the left of the main one.
+        self.second_left = False
+        self.seam_view = False
+        self.pictures = QWidget()
+        self.pictures_row = QHBoxLayout(self.pictures)
+        self.pictures_row.setContentsMargins(0, 0, 0, 0)
+        self.pictures_row.addWidget(self.view, 1)
+        self.pictures_row.addWidget(self.second_view, 1)
         self.view.areaClicked.connect(self._area_clicked)
         self.view.areaEdited.connect(self._area_edited)
         self.view.labelClicked.connect(self._label_clicked)
@@ -534,7 +596,7 @@ class MainWindow(QMainWindow):
         left = QWidget()
         column = QVBoxLayout(left)
         column.setContentsMargins(0, 0, 0, 0)
-        column.addWidget(self.view, 1)
+        column.addWidget(self.pictures, 1)
         column.addLayout(transport)
         column.addWidget(self.timeline)
 
@@ -567,6 +629,10 @@ class MainWindow(QMainWindow):
         self.saved_label.setStyleSheet("color: #b35c00; font-weight: bold;")
         self.statusBar().addPermanentWidget(self.saved_label)
         self.saved_label.hide()
+        # The second camera's sync stays in view while it is open.
+        self.second_label = QLabel()
+        self.statusBar().addPermanentWidget(self.second_label)
+        self.second_label.hide()
         #: The folder of the last export, offered again for the next one.
         self.export_dir: Path | None = None
 
@@ -702,6 +768,58 @@ class MainWindow(QMainWindow):
         )
         analysis.setToolTipsVisible(True)
 
+        second = bar.addMenu("&Second camera")
+        self.open_second_action = self._action(
+            second, "&Open second camera…", None, self.open_second_dialog
+        )
+        self.open_second_action.setToolTip(
+            "The other camera of a two-camera rig, next to this one, synchronized by audio"
+        )
+        self.open_stitch_action = self._action(
+            second, "Open second camera from a &stitch file…", None, self.open_stitch_dialog
+        )
+        self.open_stitch_action.setToolTip(
+            "The other camera of a panorama, with the sync the stitch used"
+        )
+        second.addSeparator()
+        self.resync_action = self._action(second, "Synchronize by &audio", None, self.sync_second)
+        self.set_offset_action = self._action(second, "Set &offset…", None, self.set_offset_dialog)
+        self.second_actions = [
+            self.resync_action,
+            self.set_offset_action,
+            self._action(
+                second, "Second camera 1 frame later", "Alt+Right", lambda: self.nudge_second(1)
+            ),
+            self._action(
+                second, "Second camera 1 frame earlier", "Alt+Left", lambda: self.nudge_second(-1)
+            ),
+            self._action(
+                second,
+                f"Second camera {NUDGE_SECONDS:g} s later",
+                "Alt+Shift+Right",
+                lambda: self.nudge_second(seconds=NUDGE_SECONDS),
+            ),
+            self._action(
+                second,
+                f"Second camera {NUDGE_SECONDS:g} s earlier",
+                "Alt+Shift+Left",
+                lambda: self.nudge_second(seconds=-NUDGE_SECONDS),
+            ),
+        ]
+        second.addSeparator()
+        self.swap_action = self._action(second, "S&wap sides", "X", self.swap_sides)
+        self.seam_action = self._action(second, "S&eam view", "S", self.toggle_seam_view)
+        self.seam_action.setCheckable(True)
+        self.seam_action.setToolTip(
+            "Only the inner halves of both pictures, larger: where the two cameras overlap"
+        )
+        second.addSeparator()
+        self.close_second_action = self._action(
+            second, "&Close second camera", None, self.close_second
+        )
+        self.second_actions += [self.swap_action, self.seam_action, self.close_second_action]
+        second.setToolTipsVisible(True)
+
         view = bar.addMenu("&View")
         self._action(view, "Zoom in", ["+", "="], lambda: self.timeline.zoom(2.0))
         self._action(view, "Zoom out", "-", lambda: self.timeline.zoom(0.5))
@@ -773,6 +891,12 @@ class MainWindow(QMainWindow):
         self.clear_area_action.setEnabled(
             has_video and not drawing and not editing and bool(self.view.area)
         )
+        self.open_second_action.setEnabled(has_video and not busy)
+        self.open_stitch_action.setEnabled(has_video and not busy)
+        for action in self.second_actions:
+            action.setEnabled(has_video and self.second.active)
+        self.resync_action.setEnabled(has_video and self.second.active and not busy)
+        self.seam_action.setChecked(self.seam_view)
 
     # -- opening ----------------------------------------------------------------------
 
@@ -787,6 +911,8 @@ class MainWindow(QMainWindow):
         original = camera_original(path)
         if original is not None:
             path = original
+        if self.second.active and (self.video is None or self.video.path != path):
+            self.close_second()  # the pair belongs to the video that was open
         self.pause()
         self.video = None
         self.annotations = None
@@ -1265,6 +1391,8 @@ class MainWindow(QMainWindow):
         self.timeline.set_playhead(frame)
         self._update_time_label()
         self.server.request(frame, mode)  # type: ignore[arg-type]
+        if self.second.active:
+            self.second.follow(self.index, frame, mode)  # type: ignore[arg-type]
         if self.video is not None and self.video.proxy is not None:
             if mode != "keyframe" and not self.playing:
                 self.exact_timer.start()
@@ -1922,6 +2050,223 @@ class MainWindow(QMainWindow):
         self._reopen_at = frame
         self.open(path)
 
+    # -- second camera ----------------------------------------------------------------
+
+    def open_second_dialog(self) -> None:
+        if self.video is None:
+            return
+        start = str(self.video.path.parent.parent)
+        path, _ = QFileDialog.getOpenFileName(self, "Open second camera", start, VIDEO_FILTER)
+        if path:
+            self.open_second(Path(path))
+
+    def open_second(self, path: Path, sync: SyncResult | None = None) -> Job | None:
+        """Show ``path`` next to the main video. Without ``sync`` it is synchronized by
+        audio, as a job, which is returned."""
+        if self.video is None:
+            return None
+        original = camera_original(Path(path))
+        path = original if original is not None else Path(path)
+        if path == self.video.path:
+            QMessageBox.warning(self, "Second camera", "This is the video that is open.")
+            return None
+        if self.second.active:
+            self.close_second()
+        self.second.open(path, use_proxy=self.use_proxy)
+        self.second.sync = sync
+        self.second.follow(self.video.index, self.current)  # shown once it is open
+        self.second_view.set_image(None)
+        self.second_view.placeholder = f"Opening {camera_name(path)}…"
+        self.second_view.source_size = None
+        self.second_view.show()
+        self._layout_pictures()
+        self._update_second_label()
+        self._update_enabled()
+        return self.sync_second() if sync is None else None
+
+    def open_stitch_dialog(self) -> None:
+        if self.video is None:
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Open stitch file", str(self.video.path.parent), STITCH_FILTER
+        )
+        if path:
+            self.open_from_stitch(Path(path))
+
+    def open_from_stitch(self, path: Path, second: Path | None = None) -> bool:
+        """Open the other camera of the stitch file ``path`` (``second``: where it is,
+        if not where the stitch file says) with the stitch's sync."""
+        from openpitch.core.stitch.run import StitchSources
+
+        if self.video is None:
+            return False
+        try:
+            stitch = StitchSources.load(path)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Not a stitch file", f"{path.name}: {exc}")
+            return False
+        own = self.video.index.content_hash
+        if own == stitch.left_hash:
+            other, other_hash, sync = stitch.right, stitch.right_hash, stitch.sync
+        elif own == stitch.right_hash:
+            other, other_hash, sync = stitch.left, stitch.left_hash, stitch.sync.swapped()
+        else:
+            QMessageBox.warning(
+                self, "Another recording", f"{path.name} was not made from the open video."
+            )
+            return False
+        if second is None:
+            second = Path(other)
+            if not second.is_absolute():
+                second = path.parent / second
+            if not second.is_file():
+                found, _ = QFileDialog.getOpenFileName(
+                    self, f"Where is {second.name}?", str(path.parent), VIDEO_FILTER
+                )
+                if not found:
+                    return False
+                second = Path(found)
+        self.open_second(second, sync=sync)
+        self.second.expected_hash = other_hash
+        # The camera on the left of the stitch goes on the left here too.
+        self.second_left = own == stitch.right_hash
+        self._layout_pictures()
+        self._update_second_label()
+        self.statusBar().showMessage(f"Sync from {path.name}")
+        return True
+
+    def sync_second(self) -> Job | None:
+        """Synchronize the second camera with the main one by their audio (a job)."""
+        if self.video is None or self.second.path is None or self.job is not None:
+            return None
+        main, other = self.video.path, self.second.path
+
+        def done(result: SyncResult) -> None:
+            if self.second.path != other:
+                return
+            self.second.set_sync(result)
+            self._update_second_label()
+            self.statusBar().showMessage(describe_sync(result, 0.0))
+
+        def failed(message: str) -> None:
+            if self.second.path != other:
+                return
+            first = message.split("\n", 1)[0]
+            no_sound = first.startswith("SyncError")
+            reason = first.split(": ", 1)[-1]
+            self._update_second_label()
+            self.statusBar().showMessage(
+                f"No sync from the audio ({reason}). Set the offset by hand:"
+                " Second camera > Set offset…, Alt+arrows to nudge"
+            )
+            if not no_sound:
+                QMessageBox.warning(self, "Synchronizing failed", message)
+
+        job = Job(sync_videos, main, other)
+        label = f"Synchronizing {camera_name(other)} by audio…"
+        return self._run_job(job, label, "Synchronizing", done, failed)
+
+    def set_offset_dialog(self) -> None:
+        if not self.second.active:
+            return
+        value, ok = QInputDialog.getDouble(
+            self,
+            "Second camera offset",
+            "Seconds the second camera started after the main one (negative: before):",
+            self.second.offset,
+            -86400.0,
+            86400.0,
+            4,
+        )
+        if ok:
+            self.set_second_offset(value)
+
+    def set_second_offset(self, offset: float) -> None:
+        self.second.set_offset(offset)
+        self._update_second_label()
+
+    def nudge_second(self, frames: int = 0, seconds: float = 0.0) -> None:
+        """Show the second camera ``frames`` of its frames plus ``seconds`` later."""
+        if not self.second.active:
+            return
+        self.second.nudge(frames * self.second.frame_seconds() + seconds)
+        self._update_second_label()
+
+    def swap_sides(self) -> None:
+        self.second_left = not self.second_left
+        self._layout_pictures()
+
+    def toggle_seam_view(self) -> None:
+        self.seam_view = not self.seam_view and self.second.active
+        self._layout_pictures()
+        self._update_enabled()
+
+    def close_second(self) -> None:
+        if self.job is not None and self._job_title == "Synchronizing":
+            self.job.cancel()
+        self.second.close()
+        self.second_view.hide()
+        self.second_view.set_image(None)
+        self.second_view.set_caption("")
+        self.second_left = self.seam_view = False
+        self._layout_pictures()
+        self._update_second_label()
+        self._update_enabled()
+
+    def _layout_pictures(self) -> None:
+        row = self.pictures_row
+        row.removeWidget(self.view)
+        row.removeWidget(self.second_view)
+        first, last = (
+            (self.second_view, self.view) if self.second_left else (self.view, self.second_view)
+        )
+        row.addWidget(first, 1)
+        row.addWidget(last, 1)
+        seam = self.seam_view and self.second.active
+        row.setSpacing(0 if seam else 4)
+        # The seam view: the left picture's right half against the right one's left half.
+        if seam:
+            first.set_crop((0.5, 1.0), "right")
+            last.set_crop((0.0, 0.5), "left")
+        else:
+            first.set_crop((0.0, 1.0))
+            last.set_crop((0.0, 1.0))
+        shown = self.second.active and self.video is not None
+        self.view.set_caption(camera_name(self.video.path) if shown else "")
+
+    def _update_second_label(self) -> None:
+        if not self.second.active or self.second.path is None:
+            self.second_label.hide()
+            return
+        if self.second.sync is None and self.second.shift == 0.0:
+            text = f"{camera_name(self.second.path)}: not synchronized"
+        else:
+            text = describe_sync(self.second.sync, self.second.shift)
+        self.second_label.setText(text)
+        self.second_label.setToolTip(str(self.second.path))
+        self.second_label.show()
+
+    def _second_opened(self) -> None:
+        video = self.second.video
+        assert video is not None
+        self.second_view.source_size = (video.info.width, video.info.height)
+        self.second_view.set_caption(camera_name(video.path))
+        self._layout_pictures()
+        expected = self.second.expected_hash
+        if expected is not None and video.index.content_hash != expected:
+            self.statusBar().showMessage(
+                f"{video.path.name} is not the file the stitch was made from"
+            )
+
+    def _second_failed(self, message: str) -> None:
+        self.close_second()
+        QMessageBox.critical(self, "Could not open the second camera", message)
+
+    def _second_frame(self, image) -> None:
+        if image is None:
+            self.second_view.placeholder = self.second.note
+        self.second_view.set_image(image)
+
     # -- jobs -------------------------------------------------------------------------
 
     def cancel_job(self) -> None:
@@ -1929,12 +2274,13 @@ class MainWindow(QMainWindow):
             self.job.cancel()
             self.job_label.setText(f"{self._job_title}: cancelling…")
 
-    def _run_job(self, job: Job, label: str, title: str, on_done) -> Job:
+    def _run_job(self, job: Job, label: str, title: str, on_done, on_failed=None) -> Job:
         """Start ``job`` with progress in the status bar; ``on_done(result)`` when it
-        succeeds."""
+        succeeds, ``on_failed(message)`` (default: a message box) when it fails."""
         self.job = job.start()
         self._job_title = title
         self._job_done = on_done
+        self._job_failed = on_failed
         self.job_label.setText(label)
         self.progress.setValue(0)
         for widget in (self.job_label, self.progress, self.cancel_button):
@@ -1960,11 +2306,14 @@ class MainWindow(QMainWindow):
         outcome = job.outcome
         assert outcome is not None
         done, self._job_done = self._job_done, None
+        failed, self._job_failed = self._job_failed, None
         if outcome.kind == "done":
             if done is not None:
                 done(outcome.value)
         elif outcome.kind == "cancelled":
             self.statusBar().showMessage(f"{self._job_title} cancelled")
+        elif failed is not None:
+            failed(outcome.value)
         else:
             QMessageBox.critical(self, f"{self._job_title} failed", outcome.value)
         self._update_enabled()
@@ -1979,5 +2328,6 @@ class MainWindow(QMainWindow):
                 self.job.terminate()
         self.server.stop()
         self.full.stop()
+        self.second.stop()
         self.loader.stop()
         super().closeEvent(event)

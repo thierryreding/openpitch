@@ -27,8 +27,10 @@ hand, the same on both cameras, so that the two pictures match at the seam.
    60 fps). Both microphones hear the same whistles, shouts and kicks from 10 cm apart,
    so the offset comes from cross-correlating the audio in windows spread over the half,
    and a straight-line fit through the offsets gives both the offset and the drift. A
-   clap at the start helps but should not be needed. Studio gets a way to shift one
-   camera by hand when the audio fails (wind, one microphone covered).
+   clap at the start helps but should not be needed. When the audio fails (wind, one
+   microphone covered), Studio's second camera view shifts one camera by hand
+   ([studio.md](studio.md), "Second camera"); that offset is not yet passed on to
+   the stitch.
    The cameras are not genlocked: their frames are captured up to half a frame apart.
    The panorama uses, for every frame of the first camera, the nearest frame of the
    second.
@@ -205,6 +207,9 @@ with little motion; a match will be more). About 5 GB per 30 minute half.
 ## Studio, sharing and analysis
 - Studio opens the panorama like any other video ([studio.md](studio.md)). Its proxy
   makes it play on laptops. Clips are marked and exported from it by stream copy.
+- To check the cameras before (or instead of) stitching, Studio shows one camera's
+  recording next to the other's in sync, with a seam view of the overlap and a
+  shift by hand ([studio.md](studio.md), "Second camera"). It is a view only.
 - Sharing: 4800 px wide HEVC may be too large for some phones and tablets to decode in
   hardware (issue 08). `openpitch recode` can scale it down for sharing (for example to
   3840 px wide).
@@ -219,11 +224,13 @@ with little motion; a match will be more). About 5 GB per 30 minute half.
 - The joined files keep the DJI header (FOV, stabilization) as a tag, but not the
   per-frame `CAM meta` data: automatic levelling from the IMU gravity vector (below)
   would read it from the parts, through the lineage.
-- The by-hand shift in Studio for when the audio fails.
 - Automatic levelling: `--tilt`/`--roll` are by hand. Candidates: vertical lines
   (goal posts, floodlight masts, fence posts) made vertical, or the gravity vector of the
   DJI IMU in the `CAM meta` track ([video.md](video.md), "Footage facts").
 - Setting the crop band (and the levelling) in Studio, like the pitch area.
+- Passing an offset set by hand in Studio on to `openpitch stitch`: today the stitch
+  always takes the audio sync (or a stitch file's), so a recording without common
+  sound cannot be stitched yet.
 - A seam that moves around people near the cameras, if the fixed one shows too much in
   matches (a doubled leg at 5 to 10 m on the training).
 - Exposure that changes during a recording (automatic exposure): the gains are measured
