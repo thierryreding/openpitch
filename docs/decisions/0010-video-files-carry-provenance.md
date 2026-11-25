@@ -1,7 +1,7 @@
 # 0010: Derived video files carry their provenance
 
 - Status: proposed
-- Date: 2026-11-09
+- Date: 2026-11-09, amended 2026-11-25 (the `stitch` step of panoramas, 0012)
 
 ## Context
 Coaches work on recodes: 1080p files made by `openpitch recode`, often from a game file
@@ -17,19 +17,28 @@ Studio only ever sees the recode, so it cannot write the link into the annotatio
 across machines.
 
 ## Decision
-- Every file written by `clip` and `recode` carries its lineage in a container metadata
+- Every file written by `clip`, `recode` and `stitch` carries its lineage in a container metadata
   tag `org.openpitch.provenance` (an MP4/MOV `mdta` key, written with
   `movflags=use_metadata_tags`; a Matroska tag, which Matroska upper-cases, so readers
   match the key case-insensitively).
 - The value is JSON, `{"v": 1, "steps": [...]}`. Steps run from the original footage to
   this file, one per operation, and each new file appends its step to the lineage of its
-  source. A step has `op` (`clip` or `recode`), `source` (`content_hash` as in 0008,
+  source. A step has `op` (`clip`, `recode` or `stitch`), `source` (`content_hash` as in 0008,
   `file_name` as a hint, `width`, `height`, video `time_base`), `pts_offset`,
   `created_at` and `tool`.
 - Time maps back per step: `source_pts = seconds / source.time_base + pts_offset`, with
   `seconds` on the made file's timeline. Image coordinates scale to the source size.
   Steps compose, so a recode maps to the raw recording even after the intermediate game
   file is deleted.
+- A `stitch` step (a panorama of several cameras, 0012) has more than one source.
+  `source` is the first camera, whose timeline the panorama follows, so time maps back
+  to it as for the other steps. `inputs` lists every camera with its `source` and its
+  sync to the first one (`offset` and `drift_ppm`: a camera's stream time is `t * (1 -
+  drift_ppm * 1e-6) - offset` at the first camera's time `t`). `geometry` holds the rig
+  geometry and the panorama's projection (about 1 KB, embedded so that it travels with
+  the file). Pixels map back to a camera through that geometry, not a scale. A lineage
+  with a `stitch` step is a tree: each input's own earlier steps can be found from its
+  fingerprint.
 - Readers ignore unknown fields, so steps can gain fields (e.g. a crop for twin-mode
   exports) within version 1. A missing, unreadable or newer tag means no lineage, never
   an error.
@@ -44,5 +53,7 @@ across machines.
   lineage is then lost, but the file still works.
 - The file name of each source travels with the file. It is only a hint for finding the
   original; identity is the fingerprint.
+- Readers from before the `stitch` step see a panorama as having no lineage (an unknown
+  `op` makes the tag unreadable for them), which is the documented fallback.
 - Not done yet: reading the lineage to apply annotations to an original. That waits for
   the annotations schema.
