@@ -117,6 +117,14 @@ in the audio track and suggests the playing time: the first event suggestion of 
   confidence; [0005](../decisions/0005-per-video-annotations-file.md)). Studio draws
   them hatched; a person confirms (C), adjusts or deletes each one. Running `--apply`
   again replaces only the suggestions nobody reviewed.
+- Every run writes each video's **whistles file**, `<video file name>.whistles.jsonl`
+  next to it, else in the user data directory (like the other per-video files,
+  [0011](../decisions/0011-annotations-file-location.md); [schema.md](schema.md)):
+  every whistle-like sound with its time, length, pitch, peak and whether it was taken
+  for the referee's, with the detector settings and the referee pitch. It is bulk
+  machine output, so it stays out of the annotations file (0005), and a new run
+  replaces it. It is written always, not only with `--apply`: it is cheap and changes
+  no decision of a person.
 - Open: a learned whistle-versus-voice classifier (labels from these candidates), the
   kick-off from positions once the pitch is calibrated, and whistles marking stoppages
   as events.

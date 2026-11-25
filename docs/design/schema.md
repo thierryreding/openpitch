@@ -135,6 +135,23 @@ same header continues.
 A tracked analysis made with motion records the motion file's name and content digest
 in `params.motion`; its detections keep their source pixels.
 
+## Whistles file (per video, machine output)
+`openpitch.core.schema.whistles`, `schema_version` 0: the whistle-like sounds in a
+video's audio ([pipeline.md](pipeline.md), "Whistles"). `<video file name>.whistles.jsonl`
+next to the video, else in the user data directory (`whistles/<scheme>-<digest>.whistles.jsonl`,
+[0011](../decisions/0011-annotations-file-location.md)). Written whole by every run of
+`openpitch whistles` or Studio's Suggest playing time from whistles, replacing the
+previous one: it is regenerated, never edited or resumed.
+
+| type | fields |
+|---|---|
+| `header` | `kind: "whistles"`, `video: {content_hash, path_hint, time_base, start_pts}`, `duration` (s of audio), `recorded` (wall-clock start, if known), `params: {whistle, referee}` (the detector settings), `referee_pitch` (Hz, from all recordings analyzed together; null: too few clear whistles) |
+| `whistle` | `pts` (video pts at its start), `start`, `end` (s of the stream timeline), `pitch`, `sweep`, `jitter` (Hz), `tonality`, `peak` (dB), `kind: short\|long`, `series`, `referee` |
+
+The suggested playing time itself goes into the annotations file as `period`
+suggestions; this file is only the evidence, for Studio's whistle ticks.
+
+## Labels file (per video, ground truth)
 [0013](../decisions/0013-labels-file-for-ground-truth.md); implemented as
 `openpitch.core.schema.labels`, `schema_version` 0. `<video file name>.labels.jsonl`,
 located like the annotations file. Coordinates only, never images.

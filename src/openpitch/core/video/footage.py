@@ -84,6 +84,9 @@ class FootageFile(BaseModel):
     #: DJI FOV setting ("standard", "wide", ...) and stabilization; None if unknown.
     fov: str | None = None
     stabilization: bool | None = None
+    #: For a file made by ``openpitch join`` (docs/decisions/0015): the file names of
+    #: its parts, in order, from its lineage (docs/decisions/0010).
+    joined_from: list[str] | None = None
 
     @property
     def end(self) -> float | None:
@@ -218,6 +221,8 @@ def read_file(path: str | os.PathLike[str]) -> FootageFile:
     start, start_from = _start(created, from_files)
     serial = header.serial if header is not None else None
     fps = info.fps_avg or info.fps_nominal
+    joins = [step for step in info.provenance if step.op == "join" and step.inputs]
+    joined_from = [p.source.file_name for p in joins[-1].inputs] if joins else None
     return FootageFile(
         path=str(path),
         size=info.size,
@@ -240,6 +245,7 @@ def read_file(path: str | os.PathLike[str]) -> FootageFile:
         serial=serial,
         fov=header.fov if header is not None else None,
         stabilization=header.stabilization if header is not None else None,
+        joined_from=joined_from,
     )
 
 
@@ -496,3 +502,73 @@ def check_footage(paths: Iterable[str | os.PathLike[str]]) -> FootageReport:
         warnings=warnings,
         errors=errors,
     )
+
+
+# -- the files of a match -------------------------------------------------------------
+
+
+class MatchFile(BaseModel):
+    """A file that may belong to the same match as a given video (``match_files``)."""
+
+    path: str
+    start: float | None
+    duration: float | None
+    #: Recorded on the same day (local time) as the given video, or it is that video.
+    same_day: bool
+    #: The given video itself.
+    current: bool = False
+    #: A joined file (``openpitch join``): the number of parts it was made of.
+    parts: int = 0
+
+
+def match_files(video: str | os.PathLike[str]) -> list[MatchFile]:
+    """The files in ``video``'s folder from the same camera (serial, else the folder),
+    sorted by start: the recordings that may belong to the same match. A file joined
+    from parts (docs/decisions/0015) stands for them: its parts are left out, by its
+    lineage. Unless ``video`` itself is a part, then the joined file is left out. Files
+    that cannot be read are left out; ``video`` is always in the list."""
+    video = Path(video)
+    folder = video.parent
+    names = sorted(p for p in folder.iterdir() if p.is_file()) if folder.is_dir() else []
+    files: list[FootageFile] = []
+    current: FootageFile | None = None
+    for path in find_videos([*names, video]):
+        try:
+            f = read_file(path)
+        except (ValueError, OSError):
+            continue
+        files.append(f)
+        if path.resolve() == video.resolve():
+            current = f
+    if current is None:
+        return [MatchFile(path=str(video), start=None, duration=None, same_day=True, current=True)]
+    mine = [f for f in files if f.camera == current.camera]
+    present = {Path(f.path).name for f in mine}
+    hidden: set[str] = set()
+    for f in mine:
+        parts = [p for p in f.joined_from or [] if p in present]
+        if not parts:
+            continue
+        if Path(current.path).name in parts:
+            hidden.add(Path(f.path).name)  # the open video is a part: keep the parts
+        else:
+            hidden.update(parts)
+    hidden.discard(Path(current.path).name)
+
+    def day(f: FootageFile):
+        return None if f.start is None else _dt.datetime.fromtimestamp(f.start).date()
+
+    out = [
+        MatchFile(
+            path=f.path,
+            start=f.start,
+            duration=f.duration,
+            same_day=f is current or (day(f) is not None and day(f) == day(current)),
+            current=f is current,
+            parts=len(f.joined_from or []),
+        )
+        for f in mine
+        if Path(f.path).name not in hidden
+    ]
+    out.sort(key=lambda m: (m.start is None, m.start or 0.0, m.path))
+    return out

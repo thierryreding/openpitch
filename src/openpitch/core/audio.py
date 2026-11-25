@@ -75,13 +75,15 @@ def decode_mono(
 
 
 def parse_creation_time(value: str | None) -> _dt.datetime | None:
-    """A container ``creation_time`` tag (ISO 8601), or None if missing or malformed."""
-    if not value:
-        return None
-    try:
-        return _dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        return None
+    """A container ``creation_time`` tag (ISO 8601), or None if missing or malformed.
+    FFmpeg joins a tag found twice with ";" (files joined by ``openpitch join`` read
+    back that way): the first one counts."""
+    for part in (value or "").split(";"):
+        try:
+            return _dt.datetime.fromisoformat(part.strip().replace("Z", "+00:00"))
+        except ValueError:
+            continue
+    return None
 
 
 def creation_time(path: str | os.PathLike[str]) -> _dt.datetime | None:

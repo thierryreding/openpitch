@@ -28,6 +28,11 @@ is the less reliable end of a suggestion, which people review.
 
 Times are seconds of each file's stream timeline, mapped to the video stream's pts for
 periods (pts are the time truth).
+
+**Output.** Each video's whistles go to its whistles file (``save_whistles``,
+``openpitch.core.schema.whistles``), the suggested periods into its annotations as
+suggestions (``apply_periods``). ``playing_time`` does all of it for the files of a
+match, as a job.
 """
 
 from __future__ import annotations
@@ -37,13 +42,12 @@ import os
 from collections.abc import Iterator
 from fractions import Fraction
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict
 
-if TYPE_CHECKING:
-    from openpitch.core.schema.annotations import SeedResult
+from openpitch.core.schema.annotations import SeedResult
+from openpitch.core.schema.whistles import SUFFIX as WHISTLES_SUFFIX
 
 #: Analysis sample rate: whistles and their first harmonic fit below 8 kHz.
 RATE = 16000
@@ -471,6 +475,47 @@ def suggest_periods(
     return out, pitch
 
 
+def _generator(whistle_spec: WhistleSpec | None, referee_spec: RefereeSpec | None):
+    from openpitch.core.schema.annotations import Generator, params_digest
+
+    return Generator(
+        stage=STAGE,
+        params=params_digest(
+            {
+                "whistle": (whistle_spec or WhistleSpec()).model_dump(),
+                "referee": (referee_spec or RefereeSpec()).model_dump(),
+            }
+        ),
+    )
+
+
+def period_events(
+    suggestions: list[PeriodSuggestion],
+    content_hash: str,
+    whistle_spec: WhistleSpec | None = None,
+    referee_spec: RefereeSpec | None = None,
+) -> list:
+    """The ``period`` suggestions (annotations ``Event``) of one video's suggested
+    periods, for ``Annotations.seed(events, STAGE)``."""
+    from openpitch.core.schema.annotations import PERIOD, Event, auto_id
+
+    generator = _generator(whistle_spec, referee_spec)
+    return [
+        Event(
+            id=auto_id(content_hash, STAGE, PERIOD, s.pts_start, s.pts_end),
+            event_type=PERIOD,
+            pts_start=s.pts_start,
+            pts_end=s.pts_end,
+            title=f"Playing time {s.half + 1} (from whistles)",
+            source="auto",
+            status="suggested",
+            generator=generator,
+            confidence=s.confidence,
+        )
+        for s in suggestions
+    ]
+
+
 def apply_periods(
     suggestions: list[PeriodSuggestion],
     whistle_spec: WhistleSpec | None = None,
@@ -481,46 +526,147 @@ def apply_periods(
     repeated changes nothing; reviewed and rejected periods stay as the person left
     them. ``whistle_spec`` and ``referee_spec``: the settings the suggestions came from
     (their digest is recorded)."""
-    from openpitch.core.schema.annotations import (
-        PERIOD,
-        Event,
-        Generator,
-        auto_id,
-        open_for_video,
-        params_digest,
-    )
+    from openpitch.core.schema.annotations import open_for_video
     from openpitch.core.video import load_frame_index
 
-    generator = Generator(
-        stage=STAGE,
-        params=params_digest(
-            {
-                "whistle": (whistle_spec or WhistleSpec()).model_dump(),
-                "referee": (referee_spec or RefereeSpec()).model_dump(),
-            }
-        ),
-    )
     by_path: dict[str, list[PeriodSuggestion]] = {}
     for s in suggestions:
         by_path.setdefault(s.path, []).append(s)
     written = []
     for path, found in by_path.items():
-        index = load_frame_index(path)
-        annotations = open_for_video(path, index)
+        annotations = open_for_video(path, load_frame_index(path))
         content_hash = annotations.header.video.content_hash
-        events = [
-            Event(
-                id=auto_id(content_hash, STAGE, PERIOD, s.pts_start, s.pts_end),
-                event_type=PERIOD,
-                pts_start=s.pts_start,
-                pts_end=s.pts_end,
-                title=f"Playing time {s.half + 1} (from whistles)",
-                source="auto",
-                status="suggested",
-                generator=generator,
-                confidence=s.confidence,
-            )
-            for s in found
-        ]
+        events = period_events(found, content_hash, whistle_spec, referee_spec)
         written.append((annotations.path, annotations.seed(events, STAGE)))
     return written
+
+
+# -- the whistles file ------------------------------------------------------------------
+
+
+def whistles_file(
+    recording: Recording,
+    content_hash: str,
+    pitch: float | None,
+    whistle_spec: WhistleSpec | None = None,
+    referee_spec: RefereeSpec | None = None,
+):
+    """A recording's whistles as a whistles file (``openpitch.core.schema.whistles``),
+    the referee's marked by ``pitch`` (from all recordings of the match)."""
+    from openpitch.core.schema.whistles import Header, WhistleRecord, WhistlesFile, WhistlesVideo
+
+    referee_spec = referee_spec or RefereeSpec()
+    header = Header(
+        video=WhistlesVideo(
+            content_hash=content_hash,
+            path_hint=Path(recording.path).name,
+            time_base=recording.time_base,
+            start_pts=recording.start_pts,
+        ),
+        duration=recording.duration,
+        recorded=recording.created,
+        params={
+            "whistle": (whistle_spec or WhistleSpec()).model_dump(mode="json"),
+            "referee": referee_spec.model_dump(mode="json"),
+        },
+        referee_pitch=pitch,
+    )
+    marked = referee_whistles(recording.whistles, pitch, referee_spec)
+    records = [
+        WhistleRecord(pts=recording.pts(w.start), **w.model_dump(), type="whistle") for w in marked
+    ]
+    return WhistlesFile(header=header, whistles=records)
+
+
+def save_whistles(
+    recording: Recording,
+    pitch: float | None,
+    whistle_spec: WhistleSpec | None = None,
+    referee_spec: RefereeSpec | None = None,
+    *,
+    output: str | os.PathLike[str] | None = None,
+) -> Path:
+    """Write (or replace) a recording's whistles file: at ``output``, else next to the
+    video or in the user data directory. Returns where it went."""
+    from openpitch.core.fingerprint import fingerprint
+    from openpitch.core.schema.whistles import default_whistles_path
+
+    content_hash = fingerprint(recording.path)
+    target = Path(output) if output is not None else None
+    if target is None:
+        target = default_whistles_path(recording.path, content_hash)
+    file = whistles_file(recording, content_hash, pitch, whistle_spec, referee_spec)
+    return file.write(target)
+
+
+class PlayingTimeRun(BaseModel):
+    """What ``playing_time`` found and wrote."""
+
+    referee_pitch: float | None
+    #: Per file, in the order given: its path, its whistles file, how many whistle-like
+    #: sounds it has and how many of them are the referee's.
+    files: list[tuple[str, str, int, int]]
+    periods: list[PeriodSuggestion]
+    #: Annotations seeded: (video, annotations file, result).
+    seeded: list[tuple[str, str, SeedResult]] = []
+
+    @property
+    def referee_count(self) -> int:
+        return sum(f[3] for f in self.files)
+
+    @property
+    def halves(self) -> int:
+        return len({s.half for s in self.periods})
+
+
+def playing_time(
+    paths: list[str | os.PathLike[str]],
+    *,
+    seed: bool = True,
+    seed_except: list[str | os.PathLike[str]] | None = None,
+    whistles_dir: str | os.PathLike[str] | None = None,
+    whistle_spec: WhistleSpec | None = None,
+    referee_spec: RefereeSpec | None = None,
+    progress=None,
+    cancel=None,
+) -> PlayingTimeRun:
+    """The playing time of a match from its recordings' whistles (a job): every file's
+    whistles (``whistles_in_video``), the periods over all of them (``suggest_periods``),
+    each file's whistles file written (into ``whistles_dir`` if given), and with
+    ``seed`` the periods seeded into the annotations (``apply_periods``) of every video
+    but those in ``seed_except`` (Studio seeds the open video itself, through the
+    annotations it holds)."""
+    from openpitch.core.jobs import checked_progress
+
+    report = checked_progress(progress, cancel)
+    sizes = [max(1, os.path.getsize(p)) for p in paths]
+    total = float(sum(sizes))
+    done = 0.0
+    recordings = []
+    for path, size in zip(paths, sizes, strict=True):
+
+        def part(fraction: float, done=done, size=size) -> None:
+            report(0.95 * (done + fraction * size) / total)
+
+        recordings.append(whistles_in_video(path, whistle_spec, progress=part, cancel=cancel))
+        done += size
+    suggestions, pitch = suggest_periods(recordings, referee_spec)
+    files = []
+    for rec in recordings:
+        output = None
+        if whistles_dir is not None:
+            output = Path(whistles_dir) / (Path(rec.path).name + WHISTLES_SUFFIX)
+        written = save_whistles(rec, pitch, whistle_spec, referee_spec, output=output)
+        marked = referee_whistles(rec.whistles, pitch, referee_spec)
+        files.append((rec.path, str(written), len(marked), sum(w.referee for w in marked)))
+    report(0.97)
+    seeded = []
+    if seed:
+        skip = {Path(p).resolve() for p in seed_except or []}
+        mine = [s for s in suggestions if Path(s.path).resolve() not in skip]
+        videos = list(dict.fromkeys(s.path for s in mine))  # apply_periods' order
+        written = apply_periods(mine, whistle_spec, referee_spec)
+        for video, (path, result) in zip(videos, written, strict=True):
+            seeded.append((video, str(path), result))
+    report(1.0)
+    return PlayingTimeRun(referee_pitch=pitch, files=files, periods=suggestions, seeded=seeded)

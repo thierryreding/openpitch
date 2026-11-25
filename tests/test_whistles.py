@@ -4,6 +4,7 @@
 import datetime as dt
 import json
 from fractions import Fraction
+from pathlib import Path
 
 import av
 import numpy as np
@@ -264,3 +265,152 @@ def test_apply_periods_seeds_suggestions(videos, tmp_path):
     assert (event.pts_start, event.pts_end, event.confidence) == (p(10), p(60), 0.6)
     ((_, again),) = apply_periods([suggestion])
     assert again.added == 0 and len(Annotations.load(path).events) == 1
+
+
+# -- the whistles file ------------------------------------------------------------------
+
+
+def test_whistles_file_round_trip(tmp_path):
+    from openpitch.core.events.whistles import whistles_file
+    from openpitch.core.schema.whistles import (
+        Header,
+        WhistleRecord,
+        WhistlesFile,
+        dump_record,
+        parse_record,
+    )
+
+    rec = R("a.mp4", 0, 1000, [W(100, 0.3), W(200, 0.9), W(300, 1.6), W(400, 0.9, pitch=2500)])
+    file = whistles_file(rec, "opfp1:abc", 3600.0)
+    assert [w.referee for w in file.whistles] == [True, True, True, False]
+    assert file.whistles[1].pts == 200 * 60000 and file.whistles[2].seconds == pytest.approx(1.6)
+    for record in [file.header, *file.whistles]:
+        assert parse_record(dump_record(record)) == record
+    assert isinstance(file.header, Header) and isinstance(file.whistles[0], WhistleRecord)
+    path = file.write(tmp_path / "a.mp4.whistles.jsonl")
+    assert WhistlesFile.load(path) == file
+    assert file.header.params["referee"]["end_seconds"] == 1.5
+    # Written again: replaced, not appended.
+    file.write(path)
+    assert len(path.read_text().splitlines()) == 5
+
+
+def test_whistles_file_location(tmp_path, monkeypatch):
+    from openpitch.core.events.whistles import save_whistles
+    from openpitch.core.fingerprint import fingerprint
+    from openpitch.core.schema.whistles import fallback_path, find_whistles
+
+    x, _ = scene()
+    src = _video_with_audio(tmp_path / "match.mp4", x)
+    rec = whistles_in_video(src)
+    h = fingerprint(src)
+    assert find_whistles(h, src) is None
+    path = save_whistles(rec, 3600.0)
+    assert path == tmp_path / "match.mp4.whistles.jsonl"
+    assert find_whistles(h, src) == path
+    # A read-only folder: the user data directory.
+    ro = tmp_path / "ro"
+    ro.mkdir()
+    other = ro / "match.mp4"
+    other.write_bytes(src.read_bytes())
+    ro.chmod(0o555)
+    try:
+        rec2 = rec.model_copy(update={"path": str(other)})
+        path2 = save_whistles(rec2, 3600.0)
+        assert path2 == fallback_path(h) and find_whistles(h, other) == path2
+    finally:
+        ro.chmod(0o755)
+
+
+def test_whistles_cli_writes_the_file(tmp_path):
+    from openpitch.core.schema.whistles import WhistlesFile
+
+    x, _ = scene()
+    src = _video_with_audio(tmp_path / "match.mp4", x)
+    result = CliRunner().invoke(main, ["whistles", str(src)])
+    assert result.exit_code == 0, result.output
+    saved = WhistlesFile.load(tmp_path / "match.mp4.whistles.jsonl")
+    assert abs(saved.header.referee_pitch - 3600) < 60
+    assert saved.header.video.path_hint == "match.mp4"
+    assert sum(w.referee for w in saved.whistles) == 4
+    assert "saved to" in result.output
+
+
+SHORT_HALVES = RefereeSpec(min_half=5.0, min_break=1.0)
+
+
+def match_audio() -> np.ndarray:
+    """20 s: a kick-off whistle at 2 s, three clear whistles, the end of the half at 16 s."""
+    x = pink(20.0)
+    for at, seconds in [(2.0, 0.3), (5.0, 0.8), (8.0, 0.8), (11.0, 0.8), (16.0, 2.0)]:
+        place(x, at, whistle(seconds))
+    return x
+
+
+def test_playing_time_job(tmp_path):
+    from openpitch.core.events.whistles import playing_time
+    from openpitch.core.schema.annotations import Annotations, find_annotations
+    from openpitch.core.schema.whistles import WhistlesFile
+
+    src = _video_with_audio(tmp_path / "match.mp4", match_audio())
+    out = tmp_path / "out"
+    seen = []
+    run = playing_time([src], referee_spec=SHORT_HALVES, whistles_dir=out, progress=seen.append)
+    assert run.referee_pitch and abs(run.referee_pitch - 3600) < 60
+    ((s),) = run.periods
+    assert abs(s.start - 2.0) < 0.1 and abs(s.end - 18.0) < 0.1
+    assert run.halves == 1 and run.referee_count == 5
+    assert seen[-1] == 1.0 and seen == sorted(seen)
+    assert run.files[0][1] == str(out / "match.mp4.whistles.jsonl")
+    assert len(WhistlesFile.load(out / "match.mp4.whistles.jsonl").whistles) >= 5
+    assert not (tmp_path / "match.mp4.whistles.jsonl").exists()
+    ((video, path, seeded),) = run.seeded
+    assert video == str(src) and seeded.added == 1
+    (event,) = Annotations.load(path).events
+    assert event.suggested
+    # The open video is left to Studio.
+    other = tmp_path / "b" / "match.mp4"
+    other.parent.mkdir()
+    other.write_bytes(src.read_bytes())
+    run = playing_time([other], referee_spec=SHORT_HALVES, seed_except=[other])
+    assert run.seeded == [] and len(run.periods) == 1
+    from openpitch.core.fingerprint import fingerprint
+
+    assert find_annotations(fingerprint(other), other) is None
+
+
+def test_match_files_prefer_the_joined_file(tmp_path):
+    from openpitch.core.video.footage import match_files
+    from openpitch.core.video.join import join
+    from test_join import _recorded
+
+    a1 = _recorded(tmp_path / "A1.MP4", 0.0)
+    a2 = _recorded(tmp_path / "A2.MP4", 4.0)
+    joined = Path(join([a1, a2]).output)
+    later = _recorded(tmp_path / "B1.MP4", 3600.0)
+    next_day = _recorded(tmp_path / "C1.MP4", 86400.0)
+
+    def listing(video):
+        return [(Path(m.path).name, m.same_day, m.current, m.parts) for m in match_files(video)]
+
+    assert listing(joined) == [
+        (joined.name, True, True, 2),
+        (later.name, True, False, 0),
+        (next_day.name, False, False, 0),
+    ]
+    # Opened on a part: the parts, not the joined file.
+    assert [n for n, *_ in listing(a2)] == ["A1.MP4", "A2.MP4", "B1.MP4", "C1.MP4"]
+    assert listing(a2)[1][2] is True
+    # The joined file keeps the first part's creation time, so it sits right in time.
+    assert whistles_in_video(joined).created == whistles_in_video(a1).created is not None
+
+
+def test_creation_time_of_a_joined_file():
+    """``openpitch join`` output reads back its creation time twice, joined by ";"."""
+    from openpitch.core.audio import parse_creation_time
+
+    t = dt.datetime(2026, 1, 1, 10, tzinfo=dt.UTC)
+    both = "2026-01-01T10:00:00.000000Z;2026-01-01T10:00:00.000000Z"
+    assert parse_creation_time(both) == t
+    assert parse_creation_time("junk;2026-01-01T10:00:00Z") == t
+    assert parse_creation_time("") is None and parse_creation_time(None) is None

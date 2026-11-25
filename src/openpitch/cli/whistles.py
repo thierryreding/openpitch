@@ -37,10 +37,15 @@ def whistles_cmd(videos: tuple[Path, ...], show_all: bool, as_json: bool, apply:
     that continue each other are joined by their creation time, and a gap between
     recordings is a break. Ends of halves (long whistles) are found more reliably than
     kick-offs; check the suggestion in Studio.
+
+    Every video's whistles are saved to its whistles file (<video>.whistles.jsonl next
+    to it, or in the user data directory), replacing an earlier one: Studio draws them
+    on the timeline.
     """
     from openpitch.core.events.whistles import (
         apply_periods,
         referee_whistles,
+        save_whistles,
         suggest_periods,
         whistles_in_video,
     )
@@ -62,6 +67,12 @@ def whistles_cmd(videos: tuple[Path, ...], show_all: bool, as_json: bool, apply:
                 raise click.ClickException(f"{video}: {e}") from e
     suggestions, pitch = suggest_periods(recordings)
     marked = [referee_whistles(r.whistles, pitch) for r in recordings]
+    saved = []
+    for r in recordings:
+        try:
+            saved.append(save_whistles(r, pitch))
+        except OSError as e:
+            raise click.ClickException(f"{r.path}: cannot write the whistles file: {e}") from e
 
     if as_json:
         click.echo(
@@ -72,9 +83,10 @@ def whistles_cmd(videos: tuple[Path, ...], show_all: bool, as_json: bool, apply:
                         {
                             "path": r.path,
                             "duration": r.duration,
+                            "whistles_file": str(path),
                             "whistles": [w.model_dump() for w in ws if show_all or w.referee],
                         }
-                        for r, ws in zip(recordings, marked, strict=True)
+                        for r, ws, path in zip(recordings, marked, saved, strict=True)
                     ],
                     "periods": [s.model_dump() for s in suggestions],
                 },
@@ -85,9 +97,9 @@ def whistles_cmd(videos: tuple[Path, ...], show_all: bool, as_json: bool, apply:
         click.echo(
             f"referee whistle pitch: {pitch:.0f} Hz" if pitch else "referee pitch: not found"
         )
-        for r, ws in zip(recordings, marked, strict=True):
+        for r, ws, path in zip(recordings, marked, saved, strict=True):
             shown = [w for w in ws if show_all or w.referee]
-            click.echo(f"{Path(r.path).name}: {len(shown)} whistles")
+            click.echo(f"{Path(r.path).name}: {len(shown)} whistles (saved to {path})")
             for w in shown:
                 tag = "referee" if w.referee else "other"
                 click.echo(
