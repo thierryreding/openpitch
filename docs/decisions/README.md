@@ -37,3 +37,4 @@ Template:
 | [0013](0013-labels-file-for-ground-truth.md) | Ground truth lives in a per-video labels file | accepted |
 | [0014](0014-every-analysis-is-an-openpitch-tool.md) | Every analysis is an OpenPitch tool, with no hosted service needed | accepted |
 | [0015](0015-split-recordings-are-joined-into-one-file.md) | Split recordings are joined into one file | accepted |
+| [0016](0016-virtual-camera-paths-for-panoramas.md) | A virtual camera shows panoramas, along paths stored with clips | proposed |

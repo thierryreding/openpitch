@@ -109,6 +109,11 @@ Phase 1 was accepted on 2026-11-08. Phases 2-6 are still proposed.
    unreviewed suggestions, so machine output never overwrites what a person decided.
    The playing time from whistles works this way already. The score at
    any moment follows from the accepted goals, which coaches can also mark by hand.
+   - A virtual camera for panoramas
+     ([0016](../decisions/0016-virtual-camera-paths-for-panoramas.md), proposed): Studio
+     shows the panorama as a normal camera view or a Panini overview, and clips carry a
+     camera path, set by hand or following the action from the tracking data, so that
+     highlights export as normal 1080p videos.
 6. Live capture on Jetson.
 
 CV experiments (detector/tracker comparison, homography) can run alongside phase 1, as
