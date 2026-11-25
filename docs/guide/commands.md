@@ -23,3 +23,18 @@ Read the warnings before analyzing or stitching:
   stabilization on (turn it off on a tripod or mast).
 
 See [design/video.md](../design/video.md), "Checking footage".
+
+## How far the camera moved
+```sh
+uv run openpitch motion game.mp4                 # measure (needs the cv extra), then summarize
+uv run openpitch motion game.mp4 --summary       # summarize the motion measured before
+```
+Studio's Analysis > Measure camera motion and `openpitch motion` measure how a camera
+on a tripod or mast moved. The summary says how far the worst point of the pitch area
+(or of a grid over the picture, if no area is drawn) moved from the first frame: the
+median, the high percentiles and the maximum with its time, and per 5 minutes. A few
+pixels is the measurement's own noise. A small change between measured frames next to
+a large displacement means the camera drifted slowly; a large one means it swayed.
+New references are knocks or re-aims: check the pitch area at their times.
+
+See [design/pipeline.md](../design/pipeline.md), "Camera sway".

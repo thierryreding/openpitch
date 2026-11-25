@@ -186,7 +186,8 @@ accordingly; check it and adjust it if needed. On the command line:
 This works for a camera that stays where it is aimed (a fixed wide-angle camera). If it
 sways on a tall mast in the wind, run Analysis > Measure camera motion once: Studio then
 moves the area along with the picture, and Track players corrects for the sway (run it
-again afterwards). On a camera that pans to follow play, the pitch moves too far in the
+again afterwards). When it is done, the status bar says how far the picture moved
+under the area. On a camera that pans to follow play, the pitch moves too far in the
 picture for this.
 
 The command line has more settings, e.g. tiled detection for distant players:

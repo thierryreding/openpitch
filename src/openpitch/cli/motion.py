@@ -33,6 +33,12 @@ import click
 @click.option("--start", default=0.0, help="Start time in seconds.")
 @click.option("--duration", type=float, help="Seconds to measure (default: to the end).")
 @click.option("--no-proxy", is_flag=True, help="Measure on the original even with a proxy.")
+@click.option(
+    "--summary",
+    is_flag=True,
+    help="Measure nothing: summarize the existing motion file (-o, or the video's).",
+)
+@click.option("--json", "as_json", is_flag=True, help="With --summary: print it as JSON.")
 def motion_cmd(
     video: Path,
     output: Path | None,
@@ -42,20 +48,38 @@ def motion_cmd(
     start: float,
     duration: float | None,
     no_proxy: bool,
+    summary: bool,
+    as_json: bool,
 ) -> None:
     """Measure how the camera of VIDEO moved (sway on a mast, a knock).
 
     Writes the video's motion file; 'openpitch track' then uses it, so that the pitch
     area holds in every frame. Needs OpenCV (uv sync --extra cv). Run the same command
-    again to continue an interrupted run.
+    again to continue an interrupted run. With --summary, shows how far the picture
+    moved (over the pitch area, or a grid without one) from the motion file, without
+    measuring.
     """
+    from openpitch.core.motion.summary import format_summary, summarize_video_motion
+    from openpitch.core.schema.motion import MotionError
+
+    if summary:
+        try:
+            s = summarize_video_motion(video, output)
+        except (MotionError, ValueError, OSError) as e:
+            raise click.ClickException(str(e)) from e
+        if as_json:
+            click.echo(s.model_dump_json(indent=2))
+        else:
+            click.echo(s.path)
+            for line in format_summary(s):
+                click.echo(line)
+        return
     from openpitch.core.motion.estimate import unavailable
 
     reason = unavailable()
     if reason:
         raise click.ClickException(reason)
     from openpitch.core.motion.run import motion_video
-    from openpitch.core.schema.motion import MotionError
     from openpitch.core.video import load_frame_index
 
     index = load_frame_index(video)
@@ -96,3 +120,8 @@ def motion_cmd(
         f" more (at most {result.max_displacement:.1f} px), {result.references} references,"
         f" {result.seconds:.1f} s ({result.fps:.0f} frames/s)"
     )
+    try:
+        for line in format_summary(summarize_video_motion(video, result.output), short=True):
+            click.echo(f"  {line}")
+    except (MotionError, ValueError, OSError) as e:
+        click.echo(f"  no summary: {e}")

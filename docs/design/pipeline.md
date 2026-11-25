@@ -221,12 +221,24 @@ any of them per frame is not the answer; measuring the sway is.
   half-way wrecked it: 431 switches a minute, ball precision 0.40. With the motion
   compensated, exact or with the estimator's errors measured on real footage (about
   half a pixel), all of it came back to the scores of a still camera.
-- Studio: Analysis > Measure camera motion ([studio.md](studio.md)).
+- Studio: Analysis > Measure camera motion ([studio.md](studio.md)); the status bar
+  then shows how far the worst pitch-area point moved.
+- `openpitch motion VIDEO --summary` (`openpitch.core.motion.summary`) reads an
+  existing motion file without measuring (`--json` for all of it); a measuring run
+  ends with its short form. Over the pitch area's points (a 5x4 grid over the picture
+  without one), each measured frame's homography moves the worst point by some pixels:
+  their median, 95th and 99th percentile and maximum (and when), the same per 5
+  minutes, the change of that displacement between consecutive measured frames (95th,
+  99th, max; small against the displacement itself means slow drift, large means
+  sway) and the largest move of a single point between them, the fit errors (median,
+  95th), and the references (knocks, re-aims) with their times.
 - Measured on a real half (28 minutes, static wide view on a tripod on the ground, an
-  autumn afternoon; SIFT on the LRF proxy, every 2nd frame): the camera did not sway,
-  it drifted. The worst point of the pitch area moved a median 8.7 px from the first
-  frame (95th percentile 14, at most 19 px in the 4K picture), slowly over minutes;
-  between analyzed frames the change was under 1.9 px in 95% of them. Fit errors were
+  autumn afternoon; SIFT on the LRF proxy, every 2nd frame; `openpitch motion
+  --summary`): the camera did not sway, it drifted. The worst point of the pitch area
+  moved a median 8.7 px from the first frame (95th percentile 14.4, 99th 16.9, at most
+  19 px in the 4K picture, a quarter of an hour in), slowly over minutes (per 5
+  minutes medians of 13, 8, 8.5, 6, 8 and 10 px); between analyzed frames that
+  displacement changed by under 1.9 px in 95% of them (3.7 px in 99%). Fit errors were
   a median 0.9 px. That is more than the pitch area's margin for a far player (0.1 box
   heights, about 6 px), so the area and the static spots need the motion even on a
   tripod; tracking itself barely changed with it (1221 against 1224 tracks, the ball

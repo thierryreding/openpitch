@@ -271,6 +271,9 @@ class MotionTrack:
         matrices: np.ndarray,
         linked: np.ndarray,
         step: int,
+        pts: np.ndarray | None = None,
+        errors: np.ndarray | None = None,
+        references: list[Reference] | None = None,
     ) -> None:
         self.header = header
         self.frames = frames
@@ -278,17 +281,24 @@ class MotionTrack:
         self._linked = linked
         #: Largest gap (frames) bridged by interpolation.
         self.step = step
+        #: Per measured frame: its pts and the fit error (NaN where unknown).
+        self.pts = np.zeros(len(frames), np.int64) if pts is None else pts
+        self.errors = np.full(len(frames), np.nan) if errors is None else errors
+        #: The reference records, in file order.
+        self.references = references or []
 
     @classmethod
     def load(cls, path: str | os.PathLike[str]) -> MotionTrack:
         header: Header | None = None
         to_root = np.eye(3)
         linked = True
-        frames, mats, links = [], [], []
+        frames, mats, links, pts, errors = [], [], [], [], []
+        references: list[Reference] = []
         for record in iter_records(path):
             if isinstance(record, Header):
                 header = record
             elif isinstance(record, Reference):
+                references.append(record)
                 if record.id == 0:
                     to_root, linked = np.eye(3), True
                 elif record.to_previous is not None and linked:
@@ -301,6 +311,8 @@ class MotionTrack:
                 frames.append(record.frame)
                 mats.append(m / m[2, 2])
                 links.append(linked)
+                pts.append(record.pts)
+                errors.append(np.nan if record.error is None else record.error)
         if header is None:
             raise MotionError(f"{path}: no header")
         f = np.array(frames, np.int64)
@@ -312,7 +324,15 @@ class MotionTrack:
             np.array(mats).reshape(-1, 3, 3)[order],
             np.array(links, bool)[order],
             max(1, step),
+            np.array(pts, np.int64)[order],
+            np.array(errors, np.float64)[order],
+            references,
         )
+
+    @property
+    def linked_mask(self) -> np.ndarray:
+        """Per measured frame, whether it relates to the first reference."""
+        return self._linked
 
     def at(self, frame: int) -> np.ndarray | None:
         """The homography of ``frame`` to the first reference (None: not measured)."""

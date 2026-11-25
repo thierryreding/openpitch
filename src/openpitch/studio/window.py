@@ -1863,10 +1863,19 @@ class MainWindow(QMainWindow):
         path = self.video.path
 
         def done(result) -> None:
+            from openpitch.core.motion.summary import summarize_video_motion
+
+            moved = ""
+            try:
+                d = summarize_video_motion(path, result.output).displacement
+            except (ValueError, OSError):
+                d = None
+            if d is not None:
+                moved = f", the worst point a median {d.median:.1f} px (95th {d.p95:.1f})"
             self.statusBar().showMessage(
                 f"Camera motion: {result.moved} of {result.frames} frames moved by a pixel"
-                f" or more (at most {result.max_displacement:.0f} px). Track players again to"
-                " use it."
+                f" or more (at most {result.max_displacement:.0f} px{moved}). Track players"
+                " again to use it."
             )
             if self.video is not None and self.video.path == path:
                 self._load_motion()
