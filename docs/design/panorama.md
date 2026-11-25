@@ -3,8 +3,9 @@
 How a recording from the two-camera rig becomes one panorama video
 ([0012](../decisions/0012-two-camera-recordings-become-one-panorama.md)). Built: the
 audio sync (step 2) and `openpitch stitch` (steps 3 to 7, one file per camera at a
-time), measured on a training recorded with the two-camera rig. Not built: joining a
-camera's split files (step 1). How to use it: [guide/stitch.md](../guide/stitch.md).
+time), measured on a training recorded with the two-camera rig. Split files are joined
+before the stitch (step 1, `openpitch join`). How to use it:
+[guide/stitch.md](../guide/stitch.md).
 
 ## The rig
 Two cameras of the same model side by side on a bracket, angled outwards, in a
@@ -16,8 +17,11 @@ hand, the same on both cameras, so that the two pictures match at the seam.
 
 ## Steps of `openpitch stitch` (a job)
 1. **Join segments.** Each camera splits a recording into 16 GiB files, which continue
-   frame by frame ([video.md](video.md), "Multi-segment recordings"). The job reads
-   them as one stream per camera, without writing a joined copy.
+   frame by frame ([video.md](video.md), "Multi-segment recordings"). They are joined
+   into one file per camera first, by stream copy (`openpitch join`,
+   [0015](../decisions/0015-split-recordings-are-joined-into-one-file.md)), and the
+   stitch takes the joined files. Reading the parts as one stream without the copy
+   stays possible later, if the disk space turns out to be a problem.
 2. **Synchronize.** The two cameras start at different moments, and their clocks run at
    slightly different rates (a few tens of ppm: up to about two frames over a half at
    60 fps). Both microphones hear the same whistles, shouts and kicks from 10 cm apart,
@@ -212,10 +216,9 @@ with little motion; a match will be more). About 5 GB per 30 minute half.
 ## Open
 - Whether audio sync works in a real match (wind, distance to the action, a whole half).
   So far it has only been measured on a training with the action near the cameras.
-- Joining a camera's split files (step 1): the stitch takes one file of each camera at
-  a time, and a half split at 16 GiB needs one run per pair of files, which the cameras
-  do not split at the same moment. The sync is stored in `<output>.stitch.json` and in
-  the lineage.
+- The joined files keep the DJI header (FOV, stabilization) as a tag, but not the
+  per-frame `CAM meta` data: automatic levelling from the IMU gravity vector (below)
+  would read it from the parts, through the lineage.
 - The by-hand shift in Studio for when the audio fails.
 - Automatic levelling: `--tilt`/`--roll` are by hand. Candidates: vertical lines
   (goal posts, floodlight masts, fence posts) made vertical, or the gravity vector of the

@@ -114,6 +114,9 @@ class Recording(BaseModel):
     fps: float | None
     fov: str | None = None
     stabilization: bool | None = None
+    #: For a recording of several files: the command that joins them into one
+    #: (``openpitch join``, docs/decisions/0015).
+    join: str | None = None
 
     @property
     def end(self) -> float | None:
@@ -272,6 +275,36 @@ def _same_fps(a: float | None, b: float | None) -> bool:
     return a is None or b is None or abs(a - b) < FPS_TOLERANCE
 
 
+def continuation_problem(prev: FootageFile, f: FootageFile, *, times: bool = True) -> str | None:
+    """Why ``f`` does not continue the recording of ``prev`` (None: it does): another
+    camera, another mode, or (with ``times``) a start more than ``CONTINUATION`` from
+    ``prev``'s end."""
+    a, b = Path(prev.path).name, Path(f.path).name
+    if f.camera != prev.camera:
+        return f"{b} is from another camera than {a}"
+    if (f.width, f.height) != (prev.width, prev.height):
+        return f"{b} is {f.width}x{f.height}, {a} {prev.width}x{prev.height}"
+    if not _same_fps(f.fps, prev.fps):
+        return f"{b} has {f.fps} fps, {a} {prev.fps}"
+    if (f.fov, f.stabilization) != (prev.fov, prev.stabilization):
+        return f"{b} was recorded with other FOV or stabilization settings than {a}"
+    if not times:
+        return None
+    if prev.end is None or f.start is None:
+        return f"the start or end time of {a} or {b} is unknown"
+    if abs(f.start - prev.end) > CONTINUATION:
+        return f"{b} starts {f.start - prev.end:+.1f} s from the end of {a}"
+    return None
+
+
+def join_command(files: list[str]) -> str:
+    """The ``openpitch join`` command that joins the files of a recording (POSIX shell
+    quoting)."""
+    import shlex
+
+    return " ".join(["openpitch", "join", *(shlex.quote(f) for f in files)])
+
+
 def _recordings(files: list[FootageFile], cameras: list[Camera]) -> list[Recording]:
     out: list[Recording] = []
     for cam in cameras:
@@ -279,19 +312,9 @@ def _recordings(files: list[FootageFile], cameras: list[Camera]) -> list[Recordi
         mine.sort(key=lambda f: (f.start is None, f.start or 0.0, f.path))
         current: list[FootageFile] = []
         for f in mine:
-            if current:
-                prev = current[-1]
-                continues = (
-                    prev.end is not None
-                    and f.start is not None
-                    and abs(f.start - prev.end) <= CONTINUATION
-                    and (f.width, f.height) == (prev.width, prev.height)
-                    and _same_fps(f.fps, prev.fps)
-                    and (f.fov, f.stabilization) == (prev.fov, prev.stabilization)
-                )
-                if not continues:
-                    out.append(_recording(current))
-                    current = []
+            if current and continuation_problem(current[-1], f) is not None:
+                out.append(_recording(current))
+                current = []
             current.append(f)
         if current:
             out.append(_recording(current))
@@ -310,6 +333,7 @@ def _recording(files: list[FootageFile]) -> Recording:
         fps=first.fps,
         fov=first.fov,
         stabilization=first.stabilization,
+        join=join_command([f.path for f in files]) if len(files) > 1 else None,
     )
 
 

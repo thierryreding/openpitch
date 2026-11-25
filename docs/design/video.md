@@ -127,13 +127,62 @@ plays and scrubs it, while the timeline, markers and export use the original
   of each). Frames map through the time from each file's first frame, since frame rates
   and time bases may differ (the LRF of 59.94 fps footage has 29.97 fps).
 
-## Multi-segment recordings (proposed)
+## Multi-segment recordings
 The Osmo Action 6 splits a recording into 16 GiB files (about 28 minutes at 4K60), so a
 30 minute half arrives as two files. Each file's timestamps restart at 0, and the next
-file continues at the next frame. The header `video` may need a list of segments (files
-with hash and offset) forming one virtual timeline, or the ingest pass joins them into
-one game file by stream copy. For the two-camera rig, `openpitch stitch` reads the
-segments of each camera as one stream ([panorama.md](panorama.md)).
+file continues at the next frame. `openpitch join` (`openpitch.core.video.join`,
+[0015](../decisions/0015-split-recordings-are-joined-into-one-file.md)) joins them into
+one file by stream copy before anything else works on it; the parts stay as the archive.
+- Check first (`check_parts`; `--force` overrides): the same codec, codec parameters
+  (SPS/PPS), size, pixel format and frame rate, the same audio (codec, rate, layout),
+  and that each file starts where the previous one ends. For DJI files that is the
+  camera clock in `CAM meta` (below): it must step by one frame interval (±0.5) from
+  the last frame of one file to the first of the next, which reading the start and
+  the last second of each file shows in about 0.1 s. Without a camera clock, the
+  files' times must agree within 5 s as in `openpitch footage` (below,
+  `continuation_problem`).
+- Video: every packet is copied, each part's timestamps shifted so its first frame
+  follows the previous part's video duration (the container's stream duration). The
+  first part keeps its timestamps, so a time in it is the same in the joined file.
+- Audio keeps its position relative to its part's video, so audio and video are as in
+  sync as in the part played alone. The Osmo writes up to about one AAC packet more
+  audio than video into a file that is split (the first part's audio is 23.5 ms longer
+  than its video); audio packets starting at or after the end of the part's video are
+  dropped, and so is audio before a later part's first frame (encoder priming, in files
+  that have it). The last kept packet may overlap the next part by up to one packet
+  (2 ms on the real join); the muxer shortens it.
+- Other tracks are left out. The MP4 muxer cannot write DJI's data tracks (`CAM meta`,
+  `CAM dbgi`) by stream copy ("could not find tag for codec none"); the MOV muxer
+  writes them but without a valid sample entry. PyAV writes no timecode track. The
+  MJPEG cover image is not needed. The first part's DJI header (camera, serial, FOV,
+  stabilization) is kept as a container tag `org.openpitch.dji` (JSON), which
+  `dji.read_header` reads when there is no `CAM meta` track, so `openpitch footage`
+  and the stitch's lens check still know the mode. The per-frame data (camera clock,
+  IMU orientation and gravity, white balance) is lost; read it from the parts.
+- The lineage (0010) has a `join` step with every part, its fingerprint and its start
+  ("Provenance" below). `openpitch probe` lists the parts.
+- Proxies: when every part has its `.LRF`, they are joined too, as
+  `<output stem>.LRF` next to the joined `.MP4`, where `find_proxy` finds it. Each
+  LRF part starts where its MP4 part starts on the joined timeline and is cut at the
+  MP4 part's end: an LRF runs one frame (29.97 fps) longer than its MP4, which would
+  otherwise put the proxy 33 ms late after every join. Only the proxy's video is
+  copied.
+- Annotations: when the joined file has none yet, the views (pitch area) and events of
+  the parts' annotations files are copied into its new one, events shifted by their
+  part's start. A view of a later part is taken only if no earlier part has one with
+  its id. Deleted and rejected events are not carried, so a detector run again may
+  suggest a rejected event again. Analyses are not carried; they are made again on the
+  joined file.
+- Written to `.<name>.partial` and renamed when complete; the proxy first, and a
+  failed or cancelled join removes it again, so it leaves nothing. Not `faststart`
+  (moving the index to the front would rewrite the whole file once more).
+- Measured on a half split into 28:06 and 3:06 (17.2 GB and 1.9 GB, with LRFs): 41 s
+  for the 18.7 GB joined file and its 1.7 GB proxy on a USB SSD, reading and writing
+  the same disk (about 460 MB/s; the parts may partly have been in the page cache).
+  112235 frames, the sum of the parts; one frame interval between every two frames
+  across the join; the frames on both sides of the join decode identical to the parts'
+  frames; the decoded audio of each part's side of the join is sample-identical to the
+  part's audio at the same time (lag 0), with no gap between audio packets.
 
 ## Checking footage
 `openpitch footage PATH...` (`openpitch.core.video.footage`) checks a folder of
@@ -149,7 +198,9 @@ recordings before anything is analyzed. It reads every MP4 and MOV under the pat
   one folder are told apart), else one camera per folder.
 - Recordings: files of one camera that start within 5 s of the previous one's end, in
   the same mode, continue it (the 16 GiB split above) and are one recording; a longer
-  gap (a battery change, half-time) starts a new one.
+  gap (a battery change, half-time) starts a new one. For a recording of several files
+  it prints the `openpitch join` command that joins them (POSIX shell quoting; also
+  `join` in `--json`).
 - With two or more cameras, recordings of different cameras are paired when they
   overlap by at least a quarter of the shorter one (a camera started a few seconds
   before the other stopped its last recording is no pair), with the overlap and the
@@ -237,12 +288,16 @@ and container are independent options:
   previews HEVC and MKV uploads is untested.
 
 ## Provenance
-Files written by `clip` and `recode` carry their lineage in the container tag
-`org.openpitch.provenance` (`openpitch.core.video.provenance`,
+Files written by `clip`, `recode`, `stitch` and `join` carry their lineage in the
+container tag `org.openpitch.provenance` (`openpitch.core.video.provenance`,
 [0010](../decisions/0010-video-files-carry-provenance.md)): one step per operation from
 the original footage on, each naming its source by fingerprint, with its size, time base
 and pts offset. `recode` keeps timestamps (offset 0), `clip` shifts them by the pts of its
-first keyframe. MP4 needs `movflags=use_metadata_tags` to write a custom key; Matroska
+first keyframe. A file made by `join` has a `join` step: `source` is the first part (no
+offset), and `inputs` lists every part with its fingerprint, `start` (pts of its first
+frame on the joined timeline, in the joined file's time base) and `part_start` (that
+frame's pts in the part); `ProvenanceStep.part_at` maps a joined time to the part and its
+pts. MP4 needs `movflags=use_metadata_tags` to write a custom key; Matroska
 upper-cases tag names. `openpitch probe` shows the lineage. Applying annotations made on
 a recode to the original is still to come.
 
@@ -324,8 +379,8 @@ DJI Osmo Action 6, measured on a real match recording from one camera (4:3 4K mo
   adjacent in the pixels too. The timecode track continues across files (it is not time
   of day). It puts the next file 2-4 frames early, which is drop-frame timecode rounding.
 - Other streams: AAC stereo 48 kHz (about 320 kb/s), two per-frame data tracks
-  (`CAM meta`, `CAM dbgi`, below), a timecode track and an MJPEG cover image. `clip` and
-  `recode` keep only video and audio.
+  (`CAM meta`, `CAM dbgi`, below), a timecode track and an MJPEG cover image. `clip`,
+  `recode` and `join` keep only video and audio.
 - The data tracks are protobuf messages without a published schema
   (`tools/dji_metadata.py` decodes the wire format; paths below are field numbers).
   `CAM meta` (`dvtm_ac206.proto`, about 130 bytes per frame): a header in the first

@@ -1,7 +1,9 @@
 # Workflows (proposed, to confirm)
 
 ## 1. Ingest pass (author, first pass over raw footage)
-In Studio, mark game ranges in a long raw recording and export one video file per game by
+A recording the camera split into several files is first joined into one by stream copy
+(`openpitch join`, [0015](../decisions/0015-split-recordings-are-joined-into-one-file.md));
+`openpitch footage` names the files to join. Then, in Studio, mark game ranges in a long raw recording and export one video file per game by
 stream copy (keyframe-snapped, [0006](../decisions/0006-clip-markers-snap-to-keyframes.md)).
 The game file is the unit everything downstream refers to: its own content hash, a
 timeline starting at 0, and smaller to share. The raw recording can be archived. The new

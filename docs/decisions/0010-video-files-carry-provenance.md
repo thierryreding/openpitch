@@ -1,7 +1,8 @@
 # 0010: Derived video files carry their provenance
 
 - Status: proposed
-- Date: 2026-11-09, amended 2026-11-25 (the `stitch` step of panoramas, 0012)
+- Date: 2026-11-09, amended 2026-11-25 (the `stitch` step of panoramas, 0012; the `join`
+  step of split recordings, 0015)
 
 ## Context
 Coaches work on recodes: 1080p files made by `openpitch recode`, often from a game file
@@ -17,13 +18,13 @@ Studio only ever sees the recode, so it cannot write the link into the annotatio
 across machines.
 
 ## Decision
-- Every file written by `clip`, `recode` and `stitch` carries its lineage in a container metadata
-  tag `org.openpitch.provenance` (an MP4/MOV `mdta` key, written with
+- Every file written by `clip`, `recode`, `stitch` and `join` carries its lineage in a
+  container metadata tag `org.openpitch.provenance` (an MP4/MOV `mdta` key, written with
   `movflags=use_metadata_tags`; a Matroska tag, which Matroska upper-cases, so readers
   match the key case-insensitively).
 - The value is JSON, `{"v": 1, "steps": [...]}`. Steps run from the original footage to
   this file, one per operation, and each new file appends its step to the lineage of its
-  source. A step has `op` (`clip`, `recode` or `stitch`), `source` (`content_hash` as in 0008,
+  source. A step has `op` (`clip`, `recode`, `stitch` or `join`), `source` (`content_hash` as in 0008,
   `file_name` as a hint, `width`, `height`, video `time_base`), `pts_offset`,
   `created_at` and `tool`.
 - Time maps back per step: `source_pts = seconds / source.time_base + pts_offset`, with
@@ -39,6 +40,17 @@ across machines.
   the file). Pixels map back to a camera through that geometry, not a scale. A lineage
   with a `stitch` step is a tree: each input's own earlier steps can be found from its
   fingerprint.
+- A `join` step (a recording the camera split into several files, joined into one,
+  0015) also has more than one source. `source` is the first part, and the joined file
+  keeps its timestamps, so time in the first part maps back as for the other steps
+  (`pts_offset` 0). `inputs` lists every part in order with its `source`, `start`
+  (where its first frame is on the joined timeline, in pts of the joined file's video
+  time base, which is the first part's `source.time_base`) and `part_start` (that
+  frame's pts in the part, usually 0). A joined time `t` maps to the last part with
+  `start <= t / time_base`, at part pts `(t / time_base - start) * time_base /
+  part.time_base + part_start`. Image coordinates are the same as in the parts. As
+  with `stitch`, the parts' own earlier steps are found from their fingerprints; the
+  first part's lineage comes before the `join` step.
 - Readers ignore unknown fields, so steps can gain fields (e.g. a crop for twin-mode
   exports) within version 1. A missing, unreadable or newer tag means no lineage, never
   an error.
@@ -53,7 +65,9 @@ across machines.
   lineage is then lost, but the file still works.
 - The file name of each source travels with the file. It is only a hint for finding the
   original; identity is the fingerprint.
-- Readers from before the `stitch` step see a panorama as having no lineage (an unknown
-  `op` makes the tag unreadable for them), which is the documented fallback.
+- Readers from before the `stitch` or `join` step see a panorama or a joined file as
+  having no lineage (an unknown `op` makes the tag unreadable for them), which is the
+  documented fallback. Tags written before these steps read unchanged: the new fields
+  are optional.
 - Not done yet: reading the lineage to apply annotations to an original. That waits for
   the annotations schema.

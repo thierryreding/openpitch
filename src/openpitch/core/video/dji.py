@@ -18,6 +18,9 @@ from pydantic import BaseModel, ConfigDict
 FOV_SETTINGS = {1: "wide", 2: "standard", 3: "ultra_wide", 6: "natural_wide"}
 
 META_TRACK = "CAM meta"
+#: Container metadata key with the header as JSON, for files that lost the ``CAM meta``
+#: track (``openpitch join`` cannot copy it). Read case-insensitively (Matroska).
+HEADER_KEY = "org.openpitch.dji"
 
 
 class DjiHeader(BaseModel):
@@ -115,12 +118,64 @@ def parse_header(packet: bytes) -> DjiHeader:
 
 
 def read_header(path: str | os.PathLike[str]) -> DjiHeader | None:
-    """Header of a DJI recording, or None if the file has no ``CAM meta`` track."""
+    """Header of a DJI recording, or None if the file has no ``CAM meta`` track (nor a
+    ``HEADER_KEY`` tag)."""
     with av.open(str(path)) as container:
         streams = [s for s in container.streams if s.metadata.get("handler_name") == META_TRACK]
         if not streams:
-            return None
+            return _tagged_header(dict(container.metadata))
         for packet in container.demux(streams[0]):
             if packet.size:
                 return parse_header(bytes(packet))
     return None
+
+
+def _tagged_header(metadata: dict[str, str]) -> DjiHeader | None:
+    raw = next((v for k, v in metadata.items() if k.lower() == HEADER_KEY), None)
+    if not raw:
+        return None
+    try:
+        return DjiHeader.model_validate_json(raw)
+    except ValueError:
+        return None
+
+
+def header_tag(header: DjiHeader) -> str:
+    """The ``HEADER_KEY`` tag value for ``header``."""
+    return header.model_dump_json(exclude_none=True)
+
+
+def camera_clocks(path: str | os.PathLike[str]) -> tuple[int, int, int] | None:
+    """The camera clock (µs since power-on, ``CAM meta`` field 3.1.2) at the first and
+    the last frame of a DJI recording, and the frame interval in µs; None if the file
+    has no ``CAM meta`` track or no clock. Reads only the start and the last second."""
+    from fractions import Fraction
+
+    with av.open(str(path)) as container:
+        streams = [s for s in container.streams if s.metadata.get("handler_name") == META_TRACK]
+        video = container.streams.video[0] if container.streams.video else None
+        if not streams or video is None or not video.duration or not video.average_rate:
+            return None
+        meta = streams[0]
+        rate = Fraction(video.average_rate)
+
+        def clocks(limit: int | None) -> list[int]:
+            out: list[int] = []
+            for packet in container.demux(meta):
+                if packet.size:
+                    clock = _get(bytes(packet), 3, 1, 2)
+                    if isinstance(clock, int):
+                        out.append(clock)
+                    if limit is not None and len(out) >= limit:
+                        break
+            return out
+
+        first = clocks(1)
+        second = round(1 / video.time_base)  # one second in video pts
+        start = video.start_time or 0
+        container.seek(max(start, start + video.duration - second), stream=video, backward=True)
+        last = clocks(None)
+    if not first or not last:
+        return None
+    interval = round(Fraction(1_000_000) / rate)
+    return first[0], last[-1], interval
