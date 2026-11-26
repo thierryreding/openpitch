@@ -11,6 +11,7 @@
   - [video.md](design/video.md): decoding, keyframes, seeking, proxies, footage facts
   - [camera.md](design/camera.md): camera calibration (lens, field of view), camera profiles
   - [pipeline.md](design/pipeline.md): extraction stages, calibration, homography, teams
+  - [calibration.md](design/calibration.md): pitch calibration, pitch model, positions
   - [workflows.md](design/workflows.md): ingest pass and coach pass
   - [studio.md](design/studio.md): the Studio window, decoding, proxies, playback
   - [panorama.md](design/panorama.md): the two-camera rig stitched into one panorama video

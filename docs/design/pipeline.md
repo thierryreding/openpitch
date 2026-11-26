@@ -524,8 +524,11 @@ export, which for a crop means a re-encode.
 ## Calibration and homography
 - Manual calibration is always available as an option (the user clicks known pitch points
   in Studio). Auto-detection is the ideal path, and manual is the fallback when it fails.
-  Manual keyframes live in the overlay
-  ([0004](../decisions/0004-overlay-file-for-user-corrections.md)).
+  For static cameras it is built: a camera pose fitted to clicked landmarks, stored
+  with the view in the annotations file
+  ([calibration.md](calibration.md), [0019](../decisions/0019-pitch-calibration-from-clicked-landmarks.md),
+  proposed, which moves it out of the overlay of
+  [0004](../decisions/0004-overlay-file-for-user-corrections.md)).
 - Pitch/field model interface (proposed): soccer pitch, American football field with yard
   lines and hash marks, so homography and visualization are sport-agnostic. Metric
   internally. Yards are display-only.

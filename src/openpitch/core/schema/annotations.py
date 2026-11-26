@@ -19,7 +19,7 @@ The file lives next to its video as ``<video file name>.annotations.jsonl``, or 
 user data directory when the video's folder is read-only (``locate``). It is tied to the
 video by its content fingerprint, not by the name.
 
-Not implemented yet: ``crop``, ``sport`` and ``pitch_model`` of views.
+Not implemented yet: ``crop`` and ``sport`` of views.
 """
 
 from __future__ import annotations
@@ -35,6 +35,8 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from openpitch import __version__
+from openpitch.core.pitch.calibration import PitchCalibration
+from openpitch.core.pitch.model import PitchDims
 from openpitch.core.schema import userfile
 from openpitch.core.schema.analysis import DEFAULT_VIEW
 from openpitch.core.video.index import FrameIndex
@@ -200,11 +202,15 @@ class AreaSource(BaseModel):
 
 
 class View(BaseModel):
-    """A view of the video (docs/decisions/0003): for now its pitch area.
+    """A view of the video (docs/decisions/0003): its pitch area, its pitch and the
+    pitch calibration.
 
-    Twin mode will give a video two views, each with its own crop and pitch area. The
-    pitch area is a polygon in source pixels around the pitch, drawn by the user
-    (``openpitch.core.pitch.PitchArea``).
+    Twin mode will give a video two views, each with its own crop, pitch area and
+    calibration. The pitch area is a polygon in source pixels around the pitch, drawn by
+    the user (``openpitch.core.pitch.PitchArea``). The pitch is its size and markings
+    (``openpitch.core.pitch.model.PitchDims``), and the calibration the clicked
+    landmarks with the camera fitted to them (docs/decisions/0019). Change one of them
+    with ``model_copy`` of the current view, so the others stay.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -216,6 +222,11 @@ class View(BaseModel):
     area: list[tuple[float, float]] | None = None
     #: Set when the area was taken over from another recording, not drawn here.
     area_from: AreaSource | None = None
+    #: The pitch's size and markings (None: not entered; the standard full size is
+    #: assumed where one is needed).
+    pitch: PitchDims | None = None
+    #: The pitch calibration (docs/decisions/0019).
+    calibration: PitchCalibration | None = None
     author: str | None = None
     created_at: str = Field(default_factory=_now)
 
@@ -396,15 +407,20 @@ def periods_for_analysis(analysis: str | os.PathLike[str]) -> list[Span]:
     return periods_of(content_hash)
 
 
-def pitch_area(content_hash: str, video=None, view_id: str = DEFAULT_VIEW):
-    """The pitch area saved for a video's view, or None (no file, view or area)."""
+def saved_view(content_hash: str, video=None, view_id: str = DEFAULT_VIEW) -> View | None:
+    """The view saved for a video, or None (no file or view)."""
     path = find_annotations(content_hash, video)
     if path is None:
         return None
     annotations = Annotations.load(path)
     if annotations.header.video.content_hash != content_hash:
         return None
-    view = annotations.view(view_id)
+    return annotations.view(view_id)
+
+
+def pitch_area(content_hash: str, video=None, view_id: str = DEFAULT_VIEW):
+    """The pitch area saved for a video's view, or None (no file, view or area)."""
+    view = saved_view(content_hash, video, view_id)
     return None if view is None else view.area
 
 
@@ -552,6 +568,13 @@ class Annotations:
 
     def view(self, view_id: str = DEFAULT_VIEW) -> View | None:
         return self._views.get(view_id)
+
+    def update_view(self, view_id: str = DEFAULT_VIEW, **fields) -> View:
+        """Change some fields of a view (creating it if needed), keeping the others."""
+        self.refresh()
+        old = self._views.get(view_id) or View(id=view_id)
+        fields.setdefault("created_at", _now())
+        return self.put_view(View.model_validate({**old.model_dump(), **fields}))
 
     def put_view(self, view: View) -> View:
         """Add a view, or supersede the one with the same ``id``."""

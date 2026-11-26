@@ -334,6 +334,39 @@ uv run openpitch detect game.mp4 --help
 uv run openpitch track game.mp4.analysis.jsonl
 ```
 
+### Calibrate the pitch
+Calibrating tells Studio where the camera stands, so that players and the ball get
+positions on the pitch in meters. It needs no analysis and no GPU, and is saved with the
+clips. Do it once per video (or per recording, if the camera was moved).
+1. Analysis > Calibrate pitch. A panel opens on the right; a panorama is shown as
+   itself (the virtual camera is turned off).
+2. Enter the pitch's size and its boxes: youth pitches are often smaller than the
+   full-size defaults. Measure them if you can; a wrong size gives wrong distances.
+3. Pick a landmark on the small pitch diagram (a corner, where the halfway line meets a
+   touchline, the centre spot, a corner of a penalty or goal area, a penalty spot...),
+   then click exactly that spot in the video. Zoom in with the wheel to click
+   precisely; drag to move around. The next landmark is picked for you; pick another
+   one on the diagram whenever you like. Clicking a landmark again replaces its point.
+4. From 4 points on (5 for a camera Studio does not know), the camera is fitted. The
+   pitch lines are drawn over the video in pink: if they lie on the real lines, the
+   calibration is good. Each point shows a short pink line to where its landmark should
+   be, and the list gives its error in meters and pixels. A point far off the others
+   is usually the wrong landmark: select it and Delete point, then click it again.
+5. The panel also shows where the camera is: its height should match the mast or
+   tripod. Done or Esc ends.
+
+Use points spread over the part of the pitch you see, near and far, left and right;
+points on one line are not enough. For a training on part of a pitch, that part's
+landmarks are enough.
+
+View > Pitch view (Shift+P) shows the pitch from above with the players (in their
+team's color once teams are assigned, with their track number) and the ball at the
+playhead; people outside the pitch are faint. The ball's position is approximate: it is
+right while the ball rolls, and too far away when it is in the air.
+
+On the command line: `uv run openpitch pitch calibrate`, `check` and `positions`
+([commands.md](commands.md), "Calibrate the pitch and export positions").
+
 ### Label the ball
 Labels are the ground truth that tell how well detection and ball selection work on
 your footage (and, later, what a model trains on). Analysis > Label the ball (**B**):

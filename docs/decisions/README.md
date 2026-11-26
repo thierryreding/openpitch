@@ -40,3 +40,4 @@ Template:
 | [0016](0016-virtual-camera-paths-for-panoramas.md) | A virtual camera shows panoramas, along paths stored with clips | accepted |
 | [0017](0017-per-camera-analysis-as-a-fallback.md) | Each camera can be analyzed on its own, and the results merged | accepted |
 | [0018](0018-tidying-up-per-video-data.md) | Per-video data can be listed, moved back, compacted and cleaned up | accepted |
+| [0019](0019-pitch-calibration-from-clicked-landmarks.md) | Pitch calibration fits a camera to clicked landmarks, and lives with the view | proposed |

@@ -91,8 +91,27 @@ Implemented so far (`openpitch.core.schema.annotations`, `schema_version` 0): `h
 (with `video: {content_hash, path_hint, time_base}`), `event`, `delete`, and `view` with
 `id`, `label` and the pitch area (`area: [[x, y], ...]`, source pixels; `area_from:
 {content_hash, path_hint, inliers, error}` when it was taken over from another recording
-rather than drawn); a later `view` with the same id supersedes it. `crop`, `sport` and `pitch_model` of the view
-are still to come. Studio writes clips as `event_type: "clip"`, and playing time
+rather than drawn), the pitch (`pitch: {sport, length, width, penalty_depth,
+penalty_width, goal_area_depth, goal_area_width, penalty_spot, circle_radius,
+goal_width}`, meters) and the pitch calibration (`calibration`, below); a later `view`
+with the same id supersedes it, and changing one of its fields writes the view again
+with the others kept. `crop` and `sport` of the view are still to come.
+
+Pitch calibration ([0019](../decisions/0019-pitch-calibration-from-clicked-landmarks.md),
+proposed; [calibration.md](calibration.md)): `calibration: {points, lens, pose?, fit?,
+author?, created_at}`.
+- `points`: `[{name?, pitch?, image: [x, y], pts?}]`, a landmark `name` of the pitch
+  model or a `pitch` position in meters (one of the two), the pixel in the reference
+  picture (the motion file's first reference), and the frame it was clicked on.
+- `lens`: `{kind: "pinhole", width, height, fx, fy, cx, cy, distortion: [k1, k2, p1,
+  p2, k3], source: profile|known|fitted|given, note?}` or `{kind: "cylinder", width,
+  height, layout_width, layout_height, focal, theta0, h0, source: "stitch"}`; pixels are
+  continuous (pixel `i` covers `[i, i + 1)`).
+- `pose`: `{position: [x, y, z], rotation: [rx, ry, rz]}`, the camera's position in
+  pitch meters (z: height) and the rotation vector (radians) from pitch to camera
+  directions. Absent while there are fewer than 4 points.
+- `fit`: `{points, rms_m, max_m, rms_px, rms_deg, redundancy, residuals: [{key,
+  ground_m, image_px}]}`. Studio writes clips as `event_type: "clip"`, and playing time
 (kick-off to the half-time whistle, and so on) as spans with `event_type: "period"`. The file is
 `<video file name>.annotations.jsonl` next to the video, or in the user data directory
 for videos in read-only folders ([0011](../decisions/0011-annotations-file-location.md)).

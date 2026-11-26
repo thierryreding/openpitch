@@ -7,6 +7,9 @@ import os
 import pytest
 from pydantic import ValidationError
 
+from openpitch.core.pitch.calibration import CalibrationPoint, CameraPose, PitchCalibration
+from openpitch.core.pitch.lens import CylinderLens, unknown_lens
+from openpitch.core.pitch.model import PitchDims
 from openpitch.core.schema.annotations import (
     Annotations,
     AnnotationsError,
@@ -25,6 +28,18 @@ from openpitch.core.schema.annotations import (
 )
 from openpitch.core.video import load_frame_index
 from openpitch.core.video.provenance import ProvenanceStep, SourceRef
+
+CALIBRATION = PitchCalibration(
+    points=[
+        CalibrationPoint(name="corner_near_left", image=(10.5, 900.0), pts=3000),
+        CalibrationPoint(pitch=(12.0, -3.5), image=(800.0, 600.0)),
+    ],
+    lens=CylinderLens(
+        width=4892, height=1926, layout_width=4892, layout_height=1926, focal=1515.0,
+        theta0=-1.6, h0=-0.57,
+    ),
+    pose=CameraPose(position=(1.0, -40.0, 6.5), rotation=(1.2, 0.1, 0.0)),
+)  # fmt: skip
 
 VIDEO = VideoRef(content_hash="opfp1:" + "ab" * 32, path_hint="game.mp4", time_base="1/30000")
 
@@ -60,6 +75,9 @@ VIDEO = VideoRef(content_hash="opfp1:" + "ab" * 32, path_hint="game.mp4", time_b
             area_from=AreaSource(content_hash="opfp1:" + "cd" * 32, inliers=412, error=0.8),
         ),
         View(id="b"),
+        View(pitch=PitchDims(length=60, width=40, penalty_width=24, penalty_depth=12)),
+        View(area=[(0, 0), (10, 0), (10, 10)], calibration=CALIBRATION),
+        View(calibration=PitchCalibration(lens=unknown_lens(3840, 2160))),
     ],
 )
 def test_record_round_trip(record):
@@ -213,6 +231,19 @@ def test_views_supersede_and_reload(tmp_path):
     assert len(again.events) == 1
     with pytest.raises(ValidationError):
         View(area=[(0, 0), (1, 1)])
+
+
+def test_update_view_keeps_the_other_fields(tmp_path):
+    path = tmp_path / "a.annotations.jsonl"
+    ann = Annotations.open(path, VIDEO)
+    ann.update_view(area=[(0, 0), (10, 0), (10, 10)])
+    ann.update_view(calibration=CALIBRATION, pitch=PitchDims())
+    ann.update_view(area=[(0, 0), (20, 0), (20, 20)])
+    view = Annotations.load(path).view()
+    assert view.area[1] == (20, 0)
+    assert view.calibration == CALIBRATION and view.pitch == PitchDims()
+    with pytest.raises(ValidationError):
+        ann.update_view(area=[(0, 0)])
 
 
 def test_pitch_area_lookup(tmp_path):
