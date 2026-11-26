@@ -207,7 +207,8 @@ with little motion; a match will be more). About 5 GB per 30 minute half.
 
 ## Studio, sharing and analysis
 - Studio opens the panorama like any other video ([studio.md](studio.md)). Its proxy
-  makes it play on laptops. Clips are marked and exported from it by stream copy.
+  makes it play on laptops. Clips are marked and exported from it by stream copy. It is
+  watched through the virtual camera (below).
 - To check the cameras before (or instead of) stitching, Studio shows one camera's
   recording next to the other's in sync, with a seam view of the overlap and a
   shift by hand ([studio.md](studio.md), "Second camera"). It is a view only.
@@ -223,6 +224,69 @@ with little motion; a match will be more). About 5 GB per 30 minute half.
   merged, with one camera's recording as the timeline and the other next to it in
   Studio ([0017](../decisions/0017-per-camera-analysis-as-a-fallback.md), accepted).
   Per-camera analysis works today; the merge is not built yet.
+
+## Virtual camera
+Watched whole, the panorama looks odd: the near touchline bends into a V. It is viewed
+through a virtual camera instead
+([0016](../decisions/0016-virtual-camera-paths-for-panoramas.md)): a normal
+(rectilinear) view panned across it, or a Panini overview of the whole width. The
+panorama stays the master for clipping and analysis.
+
+**Built: viewing** (`openpitch.core.stitch.view`, `openpitch view`, Studio's View >
+Virtual camera, [studio.md](studio.md)). Camera paths on clips, following the action
+from tracking and rendering clips through the view are later steps.
+- **Layout.** A view needs the panorama's layout (`PanoramaLayout`: `focal` px per
+  radian, `theta0` and `h0` of the top-left corner), from `<panorama>.stitch.json`, else
+  from the `stitch` step of the file's lineage, which holds the whole stitch file and
+  which clips and recodes keep ([video.md](video.md), "Provenance"). Only the layout is
+  read (`find_layout`), so a stitch file of another version works. A recode or a proxy
+  of another size scales the positions.
+- **Frame.** A view is yaw, pitch and horizontal field of view in degrees, in the
+  panorama's cylinder frame: the rig levelled by `--tilt`/`--roll`, yaw 0 halfway
+  between the cameras and right positive, pitch 0 the horizon and up positive. No roll:
+  vertical lines stay vertical at pitch 0 (they converge when tilted, as in any
+  camera). Plus an output size and a projection.
+- **Rectilinear.** Output pixel (u, v) is the ray ((u − cx)/f, (v − cy)/f, 1) with
+  f = (W/2)/tan(fov/2), turned by the pitch about x, then by the yaw about y. Its
+  azimuth θ = atan2(X, Z) and h = Y/√(X² + Z²) give the panorama column
+  (θ − θ0)·F and row (h − h0)·F.
+- **Panini** (d = 1) for the overview: θ = yaw + 2·atan(x/2), h = y·(1 + cos(θ − yaw))/2
+  for the normalized output position (x, y). The overview covers the panorama's whole
+  azimuth across its width and its rows at the centre column, so the corners crop a
+  little sky and foreground instead of showing black. Its pitch only shifts it.
+- **Maps** are computed once per view in NumPy (float32: half the time of float64,
+  precise to under a thousandth of a pixel) and applied to each frame with OpenCV's
+  `remap` (bilinear, black outside the panorama). `view_to_panorama` and
+  `panorama_to_view` map points both ways (detections, the pitch area, later camera
+  paths and the action to follow); points behind the camera are flagged.
+- **Points.** `box_to_view` maps a box by its corners and edge middles (None when part
+  of it is behind the camera); `polygon_to_view` cuts a polygon's edges every 0.01 rad
+  so they bend as in the picture, and clips it at a plane just in front of a
+  rectilinear camera.
+- **Clamping.** The field of view stays within 20° to 120° (Studio: 30° to 100°); yaw
+  and pitch are clamped so that at most a tenth of the view's width and height lies
+  outside the panorama on each side, in the centre row and column (the corners of a
+  tilted view reach further).
+
+Measured on the 4:3 training panorama (4892x1926) on the development laptop (one CPU
+thread for the maps):
+
+| | maps | remap |
+|---|---|---|
+| 1920x1080 rectilinear from the full panorama | 52 to 60 ms | 2 to 3 ms |
+| 1920x584 overview from the full panorama | 3 ms | 2 ms |
+| 1280x720 rectilinear from a 1280x504 preview | 18 ms | 1 ms |
+| 1280x390 overview from a 1280x504 preview | 1 ms | 0.4 ms |
+
+So Studio recomputes the maps only when the view changes and remaps every preview
+frame; a later rendered export pays the remap per frame and the maps once per change
+of view (per frame along a moving path: 50 ms at 1080p would then dominate, so a
+path will need coarser maps interpolated, or the remap on the GPU).
+
+A view at pitch 0 shows a lot of sky; about −8° frames the pitch from a rig on a
+mast. Seen on the training: an 80° view at 1920x1080 is about as sharp as the
+panorama (1515 px per radian there against 1144 in the view's centre), wider views
+soften the edges.
 
 ## Open
 - Whether audio sync works in a real match (wind, distance to the action, a whole half).

@@ -53,6 +53,7 @@ Clips are always exported from the original, at full quality.
 | mouse wheel over the timeline | zoom in and out around the pointer |
 | Shift+wheel | scroll the timeline sideways |
 | + / - / 0 | zoom in / out / whole video |
+| V / Shift+V | virtual camera / overview of a panorama (see "Watch a panorama") |
 
 When the decoder cannot keep up, playback slows down instead of skipping, and the
 frame label says when the picture shows the proxy.
@@ -173,6 +174,26 @@ shows the total offset. It is not saved.
 After stitching, Second camera > Open second camera from a stitch file… takes the
 sync the panorama was made with from its `.stitch.json`, without listening again.
 Second camera > Close second camera returns to the single picture.
+
+## Watch a panorama
+A stitched panorama ([stitch.md](stitch.md)) shows 185 degrees at once, and the near
+touchline bends into a V. View > Virtual camera (V) shows it like a normal camera
+pointed at part of the pitch instead:
+- Drag the picture to look left, right, up and down; the picture follows the mouse.
+- The mouse wheel zooms in and out (30 to 100 degrees wide).
+- View > Panorama overview (Shift+V) shows the whole width at once, with straight
+  touchlines and natural players. Shift+V again goes back.
+- V again shows the panorama itself.
+
+Playing, stepping, the timeline and clips work as usual; the view stays where you put it
+while the video plays. Detections and the pitch area are drawn in the view. Drawing or
+editing the pitch area and labeling the ball go back to the panorama, since they work on
+it. The view is not saved, and clips export the whole panorama for now; camera
+movements that follow the play and clips exported through the view come later.
+
+Studio offers it for a panorama with its `.stitch.json` next to it, and for clips and
+recodes of one. It needs OpenCV (`uv sync --extra cv`). `openpitch view` writes the same
+views as stills ([commands.md](commands.md)).
 
 ## Export clips
 File > Export clips (Ctrl+E) exports the selected clips, or all of them if none is

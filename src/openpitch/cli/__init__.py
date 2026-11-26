@@ -21,6 +21,7 @@ from openpitch.cli.stitch import stitch_cmd
 from openpitch.cli.sync import sync_cmd
 from openpitch.cli.track import track_cmd
 from openpitch.cli.upload import upload_cmd
+from openpitch.cli.view import view_cmd
 from openpitch.cli.whistles import whistles_cmd
 
 
@@ -48,3 +49,4 @@ main.add_command(stitch_cmd)
 main.add_command(footage_cmd)
 main.add_command(compare_cmd)
 main.add_command(join_cmd)
+main.add_command(view_cmd)
