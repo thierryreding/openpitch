@@ -233,20 +233,12 @@ def area_source(source: str | os.PathLike[str], transfer: AreaTransfer):
 
 def save_area(target: str | os.PathLike[str], area, area_from=None) -> Path:
     """Save ``area`` as the pitch area of ``target`` (its annotations file); returns the
-    file. Keeps the view's label."""
+    file. Keeps the rest of the view (label, pitch, calibration)."""
     from openpitch.core.schema.analysis import DEFAULT_VIEW
-    from openpitch.core.schema.annotations import View, open_for_video
+    from openpitch.core.schema.annotations import open_for_video
     from openpitch.core.video import load_frame_index
 
     target = Path(target)
     annotations = open_for_video(target, load_frame_index(target))
-    old = annotations.view(DEFAULT_VIEW)
-    annotations.put_view(
-        View(
-            id=DEFAULT_VIEW,
-            label=old.label if old is not None else None,
-            area=area,
-            area_from=area_from,
-        )
-    )
+    annotations.update_view(DEFAULT_VIEW, area=area, area_from=area_from)
     return annotations.path

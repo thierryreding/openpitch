@@ -1,0 +1,103 @@
+# Pitch calibration
+
+Pitch calibration maps the picture onto the pitch, so that players and the ball get
+positions in meters ([0019](../decisions/0019-pitch-calibration-from-clicked-landmarks.md),
+proposed). It builds on the lens geometry of [camera.md](camera.md) and, for the
+two-camera rig, on the panorama layout of [panorama.md](panorama.md). The code is
+`openpitch.core.pitch` (`model`, `lens`, `calibration`), NumPy only.
+
+## Pitch model
+`PitchDims`: a soccer pitch's length and width inside the lines, and its markings: the
+penalty and goal areas (depth into the pitch and width along the goal line), the
+penalty spot's distance from the goal line, the radius of the centre circle and of the
+penalty arc, and the goal width. All default to the standard full size (105 x 68 m,
+16.5 x 40.32, 5.5 x 18.32, 11, 9.15, 7.32) and are the user's to change: youth pitches
+are smaller, and so are their boxes.
+
+Coordinates are meters with the origin on the centre spot: x along the length towards
+the right end as seen from the camera, y across the pitch towards the far touchline, z
+up. "Near", "far", "left" and "right" in landmark names are as seen from the camera.
+
+Landmarks (`openpitch pitch landmarks` lists them with their positions):
+
+| group | names |
+|---|---|
+| corners | `corner_near_left`, `corner_far_left`, `corner_near_right`, `corner_far_right` |
+| halfway | `halfway_near`, `halfway_far` (the line's ends), `centre` (the spot) |
+| circle | `circle_near`, `circle_far` (on the halfway line), `circle_left`, `circle_right` (on the long axis) |
+| each end (`left_`, `right_`) | `post_near`, `post_far`; goal area `six_near_line`, `six_far_line` (on the goal line), `six_near`, `six_far` (front corners); penalty area `box_near_line`, `box_far_line`, `box_near`, `box_far`; `penalty_spot`; `arc_near`, `arc_far` (where the arc meets the box) |
+
+A point may also be any position in meters instead of a landmark: a cone or a mark of a
+training pitch. Points need not cover the whole pitch; a training on one half is
+calibrated from that half's points.
+
+## Lens: pixels to rays
+A pixel becomes a ray in the camera's frame (x right, y down, z forward), and a ray a
+pixel (`openpitch.core.pitch.lens`). Pixels are continuous source pixels (pixel `i`
+covers `[i, i + 1)`).
+- `cylinder`: a panorama of the rig. Its layout (`.stitch.json`, or the `stitch` step of
+  its lineage) gives the azimuth `theta = theta0 + x / focal` and `h = h0 + y / focal`
+  (the tangent of the elevation, down positive) of each pixel; the ray is
+  `(sin theta, h, cos theta)`. A proxy or a recode of another size is scaled. This is
+  exactly the geometry the virtual camera uses (0016).
+- `pinhole` with `source: profile`: a camera profile's intrinsics and OpenCV distortion
+  (`k1 k2 p1 p2 k3`, undistorted iteratively); OpenCV's principal point moves by half a
+  pixel into continuous coordinates.
+- `pinhole` with `source: known`: a camera whose lens OpenPitch knows (the DJI Osmo
+  Action 6 in Standard (Dewarp) FOV with stabilization off, as for stitching).
+- `pinhole` with `source: fitted`: an unknown lens, rectilinear and centred, its focal
+  length fitted with the pose (one more unknown, so 5 points at least).
+- `pinhole` with `source: given`: a focal length given by the user (`--focal`).
+
+The lens is stored with the calibration, parameters included, so the positions of a
+video do not move when a profile is replaced; calibrating again picks the new one.
+
+## The fit
+The calibration is the camera's pose: its position `C` (meters; z is the height of the
+lens above the ground) and the rotation `R` from pitch to camera directions (a pitch
+point `X` is seen along `R (X - C)`). Given at least 4 points, not on one line:
+1. Search: positions on a grid around the points (25 x 25 across, at heights from 1.5 to
+   40 m; with an unknown lens also fields of view from 40 to 140 degrees). For each,
+   the best rotation follows in closed form (Kabsch: the clicked rays onto the
+   directions from the position to the landmarks), and the misfit is scored. The grid
+   is scored at once in NumPy, about 5000 positions per field of view.
+2. Refine the best 6 by Levenberg-Marquardt on all unknowns (rotation vector, position,
+   and the log of the focal length if it is fitted), minimizing the difference between
+   each clicked ray turned into the pitch frame and the unit direction to its landmark,
+   times the lens's pixels per radian: about the error in pixels. Angles rather than
+   meters on the ground, because a point near the horizon has a huge error in meters
+   for a pixel of clicking, and the pixel scale because otherwise, with the focal length
+   free, a camera far away with a long lens makes every angle small.
+3. Keep the best pose above the ground (the mirror image under it fits as well).
+
+It takes 30 to 110 ms (fixed and fitted focal length), so Studio refits on every click.
+
+Results (`FitResult`): per point the error on the ground in meters (where the clicked
+ray meets the ground, to the landmark; none if the ray misses the ground) and in pixels
+(where the landmark projects, to the click), their RMS and maximum, the RMS angle, and
+the redundancy (2 equations per point beyond the 6 or 7 unknowns; 0 would fit any
+points exactly and check nothing). A wrongly named point stands out with the largest
+error. The camera's angles (`CameraPose.angles`): yaw from looking straight across the
+pitch towards the right end, pitch up positive, roll positive when the picture's right
+side dips.
+
+A plain homography (normalized DLT) is fitted too as a check, from the undistorted
+picture of a pinhole lens to the ground (`homography_check`, 5 points at least). It is
+exact for a rectilinear camera, so its error should match the pose's; for a panorama no
+homography exists.
+
+On synthetic cameras (tests/test_pitch_calibration.py: a 64 x 45 m youth pitch, a
+camera 6 m up and 4 m behind the near touchline; the Osmo's 3840x2160 rectilinear lens
+and a 185-degree panorama like the rig's): exact points give the pose back to a
+millimetre and a thousandth of a degree; with 1.5 px of clicking noise the position is
+within 0.5 m and the angles within 0.3 degrees; an unknown lens gets its focal length
+within 2%.
+
+## Storage
+The calibration belongs to the video's view in the annotations file, next to the pitch
+area ([schema.md](schema.md)): `pitch` (the `PitchDims`) and `calibration`
+(`PitchCalibration`: the points, the lens, the pose and the fit). A calibration in
+progress (fewer than 4 points) is saved without a pose. Points are in pixels of the
+reference picture: the motion file's first reference, which is the video's first frame
+([pipeline.md](pipeline.md), "Camera sway"); a point clicked on a later frame is mapped
+there through the motion file, and records the frame it was clicked on.

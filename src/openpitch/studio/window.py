@@ -61,7 +61,6 @@ from openpitch.core.schema.annotations import (
     AnnotationsError,
     CameraKey,
     Event,
-    View,
     open_for_video,
     periods,
 )
@@ -1784,12 +1783,8 @@ class MainWindow(QMainWindow):
 
     def _save_area(self, area: list[tuple[float, float]] | None, area_from=None) -> None:
         assert self.annotations is not None
-        old = self.annotations.view(DEFAULT_VIEW)
-        label = old.label if old is not None else None
         try:
-            self.annotations.put_view(
-                View(id=DEFAULT_VIEW, label=label, area=area, area_from=area_from)
-            )
+            self.annotations.update_view(DEFAULT_VIEW, area=area, area_from=area_from)
         except OSError as exc:
             QMessageBox.warning(self, "Could not save the pitch area", str(exc))
             return
