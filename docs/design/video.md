@@ -298,7 +298,10 @@ offset), and `inputs` lists every part with its fingerprint, `start` (pts of its
 frame on the joined timeline, in the joined file's time base) and `part_start` (that
 frame's pts in the part); `ProvenanceStep.part_at` maps a joined time to the part and its
 pts. MP4 needs `movflags=use_metadata_tags` to write a custom key; Matroska
-upper-cases tag names. `openpitch probe` shows the lineage. Applying annotations made on
+upper-cases tag names. With that flag FFmpeg also stores `creation_time` twice (movie
+header and a key of its own) and reads it back as `<time>;<time>`, so derived files copy
+the parsed time once, never the string (`core/video/metadata.py`); other players read
+the movie header. `openpitch probe` shows the lineage. Applying annotations made on
 a recode to the original is still to come.
 
 A panorama written by `stitch` ([0012](../decisions/0012-two-camera-recordings-become-one-panorama.md))

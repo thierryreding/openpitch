@@ -808,9 +808,10 @@ def _join(
             av.open(str(tmp), "w", format=muxer, options=dict(options)) as out,
         ):
             vin = src.streams.video[0]
-            for key in ("creation_time", "location", "com.apple.quicktime.location.ISO6709"):
-                if key in src.metadata:
-                    out.metadata[key] = src.metadata[key]
+            from openpitch.core.video.metadata import recording_tags
+
+            for key, value in recording_tags(src.metadata).items():
+                out.metadata[key] = value
             step = make_step(
                 "stitch",
                 setup.left,

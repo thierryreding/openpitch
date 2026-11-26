@@ -241,3 +241,40 @@ def test_join_keeps_the_dji_header(parts, monkeypatch):
     result = join(parts)
     assert real(result.output) == header
     assert real(parts[0]) is None  # the test parts themselves have no header
+
+
+def _creation_times(path) -> list[str]:
+    with av.open(str(path)) as c:
+        return c.metadata["creation_time"].split(";")
+
+
+def test_creation_time_does_not_grow_through_derived_files(parts, tmp_path):
+    # FFmpeg stores a tagged MP4's creation time twice and reads it back joined with
+    # ";": derived files must copy the time, not the string.
+    from openpitch.core.video.clip import export_clip
+
+    joined = join(parts).output
+    want = "2026-01-01T10:00:00.000000Z"
+    assert set(_creation_times(joined)) == {want}
+    clip = tmp_path / "clip.mp4"
+    tb = probe(joined).time_base
+    export_clip(joined, clip, round(Fraction(5) / tb), round(Fraction(7) / tb))
+    times = _creation_times(clip)
+    assert len(times) <= 2 and len(set(times)) == 1
+    assert times[0].startswith("2026-01-01T10:00:0") and times[0] != want  # moved
+
+    third = _recorded(tmp_path / "B1.MP4", 0.0)
+    again = join([joined, third], tmp_path / "again.MP4", force=True).output
+    times = _creation_times(again)
+    assert len(times) <= 2 and set(times) == {want}
+
+
+def test_recording_tags():
+    from openpitch.core.video.metadata import recording_tags
+
+    t = "2026-01-01T10:00:00.000000Z"
+    assert recording_tags({"creation_time": f"{t};{t}", "location": "x", "other": "y"}, 1.5) == {
+        "creation_time": "2026-01-01T10:00:01.500000Z",
+        "location": "x",
+    }
+    assert recording_tags({"creation_time": "garbage"}) == {}

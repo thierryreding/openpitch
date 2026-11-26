@@ -45,6 +45,7 @@ from pydantic import BaseModel
 
 from openpitch.core.video import dji
 from openpitch.core.video.clip import output_format
+from openpitch.core.video.metadata import recording_tags
 from openpitch.core.video.provenance import ProvenanceStep
 
 #: Data tracks the MP4 muxer cannot carry by stream copy, by handler name.
@@ -493,11 +494,8 @@ def join(
         for k, (info, start) in enumerate(zip(infos, starts_s, strict=True))
     ]
     step = _step(infos, hashes, starts)
-    metadata: dict[str, str] = {}
     first_meta = infos[0].metadata
-    for key in ("creation_time", "location", "com.apple.quicktime.location.ISO6709"):
-        if key in first_meta:
-            metadata[key] = first_meta[key]
+    metadata = recording_tags(first_meta)
 
     add_step(first_meta, metadata, step)
     # The DJI header lives in the CAM meta track, which cannot be copied: keep it as a

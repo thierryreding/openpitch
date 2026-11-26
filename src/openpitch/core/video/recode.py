@@ -38,6 +38,7 @@ from pydantic import BaseModel
 from openpitch.core.capabilities import hw_accel
 from openpitch.core.fingerprint import fingerprint
 from openpitch.core.video.color import StreamColor, frame_color, stream_color
+from openpitch.core.video.metadata import recording_tags
 from openpitch.core.video.provenance import add_step, make_step
 
 CODECS = ("h264", "hevc")
@@ -308,9 +309,8 @@ def _recode(
             vin.thread_type = "AUTO"
         ain = inp.streams.audio[0] if inp.streams.audio and settings.audio != "none" else None
 
-        for key in ("creation_time", "location", "com.apple.quicktime.location.ISO6709"):
-            if key in inp.metadata:
-                out.metadata[key] = inp.metadata[key]
+        for key, value in recording_tags(inp.metadata).items():
+            out.metadata[key] = value
         # Timestamps are kept, so the step maps time without an offset.
         step = make_step(
             "recode",

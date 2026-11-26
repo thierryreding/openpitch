@@ -20,7 +20,6 @@ trims the start with an edit list.
 
 from __future__ import annotations
 
-import datetime as _dt
 import os
 import re
 import time
@@ -317,19 +316,10 @@ def _demux_from(inp, index: FrameIndex, snapped: SnappedRange, streams):
 
 def _copy_metadata(inp, out, offset_s: float) -> None:
     """Copy recording metadata. ``creation_time`` moves to the start of the clip."""
-    for key in ("location", "com.apple.quicktime.location.ISO6709"):
-        if key in inp.metadata:
-            out.metadata[key] = inp.metadata[key]
-    created = inp.metadata.get("creation_time")
-    if not created:
-        return
-    try:
-        when = _dt.datetime.fromisoformat(created.replace("Z", "+00:00"))
-    except ValueError:
-        out.metadata["creation_time"] = created
-        return
-    when += _dt.timedelta(seconds=offset_s)
-    out.metadata["creation_time"] = when.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    from openpitch.core.video.metadata import recording_tags
+
+    for key, value in recording_tags(inp.metadata, offset_s).items():
+        out.metadata[key] = value
 
 
 _TIME = re.compile(r"^(?:(?:(\d+):)?(\d+):)?(\d+(?:\.\d*)?)$")
