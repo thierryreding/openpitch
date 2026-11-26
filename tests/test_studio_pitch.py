@@ -174,3 +174,44 @@ def test_landmark_picking_on_the_diagram(app):
     panel._spins["width"].setValue(10.0)  # narrower than the boxes
     assert panel.dims() is None and panel.dims_error.text()
     panel.close()
+
+
+def test_measure_pitch_on_a_map_picture(app, tmp_path):
+    from PySide6.QtGui import QColor, QImage
+
+    from openpitch.core.pitch.library import find_pitch
+    from openpitch.studio.pitchcal import CalibrationPanel
+    from openpitch.studio.pitchmap import MapMeasureDialog
+
+    picture = QImage(800, 600, QImage.Format.Format_RGB32)
+    picture.fill(QColor("#2e6b34"))
+    path = tmp_path / "map.png"
+    picture.save(str(path))
+    dialog = MapMeasureDialog(image=path)
+    assert not dialog.save_button.isEnabled()
+    # Scale bar 20 m = 100 px; a 60 x 40 m pitch (300 x 200 px).
+    dialog.bar_meters.setValue(20)
+    for x, y in [(50, 550), (150, 550), (100, 100), (400, 100), (400, 300), (100, 300)]:
+        dialog.clicked(x, y)
+    assert dialog.measurement.length == pytest.approx(60)
+    assert dialog.measurement.width == pytest.approx(40)
+    # A click on a placed point moves it; the last point undone and placed again.
+    dialog.clicked(401, 300, radius=3)
+    assert dialog.points[4] == (401, 300)
+    dialog.undo()
+    assert dialog.measurement is None
+    dialog.clicked(100, 300)
+    dialog.name.setCurrentText("Training ground")
+    dialog.save()
+    assert dialog.saved is not None
+    entry = find_pitch("training ground")
+    assert (entry.dims.length, entry.dims.width) == (60.1, 40)  # the moved corner
+    assert entry.dims.penalty_width < 40
+
+    panel = CalibrationPanel()
+    got = []
+    panel.dimsChanged.connect(got.append)
+    panel.fill_library(select="Training ground")
+    panel._library_picked(panel.library.currentIndex())
+    assert got and got[-1].length == 60.1
+    assert panel.dims().width == 40

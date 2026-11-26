@@ -204,6 +204,18 @@ header continues, a file of another run is replaced.
 | `header` | `kind: "colors"`, `video` (as in the analysis header), `detections: {file, digest}` (the detection run: its file name and `params_digest` of its parameters; a tracked analysis made from it matches by the digest), `params: {sample, shirt, periods?}` |
 | `frame` | `frame`, `pts`, `samples: [{index, bbox, colors: [[L, a, b, weight], ...], shirt}]`: per detection (its index in the analysis frame and its box) the dominant shirt colours in CIELAB (D65), heaviest first, weights summing to 1, and the share of the shirt region left after removing the grass |
 
+## Pitch library (per user)
+[0021](../decisions/0021-pitch-library-and-measuring-on-a-map.md), PROPOSED; implemented
+as `openpitch.core.pitch.library`, `schema_version` 0. `pitches.jsonl` in the user data
+directory (`OPENPITCH_PITCHES` overrides). Append-only; names match ignoring case, a later
+record of a name replaces the earlier one.
+
+| type | fields |
+|---|---|
+| `header` | `kind: "pitches"`, `schema_version`, `created_at` |
+| `pitch` | `name`, `dims` (`PitchDims`), `source: map\|given`, `measurement?: {meters_per_pixel, length_error, width_error, worst_angle}`, `note?`, `saved_at` |
+| `pitch_removed` | `name`, `saved_at` |
+
 ## Labels file (per video, ground truth)
 [0013](../decisions/0013-labels-file-for-ground-truth.md); implemented as
 `openpitch.core.schema.labels`, `schema_version` 0. `<video file name>.labels.jsonl`,

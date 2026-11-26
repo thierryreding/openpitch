@@ -342,7 +342,12 @@ clips. Do it once per video (or per recording, if the camera was moved).
 1. Analysis > Calibrate pitch. A panel opens on the right; a panorama is shown as
    itself (the virtual camera is turned off).
 2. Enter the pitch's size and its boxes: youth pitches are often smaller than the
-   full-size defaults. Measure them if you can; a wrong size gives wrong distances.
+   full-size defaults. A wrong size gives wrong distances. Pick a pitch you measured
+   before from the Library list. Or press Measure on a map (also Analysis > Measure
+   pitch on a map): open a screenshot of a satellite map with its scale bar, click the
+   bar's two ends and type its length, then click the pitch's four corners. Wheel zooms,
+   right drag pans, and a click on a placed point moves it. Save in library keeps the
+   size under a name for every video filmed there.
 3. Pick a landmark on the small pitch diagram (a corner, where the halfway line meets a
    touchline, the centre spot, a corner of a penalty or goal area, a penalty spot...),
    then click exactly that spot in the video. Zoom in with the wheel to click

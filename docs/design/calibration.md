@@ -31,6 +31,21 @@ A point may also be any position in meters instead of a landmark: a cone or a ma
 training pitch. Points need not cover the whole pitch; a training on one half is
 calibrated from that half's points.
 
+### Where the size comes from
+The size is measured on a satellite map picture, or typed in, and kept by name in the
+user's pitch library ([0021](../decisions/0021-pitch-library-and-measuring-on-a-map.md);
+`openpitch.core.pitch.measure`, `openpitch.core.pitch.library`):
+- The scale is the scale bar's length over its length in pixels.
+- Length and width are the means of opposite sides between the four clicked corners.
+- The error combines the click error on the corners (the mean of two sides averages it
+  down) with the scale bar's relative error (`sqrt(2) * click / bar pixels`).
+- Corner angles off square and the mismatch between opposite sides flag wrong clicks
+  and oblique pictures.
+- Web maps keep one scale over a screenful, so plain distances are enough at pitch
+  scale.
+
+When a library pitch is used, its size is copied into the view.
+
 ## Lens: pixels to rays
 A pixel becomes a ray in the camera's frame (x right, y down, z forward), and a ray a
 pixel (`openpitch.core.pitch.lens`). Pixels are continuous source pixels (pixel `i`
