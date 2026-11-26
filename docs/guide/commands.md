@@ -97,3 +97,15 @@ inside it; the still's line says the view used. Studio shows the same views whil
 playing: View > Virtual camera ([studio.md](studio.md), "Watch a panorama").
 
 See [design/panorama.md](../design/panorama.md), "Virtual camera".
+
+## Tidy up the files of a video
+```sh
+uv run openpitch data compact "path/game.mp4"                    # its annotations and labels
+uv run openpitch data compact "path/game.mp4.annotations.jsonl"  # one file
+```
+Annotations and labels files keep every change: each move of a clip, each pitch area,
+each suggestion a later run replaced. `data compact` rewrites them to what they say now
+and keeps the old file as `game.mp4.annotations.jsonl.bak` (`--no-backup`: don't).
+Rejected suggestions stay rejected. Studio notices the new file and offers to reload it.
+
+See [design/data.md](../design/data.md).
