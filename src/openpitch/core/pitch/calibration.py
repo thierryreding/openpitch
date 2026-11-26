@@ -119,9 +119,9 @@ class PointResidual(BaseModel):
     key: str
     #: Where the clicked ray meets the ground, to the landmark (meters); None: it misses
     #: the ground (at or above the horizon).
-    ground_m: float | None
+    ground_m: float | None = None
     #: Where the landmark projects, to the click (pixels); None: not in the picture.
-    image_px: float | None
+    image_px: float | None = None
 
 
 class FitResult(BaseModel):
@@ -129,9 +129,9 @@ class FitResult(BaseModel):
 
     points: int
     #: RMS and largest error over the points, meters on the ground and pixels.
-    rms_m: float | None
-    max_m: float | None
-    rms_px: float | None
+    rms_m: float | None = None
+    max_m: float | None = None
+    rms_px: float | None = None
     #: RMS angle between the clicked rays and the landmarks (degrees).
     rms_deg: float
     residuals: list[PointResidual]

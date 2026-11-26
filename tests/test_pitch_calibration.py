@@ -283,3 +283,42 @@ def test_projected_pitch_lines(lens):
     # The far touchline is seen whole by both lenses.
     far = camera.to_image(np.array([(0.0, YOUTH.width / 2)]))[0][0]
     assert any(np.linalg.norm(line - far, axis=1).min() < 30 for line in drawn)
+
+
+def test_files_written_without_none_read_back():
+    """Files are written with exclude_none: every field that may be None needs a
+    default, or a saved None (a point whose ray misses the ground) makes the whole
+    annotations file unreadable."""
+    import types
+    import typing
+
+    from pydantic import BaseModel
+
+    from openpitch.core.pitch import library
+    from openpitch.core.schema import annotations, colors, labels
+
+    def models(tp, seen):
+        if isinstance(tp, type) and issubclass(tp, BaseModel):
+            if tp in seen:
+                return
+            seen.add(tp)
+            for f in tp.model_fields.values():
+                models(f.annotation, seen)
+        for arg in typing.get_args(tp):
+            models(arg, seen)
+
+    seen: set = set()
+    for module in (annotations, labels, colors, library):
+        for value in vars(module).values():
+            if isinstance(value, type) and issubclass(value, BaseModel):
+                models(value, seen)
+    bad = []
+    for model in seen:
+        for name, f in model.model_fields.items():
+            args = typing.get_args(f.annotation)
+            optional = type(None) in args or f.annotation is type(None)
+            if isinstance(f.annotation, types.UnionType):
+                optional = type(None) in typing.get_args(f.annotation)
+            if optional and f.is_required():
+                bad.append(f"{model.__name__}.{name}")
+    assert bad == []
