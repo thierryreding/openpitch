@@ -188,8 +188,27 @@ pointed at part of the pitch instead:
 Playing, stepping, the timeline and clips work as usual; the view stays where you put it
 while the video plays. Detections and the pitch area are drawn in the view. Drawing or
 editing the pitch area and labeling the ball go back to the panorama, since they work on
-it. The view is not saved, and clips export the whole panorama for now; camera
-movements that follow the play and clips exported through the view come later.
+it.
+
+### Camera paths on clips
+A clip can remember where the camera looks, so that it pans and zooms with the play:
+1. In the virtual camera, go inside a clip (select it, or move the playhead into it).
+2. Look where the clip should start and press K (Clips > Set camera keyframe).
+3. Move on in the clip, look somewhere else, press K again. Between keyframes the
+   camera moves smoothly from one to the next; before the first and after the last it
+   holds still.
+
+Keyframes are small triangles on the clip in the timeline. While the video plays or you
+scrub inside the clip, the camera follows its path. Dragging or zooming the view by hand
+stops following until you move the playhead, press Play or set a keyframe, so you can
+look around and then press K. K on a keyframe (within a frame) moves it; Shift+K
+deletes the keyframe at the playhead.
+
+A path made automatically (following the action, later) is a suggestion: hollow triangles,
+"suggested" in the clip list. Clips > Confirm suggestion (C) keeps it; setting or
+deleting a keyframe confirms it too. A path made for an earlier stitch of the
+panorama (stitched again with other settings) is marked "made for another stitch" and
+may look elsewhere than intended; it still plays.
 
 Studio offers it for a panorama with its `.stitch.json` next to it, and for clips and
 recodes of one. It needs OpenCV (`uv sync --extra cv`). `openpitch view` writes the same

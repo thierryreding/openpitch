@@ -58,11 +58,15 @@ from openpitch.core.schema.annotations import (
     PERIOD,
     Annotations,
     AnnotationsError,
+    CameraKey,
     Event,
     View,
     open_for_video,
     periods,
 )
+from openpitch.core.stitch.camerapath import PathCurve, fits, key_near, layout_id
+from openpitch.core.stitch.camerapath import with_key as path_with_key
+from openpitch.core.stitch.camerapath import without_key as path_without_key
 from openpitch.core.stitch.sync import SyncResult, sync_videos
 from openpitch.core.track.run import UNTRACKED, track_analysis
 from openpitch.core.video import FrameIndex, plan_clip, snap_frames
@@ -521,6 +525,11 @@ def _clip_events(annotations: Annotations | None) -> list[Event]:
     return sorted((e for e in annotations.events if e.is_span), key=lambda e: e.pts_start)
 
 
+def _has_suggestion(event: Event) -> bool:
+    """Whether an event, or its camera path, is a suggestion nobody reviewed."""
+    return event.suggested or (event.camera_path is not None and event.camera_path.suggested)
+
+
 def _exportable(annotations: Annotations | None) -> list[Event]:
     """What Export clips exports when nothing is selected: clips, not playing time."""
     return [e for e in _clip_events(annotations) if e.event_type != PERIOD]
@@ -620,6 +629,13 @@ class MainWindow(QMainWindow):
         #: The overview was opened from the virtual camera (it goes back there).
         self._back_to_camera = False
         self._raw_image: QImage | None = None
+        #: The camera paths of clips are followed while playing and scrubbing, except
+        #: after the user moved the view by hand, until the next seek, play or keyframe.
+        self._path_paused = False
+        #: Curves of the clips' paths, by clip id, with the path they were made from.
+        self._curves: dict[str, tuple[object, PathCurve]] = {}
+        #: Clips whose path was found not to fit the panorama (warned once).
+        self._path_warned: set[str] = set()
         # Drags and wheel steps come faster than views are made: one per event loop pass.
         self.view_timer = QTimer(self, singleShot=True, interval=0)
         self.view_timer.timeout.connect(self._view_changed)
@@ -760,6 +776,16 @@ class MainWindow(QMainWindow):
         self._action(
             clips, "&Delete clip", [QKeySequence.StandardKey.Delete, "Backspace"], self.delete_clips
         )
+        clips.addSeparator()
+        self.set_key_action = self._action(clips, "Set camera &keyframe", "K", self.set_camera_key)
+        self.set_key_action.setToolTip(
+            "In the virtual camera: the clip's camera looks where the view looks now, at"
+            " this time (moves the keyframe that is here)"
+        )
+        self.delete_key_action = self._action(
+            clips, "Delete camera keyframe", "Shift+K", self.delete_camera_key
+        )
+        clips.setToolTipsVisible(True)
 
         analysis = bar.addMenu("&Analysis")
         self.detect_action = self._action(analysis, "&Detect players", None, self.detect)
@@ -1499,6 +1525,8 @@ class MainWindow(QMainWindow):
             return
         frame = max(0, min(frame, self._frames() - 1))
         self.current = frame
+        if mode != "play":
+            self._path_paused = False
         self.timeline.set_playhead(frame)
         self._update_time_label()
         self.server.request(frame, mode)  # type: ignore[arg-type]
@@ -1549,6 +1577,7 @@ class MainWindow(QMainWindow):
             return  # the exact frame is already on screen
         self._exact_for = None
         self.shown = shown.frame
+        self._follow_path(shown.frame)
         self._show_image(shown.image)
         self._update_overlay()
         self._update_time_label()
@@ -1563,6 +1592,7 @@ class MainWindow(QMainWindow):
             return
         self._exact_for = shown.frame
         self.shown = shown.frame
+        self._follow_path(shown.frame)
         self._show_image(shown.image)
         self._update_overlay()
         self._update_time_label()
@@ -1607,6 +1637,7 @@ class MainWindow(QMainWindow):
             if self.current >= self._frames() - 1:
                 self.seek(0)
             self._play_from = (time.monotonic(), self.timeline.time_of(self.current))
+            self._path_paused = False
             self._slowdowns = 0
             self.play_button.setText("Pause")
             self.play_timer.start()
@@ -1810,18 +1841,26 @@ class MainWindow(QMainWindow):
         ids = self.clip_list.selected_ids() or ([self.selected] if self.selected else [])
         events = [e for e in (self.annotations.get(i) for i in ids) if e is not None]
         if not events:
-            events = [e for e in self.annotations.events if e.suggested]
-        events = [e for e in events if e.suggested]
+            events = [e for e in self.annotations.events if _has_suggestion(e)]
+        events = [e for e in events if _has_suggestion(e)]
         if not events:
             self.statusBar().showMessage("No suggestions to confirm")
             return
+        paths = 0
         try:
             for event in events:
-                self.annotations.confirm(event.id)
+                if event.suggested:
+                    self.annotations.confirm(event.id)
+                if event.camera_path is not None and event.camera_path.suggested:
+                    self.annotations.confirm_path(event.id)
+                    paths += 1
         except OSError as exc:
             QMessageBox.critical(self, "Could not save the clip", str(exc))
         self._refresh_clips()
-        self.statusBar().showMessage(f"{len(events)} suggestions confirmed")
+        what = f"{len(events)} suggestions confirmed"
+        if paths:
+            what += f" ({paths} camera paths)"
+        self.statusBar().showMessage(what)
 
     def _put(self, event: Event) -> Event:
         """Save an event; a suggestion the user changed counts as reviewed."""
@@ -1895,8 +1934,27 @@ class MainWindow(QMainWindow):
                     if (event.confidence is not None)
                     else "suggested, C confirms"
                 )
+            path = event.camera_path
+            keys: tuple[int, ...] = ()
+            if path is not None:
+                keys = tuple(self._frame_of(k.pts) for k in path.keys)
+                exported += f" · camera path, {len(path.keys)} keyframes"
+                if path.suggested:
+                    exported += " (suggested, C confirms)"
+                if self.virtual is not None and fits(path, self.virtual.layout) is False:
+                    exported += " (made for another stitch)"
             marks.append(
-                ClipMark(event.id, start, end, snap_start, snap_end, period, event.suggested)
+                ClipMark(
+                    event.id,
+                    start,
+                    end,
+                    snap_start,
+                    snap_end,
+                    period,
+                    event.suggested,
+                    keys,
+                    path is not None and path.suggested,
+                )
             )
             t_in, t_out = self.timeline.time_of(start), self.timeline.time_of(end)
             item = QTreeWidgetItem(
@@ -2296,6 +2354,8 @@ class MainWindow(QMainWindow):
     def _set_virtual(self, layout) -> None:
         self.virtual = VirtualCamera(layout) if layout is not None else None
         self.virtual_on = False
+        self._curves.clear()
+        self._path_warned.clear()
         self._apply_virtual()
 
     def toggle_virtual(self) -> None:
@@ -2331,6 +2391,8 @@ class MainWindow(QMainWindow):
         self._stop_labeling()
         self.virtual.set_panini(panini)
         self.virtual_on = True
+        self._path_paused = False
+        self._follow_path(self.shown if self.shown is not None else self.current)
         self._apply_virtual()
         self.statusBar().showMessage(
             "Virtual camera: drag to look around, the wheel zooms; Shift+V the overview,"
@@ -2364,6 +2426,117 @@ class MainWindow(QMainWindow):
         self._update_overlay()
         self._update_enabled()
 
+    # -- camera paths -------------------------------------------------------------------
+
+    def _clip_at(self, frame: int) -> Event | None:
+        """The clip shown at ``frame``: the selected one if it covers the frame, else the
+        last one that does."""
+        if self.index is None or self.annotations is None:
+            return None
+        pts = self._pts(frame)
+        covering = [e for e in _clip_events(self.annotations) if e.pts_start <= pts < e.pts_end]
+        for event in covering:
+            if event.id == self.selected:
+                return event
+        return covering[-1] if covering else None
+
+    def _path_curve(self, event: Event) -> PathCurve | None:
+        path = event.camera_path
+        if path is None:
+            return None
+        cached = self._curves.get(event.id)
+        if cached is None or cached[0] is not path:
+            cached = (path, PathCurve(path))
+            self._curves[event.id] = cached
+        return cached[1]
+
+    def _follow_path(self, frame: int | None) -> None:
+        """Point the virtual camera along the camera path of the clip at ``frame``,
+        unless the user moved the view since the last seek."""
+        if (
+            frame is None
+            or self._path_paused
+            or not self.virtual_on
+            or self.virtual is None
+            or self.virtual.panini
+        ):
+            return
+        event = self._clip_at(frame)
+        curve = self._path_curve(event) if event is not None else None
+        if curve is None:
+            return
+        assert event is not None and event.camera_path is not None
+        yaw, pitch, fov = curve.at(self._pts(frame))
+        self.virtual.set_view(
+            self.virtual.camera.model_copy(update={"yaw": yaw, "pitch": pitch, "fov": fov})
+        )
+        self.view_label.setText(self.virtual.describe())
+        if (
+            fits(event.camera_path, self.virtual.layout) is False
+            and event.id not in self._path_warned
+        ):
+            self._path_warned.add(event.id)
+            self.statusBar().showMessage(
+                "This clip's camera path was made for another stitch of the panorama: it may"
+                " look elsewhere than intended"
+            )
+
+    def _path_target(self) -> Event | None:
+        """The clip a keyframe action works on, with a message when there is none."""
+        if not (self.virtual_on and self.virtual is not None and not self.virtual.panini):
+            self.statusBar().showMessage(
+                "Camera keyframes are set in the virtual camera (V) of a panorama"
+            )
+            return None
+        event = self._clip_at(self.current)
+        if event is None:
+            self.statusBar().showMessage("Camera keyframes belong to a clip: go inside one")
+        return event
+
+    def _key_tolerance(self) -> int:
+        assert self.index is not None
+        return self.index.frame_interval
+
+    def set_camera_key(self) -> None:
+        """Set a keyframe of the clip's camera path here, from the current view."""
+        event = self._path_target()
+        if event is None:
+            return
+        assert self.virtual is not None
+        view = self.virtual.camera
+        key = CameraKey(pts=self._pts(self.current), yaw=view.yaw, pitch=view.pitch, fov=view.fov)
+        old = event.camera_path
+        moved = key_near(old, key.pts, self._key_tolerance()) is not None
+        layout = layout_id(self.virtual.layout) if old is None else None
+        path = path_with_key(old, key, self._key_tolerance(), layout)
+        self._put(event.model_copy(update={"camera_path": path}))
+        self._path_paused = False
+        self.statusBar().showMessage(
+            f"Camera keyframe {'moved' if moved else 'set'}: {self.virtual.describe()}"
+            f" ({len(path.keys)} in this clip)"
+        )
+
+    def delete_camera_key(self) -> None:
+        """Delete the keyframe of the clip's camera path here (within a frame)."""
+        event = self._path_target()
+        if event is None:
+            return
+        if event.camera_path is None:
+            self.statusBar().showMessage("This clip has no camera path")
+            return
+        path = path_without_key(event.camera_path, self._pts(self.current), self._key_tolerance())
+        if path is event.camera_path:
+            self.statusBar().showMessage("No camera keyframe here")
+            return
+        self._put(event.model_copy(update={"camera_path": path}))
+        self._path_paused = False
+        self._follow_path(self.current)
+        if self._raw_image is not None:
+            self._show_image(self._raw_image)
+            self._update_overlay()
+        left = len(path.keys) if path is not None else 0
+        self.statusBar().showMessage(f"Camera keyframe deleted ({left} left in this clip)")
+
     def _area_in_view(self, points):
         if self.virtual is None or self.video is None:
             return []
@@ -2379,11 +2552,13 @@ class MainWindow(QMainWindow):
     def _view_dragged(self, dx: float, dy: float) -> None:
         if self.virtual_on and self.virtual is not None:
             self.virtual.pan(dx, dy)
+            self._path_paused = True
             self.view_timer.start()
 
     def _view_zoomed(self, steps: float) -> None:
         if self.virtual_on and self.virtual is not None:
             self.virtual.zoom(steps)
+            self._path_paused = True
             self.view_timer.start()
 
     def _view_changed(self) -> None:
