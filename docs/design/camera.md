@@ -38,8 +38,8 @@ mode. Not to be confused with *pitch* calibration, which maps image points to th
    worse. A frame whose board the fisheye solver cannot place is dropped from that fit.
    It writes a camera profile: `<video>.camera.json` beside the clip. When the clip's
    folder is not writable (the camera's card mounted read-only), the profile goes to
-   the user data directory instead (`cameras/<video>.camera.json`), and the output says
-   where and why. `--output` writes it elsewhere; a folder that cannot be written is
+   the user data directory instead (`cameras/<video>.camera.json`), with a warning
+   before decoding (`warning: <folder> is not writable, writing to <path>`). `--output` writes it elsewhere; a folder that cannot be written is
    refused before decoding.
 
 Planned: the whole workflow in Studio, which shows the board and calibrates while the

@@ -130,6 +130,8 @@ def calibrate_cmd(
     folder = next((p for p in output.absolute().parents if p.exists()), None)
     if folder is None or not os.access(folder, os.W_OK):
         raise click.ClickException(f"cannot write {output}: {folder} is not writable")
+    if why is not None:
+        click.echo(f"warning: {why}, writing to {output}", err=True)
     spec = load_board(board_path)
     with click.progressbar(length=1000, label=f"detecting the board in {video.name}") as bar:
         done = [0]
@@ -189,8 +191,3 @@ def calibrate_cmd(
             f" {k.cy:7.1f}  {f.fov.horizontal:.1f}/{f.fov.vertical:.1f}/{f.fov.diagonal:.1f}°"
         )
     click.echo(f"* written to {output}")
-    if why is not None:
-        click.echo(
-            f"  not beside the video ({why}), so in the user data directory instead;"
-            " pass it to other commands with --profile, or move it with --output next time"
-        )

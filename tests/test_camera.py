@@ -267,7 +267,7 @@ def test_cli_calibrate_falls_back_to_the_data_dir(board_files, tmp_path, monkeyp
         saved = Path(os.environ["OPENPITCH_DATA_DIR"]) / "cameras" / "clip.camera.json"
         assert saved.exists()
         assert f"* written to {saved}" in result.output
-        assert f"not beside the video ({card} is not writable)" in result.output
+        assert f"warning: {card} is not writable, writing to {saved}" in result.output
         result = CliRunner().invoke(main, [*args, "-o", str(card / "x.camera.json")])
         assert result.exit_code == 1
         assert f"cannot write {card / 'x.camera.json'}" in result.output
