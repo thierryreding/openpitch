@@ -207,6 +207,27 @@ def test_footage_shows_how_to_join(parts, tmp_path):
     )
 
 
+def test_footage_lists_a_joined_file_once(parts, tmp_path):
+    joined = join(parts).output
+    other = tmp_path / "Other"
+    other.mkdir()
+    _recorded(other / "B1.MP4", 0.0, frames=80)  # a second camera, 0-8 s
+    report = check_footage([tmp_path])
+    mine = [r for r in report.recordings if r.camera == f"folder:{tmp_path}"]
+    (rec,) = mine
+    assert rec.files == [joined] and rec.join is None
+    assert rec.parts == [str(p) for p in parts]
+    assert [f.joined_into for f in report.files if f.path != joined and "A" in f.path] == [
+        joined,
+        joined,
+    ]
+    assert len(report.pairs) == 1 and not report.warnings  # no "several partners"
+    out = CliRunner().invoke(main, ["footage", str(tmp_path)])
+    assert out.exit_code == 0, out.output
+    assert "A1_joined.MP4: joined from A1.MP4 (0:04), A2.MP4 (0:04)" in out.output
+    assert "join them" not in out.output
+
+
 def test_join_cli_finds_the_parts_of_one_file(parts, tmp_path):
     out = CliRunner().invoke(main, ["join", str(parts[0])])
     assert out.exit_code == 0, out.output

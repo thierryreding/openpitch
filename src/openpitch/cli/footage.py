@@ -40,7 +40,8 @@ def footage_cmd(paths: tuple[Path, ...], as_json: bool) -> None:
     or more cameras, recordings are paired by time, and warnings name pairs recorded in
     different modes, recordings without a partner and settings without a lens profile.
     For a recording of several files, the `openpitch join` command that joins them is
-    shown. Nothing is written.
+    shown; a file made by `openpitch join` stands for its parts, which are not listed as
+    recordings of their own. Nothing is written.
     """
     from openpitch.core.video.footage import check_footage, fov_name
 
@@ -84,6 +85,11 @@ def footage_cmd(paths: tuple[Path, ...], as_json: bool) -> None:
                 )
                 click.echo(f"  {rec.name}: continuing files {parts}")
                 click.echo(f"    join them: {rec.join}")
+            if rec.camera == cam.id and rec.parts:
+                parts = ", ".join(
+                    f"{Path(p).name} ({_duration(by_path[p].duration)})" for p in rec.parts
+                )
+                click.echo(f"  {rec.name}: joined from {parts} (already joined, not listed)")
         proxies = sum(1 for f in report.files if f.camera == cam.id and f.proxy)
         if proxies:
             click.echo(f"  {proxies} files have the camera's proxy (.LRF) next to them")

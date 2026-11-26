@@ -200,7 +200,10 @@ recordings before anything is analyzed. It reads every MP4 and MOV under the pat
   the same mode, continue it (the 16 GiB split above) and are one recording; a longer
   gap (a battery change, half-time) starts a new one. For a recording of several files
   it prints the `openpitch join` command that joins them (POSIX shell quoting; also
-  `join` in `--json`).
+  `join` in `--json`). A file made by `join` stands for its parts: the parts found next
+  to it (by its lineage) are listed under it, not as recordings of their own, so they
+  are neither offered for joining again nor paired with the other camera (`parts`, and
+  `joined_into` per file, in `--json`).
 - With two or more cameras, recordings of different cameras are paired when they
   overlap by at least a quarter of the shorter one (a camera started a few seconds
   before the other stopped its last recording is no pair), with the overlap and the

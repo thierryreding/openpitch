@@ -11,10 +11,11 @@ when its recording stops), when the two agree (``openpitch.core.stitch.sync``).
 
 Cameras are told apart by their serial number where the metadata has one; other files
 count as one camera per folder. A camera splits a long recording into files (16 GiB on
-the Osmo) that start where the previous one ends: those make one recording. With two or
-more cameras, recordings are paired by overlapping time, and the check warns about
-pairs recorded in different modes, recordings without a partner, and settings that
-have no lens profile or are bad for stitching.
+the Osmo) that start where the previous one ends: those make one recording. A file made
+by ``openpitch join`` stands for its parts: those among the files belong to no recording
+of their own. With two or more cameras, recordings are paired by overlapping time, and
+the check warns about pairs recorded in different modes, recordings without a partner,
+and settings that have no lens profile or are bad for stitching.
 """
 
 from __future__ import annotations
@@ -87,6 +88,9 @@ class FootageFile(BaseModel):
     #: For a file made by ``openpitch join`` (docs/decisions/0015): the file names of
     #: its parts, in order, from its lineage (docs/decisions/0010).
     joined_from: list[str] | None = None
+    #: For a part of a joined file that is also among the files: the joined file. The
+    #: part then belongs to no recording of its own.
+    joined_into: str | None = None
 
     @property
     def end(self) -> float | None:
@@ -120,6 +124,9 @@ class Recording(BaseModel):
     #: For a recording of several files: the command that joins them into one
     #: (``openpitch join``, docs/decisions/0015).
     join: str | None = None
+    #: For a joined file: its parts that are among the files too (paths, in order).
+    #: They are already joined, so they are not recordings of their own.
+    parts: list[str] = []
 
     @property
     def end(self) -> float | None:
@@ -311,10 +318,25 @@ def join_command(files: list[str]) -> str:
     return " ".join(["openpitch", "join", *(shlex.quote(f) for f in files)])
 
 
+def _mark_joined(files: list[FootageFile]) -> None:
+    """Set ``joined_into`` on the parts of the joined files among ``files``: same
+    camera, named in the joined file's lineage."""
+    by_name = {(f.camera, Path(f.path).name): f for f in files}
+    for joined in files:
+        for name in joined.joined_from or []:
+            part = by_name.get((joined.camera, name))
+            if part is not None and part is not joined and part.joined_into is None:
+                part.joined_into = joined.path
+
+
 def _recordings(files: list[FootageFile], cameras: list[Camera]) -> list[Recording]:
     out: list[Recording] = []
+    parts: dict[str, list[str]] = {}
+    for f in files:
+        if f.joined_into is not None:
+            parts.setdefault(f.joined_into, []).append(f.path)
     for cam in cameras:
-        mine = [f for f in files if f.camera == cam.id]
+        mine = [f for f in files if f.camera == cam.id and f.joined_into is None]
         mine.sort(key=lambda f: (f.start is None, f.start or 0.0, f.path))
         current: list[FootageFile] = []
         for f in mine:
@@ -324,6 +346,11 @@ def _recordings(files: list[FootageFile], cameras: list[Camera]) -> list[Recordi
             current.append(f)
         if current:
             out.append(_recording(current))
+    by_path = {f.path: f for f in files}
+    for rec in out:
+        if len(rec.files) == 1 and rec.files[0] in parts:
+            names = by_path[rec.files[0]].joined_from or []
+            rec.parts = sorted(parts[rec.files[0]], key=lambda p: names.index(Path(p).name))
     return out
 
 
@@ -391,6 +418,7 @@ def check_footage(paths: Iterable[str | os.PathLike[str]]) -> FootageReport:
             files.append(read_file(path))
         except (ValueError, OSError) as e:
             errors[str(path)] = str(e)
+    _mark_joined(files)
     by_path = {f.path: f for f in files}
     cameras = _cameras(files)
     label = {c.id: c.label for c in cameras}

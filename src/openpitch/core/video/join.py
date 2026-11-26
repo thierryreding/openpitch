@@ -113,13 +113,15 @@ def default_output(first: str | os.PathLike[str]) -> Path:
 
 def find_parts(path: str | os.PathLike[str]) -> list[Path]:
     """``path`` and the files in its folder that continue its recording after it
-    (``openpitch.core.video.footage``)."""
+    (``openpitch.core.video.footage``), also when they are joined already."""
     from openpitch.core.video.footage import check_footage
 
     path = Path(path)
     report = check_footage([path.parent])
     for rec in report.recordings:
-        files = [Path(f) for f in rec.files]
+        # Already joined: the parts as they were joined, so that joining again finds
+        # the output in the way.
+        files = [Path(f) for f in rec.parts or rec.files]
         for i, f in enumerate(files):
             if f.resolve() == path.resolve():
                 return files[i:]
