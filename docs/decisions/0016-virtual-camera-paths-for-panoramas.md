@@ -1,6 +1,6 @@
 # 0016: A virtual camera shows panoramas, along paths stored with clips
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-11-26
 
 ## Context
