@@ -233,8 +233,8 @@ through a virtual camera instead
 panorama stays the master for clipping and analysis.
 
 **Built: viewing** (`openpitch.core.stitch.view`, `openpitch view`, Studio's View >
-Virtual camera, [studio.md](studio.md)). Camera paths on clips, following the action
-from tracking and rendering clips through the view are later steps.
+Virtual camera, [studio.md](studio.md)) and camera paths on clips (below). Following
+the action from tracking and rendering clips through the view are later steps.
 - **Layout.** A view needs the panorama's layout (`PanoramaLayout`: `focal` px per
   radian, `theta0` and `h0` of the top-left corner), from `<panorama>.stitch.json`, else
   from the `stitch` step of the file's lineage, which holds the whole stitch file and
@@ -287,6 +287,26 @@ A view at pitch 0 shows a lot of sky; about −8° frames the pitch from a rig o
 mast, so Studio and `openpitch view` start there (`DEFAULT_PITCH`). Seen on the training: an 80° view at 1920x1080 is about as sharp as the
 panorama (1515 px per radian there against 1144 in the view's centre), wider views
 soften the edges.
+
+### Camera paths
+`openpitch.core.stitch.camerapath`; the record is `camera_path` of a clip
+([schema.md](schema.md)).
+- **Keyframes** of pts, yaw, pitch and fov (degrees, the frame above). Between them,
+  yaw and pitch follow a monotone cubic (Fritsch-Carlson tangents, as in PCHIP): it
+  passes through each keyframe, is smooth (C1) and never overshoots, so a camera that
+  stops at a keyframe does not swing past it and back, and a run of keyframes in one
+  direction pans one way only. The fov is interpolated the same way in
+  log(tan(fov/2)), where a zoom by a steady factor looks steady. Before the first and
+  after the last keyframe the camera holds still. Catmull-Rom was not used: it
+  overshoots wherever the camera stops.
+- **Layout.** A path records `layout`, a 12-character digest of the panorama layout it
+  was made for (size, focal, edges and the cylinder's basis, rounded). A re-stitch that
+  changes the layout (another levelling, geometry, size) makes the same angles look
+  elsewhere; `fits` then says no, and Studio and the CLI warn but still play the path.
+  A recode or proxy keeps the layout of its lineage, so the path fits it.
+- **Editing** (`with_key`, `without_key`): a keyframe set within a tolerance (a frame)
+  of an existing one replaces it at that keyframe's time; editing a followed path
+  makes it `confirmed`, as adjusting any suggestion does (0005).
 
 ## Open
 - Whether audio sync works in a real match (wind, distance to the action, a whole half).

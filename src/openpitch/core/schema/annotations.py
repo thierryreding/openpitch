@@ -92,6 +92,51 @@ def params_digest(params: dict) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
+class CameraKey(BaseModel):
+    """One keyframe of a camera path: where the virtual camera looks at ``pts``."""
+
+    model_config = ConfigDict(frozen=True)
+
+    pts: int
+    #: Degrees, in the panorama's cylinder frame (``openpitch.core.stitch.view``).
+    yaw: float
+    pitch: float
+    #: Horizontal field of view (degrees).
+    fov: float = Field(gt=0, lt=180)
+
+
+class CameraPath(BaseModel):
+    """How a virtual camera moves across a clip of a panorama (docs/decisions/0016):
+    keyframes, interpolated smoothly between them and held before the first and after
+    the last (``openpitch.core.stitch.camerapath``).
+
+    ``layout`` identifies the panorama layout the path was made for
+    (``camerapath.layout_id``), so a re-stitch that moved the panorama can be noticed.
+    A path made by following the action is a suggestion like an automatic event (0005):
+    ``source: auto``, ``status: suggested`` until a person confirms or edits it, and
+    its ``generator``.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    keys: list[CameraKey] = Field(min_length=1)
+    layout: str | None = None
+    source: Literal["manual", "auto"] = "manual"
+    status: Literal["suggested", "confirmed"] | None = None
+    generator: Generator | None = None
+
+    @property
+    def suggested(self) -> bool:
+        return self.status == "suggested"
+
+    @model_validator(mode="after")
+    def _keys(self) -> CameraPath:
+        times = [k.pts for k in self.keys]
+        if any(b <= a for a, b in zip(times, times[1:], strict=False)):
+            raise ValueError("camera path keys must be in strictly increasing pts")
+        return self
+
+
 class Event(BaseModel):
     """A point event (``pts``) or a span (``pts_start``/``pts_end``, a virtual clip)."""
 
@@ -115,6 +160,8 @@ class Event(BaseModel):
     generator: Generator | None = None
     #: 0..1, how sure the generator was.
     confidence: float | None = None
+    #: Clips of a panorama: where the virtual camera looks (docs/decisions/0016).
+    camera_path: CameraPath | None = None
     author: str | None = None
     created_at: str = Field(default_factory=_now)
 
@@ -398,6 +445,35 @@ class Annotations:
         if not event.suggested:
             return event
         return self.put(event.model_copy(update={"status": "confirmed", "author": author}))
+
+    def put_path(self, event_id: str, path: CameraPath | None) -> Event:
+        """Set (or, with None, remove) the camera path of an event, as a person does."""
+        event = self._events[event_id]
+        return self.put(event.model_copy(update={"camera_path": path}))
+
+    def suggest_path(self, event_id: str, path: CameraPath) -> bool:
+        """Put an automatic path (``status: suggested``) on an event, replacing only a
+        path nobody reviewed: a confirmed or hand-made path stays (docs/decisions/0005).
+        False when it was kept, or when the same path is there already."""
+        if not path.suggested:
+            raise ValueError("suggest_path takes a suggested path")
+        event = self._events[event_id]
+        old = event.camera_path
+        if old is not None and not old.suggested:
+            return False
+        if old == path:
+            return False
+        self.put(event.model_copy(update={"camera_path": path}))
+        return True
+
+    def confirm_path(self, event_id: str, author: str | None = None) -> Event:
+        """Mark an event's suggested camera path as reviewed and right."""
+        event = self._events[event_id]
+        path = event.camera_path
+        if path is None or not path.suggested:
+            return event
+        confirmed = path.model_copy(update={"status": "confirmed"})
+        return self.put(event.model_copy(update={"camera_path": confirmed, "author": author}))
 
     def seed(self, suggestions: list[Event], stage: str, tolerance: int = 0) -> SeedResult:
         """Put a generator's suggestions into the file.
