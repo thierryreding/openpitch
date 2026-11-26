@@ -238,6 +238,26 @@ and the calibration, in team colors (grey without a team) with track numbers, th
 in yellow, and people further than 3 m outside the pitch faint; a caption counts the
 people on the pitch. Without a calibration or an analysis it says so.
 
+## Teams
+[0020](../decisions/0020-team-assignment-from-shirt-colours.md);
+[pipeline.md](pipeline.md), "Team assignment". The window side is a mixin
+(`openpitch.studio.teams.TeamTools`).
+- When a tracked analysis is loaded and its colour samples exist, a `TeamLoader` thread
+  builds the `TeamModel` from the analysis already in memory (a few seconds for a half);
+  then the assignment is made on the UI thread (0.3 s for a half), and again after
+  every mark.
+- Analysis > Sample shirt colours runs `sample_colors` as a job in a worker process
+  and rebuilds the model when it is done.
+- Boxes of tracked people are drawn in their class's colour, a little thicker: the
+  team's display colour from the view if set, else the colour found for the class's
+  shirts, grey for other. Unassigned tracks keep their track colour. The pitch view
+  takes the same colours.
+- Analysis > Mark teams (T): a click on the picture picks the smallest tracked box
+  under it on the frame shown, and a menu offers the six classes (named from the view's
+  team labels, "Team A"/"Team B" otherwise) and, on a marked box, removing the mark. The
+  mark is saved with the analyzed frame's box (`openpitch.core.teams.marks.add_mark`),
+  replacing a mark on the same box. Esc or T ends.
+
 ## Labeling the ball
 Analysis > Label the ball writes ground truth to the labels file
 ([0013](../decisions/0013-labels-file-for-ground-truth.md)); the logic is in

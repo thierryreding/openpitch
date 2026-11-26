@@ -360,12 +360,33 @@ points on one line are not enough. For a training on part of a pitch, that part'
 landmarks are enough.
 
 View > Pitch view (Shift+P) shows the pitch from above with the players (in their
-team's color once teams are assigned, with their track number) and the ball at the
+team's color once teams are assigned, see Teams below, with their track number) and the ball at the
 playhead; people outside the pitch are faint. The ball's position is approximate: it is
 right while the ball rolls, and too far away when it is in the air.
 
 On the command line: `uv run openpitch pitch calibrate`, `check` and `positions`
 ([commands.md](commands.md), "Calibrate the pitch and export positions").
+
+### Teams
+Studio can tell the two teams apart by their shirts, and find the goalkeepers and the
+referee once you have shown it one of each. It needs a tracked analysis.
+1. Analysis > Sample shirt colours. Studio looks at one picture per second of the
+   playing time (a few minutes for a 4K half, no GPU needed) and remembers the shirt
+   colours of everybody on it, next to the analysis. Tracking again later keeps them.
+2. The boxes now have the colour of their team; people Studio cannot place (the
+   referee, the goalkeepers, coaches) are grey. The pitch view uses the same colours.
+3. Analysis > Mark teams (T), then click a person and pick who they are: a player or
+   the goalkeeper of team A or B, the referee, or someone else. Mark one player of each
+   team first; then one goalkeeper of each team and the referee, which finds them for
+   the rest of the half. A box that is wrong can be marked too: a mark always wins.
+   Click a marked person again to remove the mark. T or Esc stops.
+
+Players are followed by tracks, and a track sometimes jumps from one player to another
+when they cross; Studio notices when the shirt changes and splits the track there.
+
+Marks are saved with the clips, and work for every coach who has the analysis and the
+colours. On the command line: `uv run openpitch teams` ([commands.md](commands.md),
+"Who is in which team"), which also names the teams and sets their colours.
 
 ### Label the ball
 Labels are the ground truth that tell how well detection and ball selection work on

@@ -369,15 +369,21 @@ class PitchViewPanel(QWidget):
         self.caption = QLabel()
         layout.addWidget(self.caption)
 
-    def show_positions(self, dims: PitchDims | None, positions, caption: str = "") -> None:
-        """Draw ``positions`` (``openpitch.core.pitch.project.Position``)."""
+    def show_positions(
+        self, dims: PitchDims | None, positions, caption: str = "", colors=None
+    ) -> None:
+        """Draw ``positions`` (``openpitch.core.pitch.project.Position``), in ``colors``
+        (per position, None: by team id or class) when given."""
         if dims is not None and dims != self.diagram.dims:
             self.diagram.set_dims(dims)
         markers = []
-        for p in positions:
+        colors = colors if colors is not None else [None] * len(positions)
+        for p, given in zip(positions, colors, strict=True):
             if not p.valid:
                 continue
-            if p.cls == "ball":
+            if given is not None:
+                color = given
+            elif p.cls == "ball":
                 color = BALL_COLOR
             elif p.team is not None and 0 <= p.team < len(TEAM_COLORS):
                 color = TEAM_COLORS[p.team]
@@ -696,10 +702,11 @@ class PitchTools:
         detections = self._ball_shown(self.overlay.at(frame))
         pts = self.video.index.pts_of(frame) if self.video is not None else 0
         positions = self._projector.detections(detections, frame, pts, warp)
+        positions, colors = self.team_positions(positions, frame)
         people = sum(1 for p in positions if p.cls != "ball" and p.valid and not p.outside)
         ball = any(p.cls == "ball" and p.valid for p in positions)
         caption = f"{people} on the pitch" + (", ball (approximate)" if ball else "")
-        self.pitch_panel.show_positions(self.pitch_dims, positions, caption)
+        self.pitch_panel.show_positions(self.pitch_dims, positions, caption, colors)
 
     def toggle_pitch_view(self) -> None:
         self.pitch_dock.setVisible(not self.pitch_dock.isVisible())

@@ -105,7 +105,11 @@ def _track_of(person: int, frame: int, renumber: int = 0) -> int:
 
 @pytest.fixture(scope="module")
 def match(tmp_path_factory):
-    d = tmp_path_factory.mktemp("teams")
+    return make_match(tmp_path_factory.mktemp("teams") / "match.mp4")
+
+
+def make_match(path):
+    """The synthetic match video at ``path``."""
     rng = np.random.default_rng(3)
 
     def frames():
@@ -115,7 +119,7 @@ def match(tmp_path_factory):
                 _person(img, box, kit)
             yield img
 
-    return make_rgb_video(d / "match.mp4", frames(), fps=30, gop=15)
+    return make_rgb_video(path, frames(), fps=30, gop=15)
 
 
 def _write(video, renumber=0, name="match.mp4.tracks.analysis.jsonl"):

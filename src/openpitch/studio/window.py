@@ -78,6 +78,7 @@ from openpitch.studio.overlay import AnalysisLoader, Overlay
 from openpitch.studio.pitchcal import PitchTools
 from openpitch.studio.recent import Recent
 from openpitch.studio.second import SecondCamera, camera_name, describe_sync
+from openpitch.studio.teams import TeamTools
 from openpitch.studio.timeline import ClipMark, Timeline, WhistleMark, format_time
 from openpitch.studio.virtual import VirtualCamera
 from openpitch.studio.watch import DiskWatch
@@ -142,6 +143,8 @@ class VideoView(QWidget):
     viewZoomed = Signal(float)
     #: The plain view's zoom or pan changed.
     zoomChanged = Signal()
+    #: (x, y) in source pixels: a click while marking teams.
+    teamClicked = Signal(float, float)
     #: How close (widget pixels) the pointer must be to a point or an edge to edit it.
     GRAB_DISTANCE = 8.0
     LABEL_COLOR = "#40ff40"
@@ -156,6 +159,10 @@ class VideoView(QWidget):
         self.detections: list[Detection] = []
         #: Per detection: off the pitch (drawn faint and dashed).
         self.off_pitch: list[bool] = []
+        #: Per detection: the colour of its team or role (None: unknown, the track's
+        #: own colour), and whether clicks mark teams (``teamClicked``).
+        self.team_colors: list[str | None] = []
+        self.marking_teams = False
         #: The pitch area in source pixels, and the one being drawn.
         self.area: list[tuple[float, float]] | None = None
         self.area_draft: list[tuple[float, float]] | None = None
@@ -230,10 +237,16 @@ class VideoView(QWidget):
             self.caption = caption
             self.update()
 
-    def set_detections(self, detections: list[Detection], off_pitch: list[bool] | None = None):
+    def set_detections(
+        self,
+        detections: list[Detection],
+        off_pitch: list[bool] | None = None,
+        team_colors: list[str | None] | None = None,
+    ):
         off = off_pitch if off_pitch is not None else [False] * len(detections)
-        if detections != self.detections or off != self.off_pitch:
-            self.detections, self.off_pitch = detections, off
+        colors = team_colors if team_colors is not None else [None] * len(detections)
+        if detections != self.detections or off != self.off_pitch or colors != self.team_colors:
+            self.detections, self.off_pitch, self.team_colors = detections, off, colors
             self.update()
 
     # -- source pixels <-> widget ------------------------------------------------------
@@ -505,6 +518,11 @@ class VideoView(QWidget):
                 self.hover_point = i
                 self.delete_hovered_point()
             return
+        if self.marking_teams and event.button() == Qt.MouseButton.LeftButton:
+            point = self.to_source(event.position())
+            if point is not None:
+                self.teamClicked.emit(*point)
+            return
         if (self.labeling or self.calibrating) and event.button() == Qt.MouseButton.LeftButton:
             if self.zooms and self.zoom.zoomed:
                 self._label_press = event.position()  # a click labels, a drag pans
@@ -734,9 +752,13 @@ class VideoView(QWidget):
         sx = target.width() / self.source_size[0]
         sy = target.height() / self.source_size[1]
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        for det, off in zip(self.detections, self.off_pitch, strict=True):
+        teams = self.team_colors if len(self.team_colors) == len(self.detections) else []
+        for k, (det, off) in enumerate(zip(self.detections, self.off_pitch, strict=True)):
             x1, y1, x2, y2 = det.bbox
-            if det.track_id is not None and det.cls != "ball":
+            team = teams[k] if teams else None
+            if team is not None:
+                color = QColor(team)
+            elif det.track_id is not None and det.cls != "ball":
                 # Golden-ratio hues: neighbouring ids get clearly different colors.
                 color = QColor.fromHsvF((det.track_id * 0.618034) % 1.0, 0.85, 1.0)
             else:
@@ -762,7 +784,8 @@ class VideoView(QWidget):
                 p.setPen(pen)
                 p.drawEllipse(center, r, r)
                 continue
-            p.setPen(QPen(color, 1.5, Qt.PenStyle.DotLine if off else Qt.PenStyle.SolidLine))
+            width = 2.5 if team is not None else 1.5
+            p.setPen(QPen(color, width, Qt.PenStyle.DotLine if off else Qt.PenStyle.SolidLine))
             p.drawRect(
                 QRectF(
                     target.left() + x1 * sx, target.top() + y1 * sy, (x2 - x1) * sx, (y2 - y1) * sy
@@ -828,7 +851,7 @@ def detection_unavailable() -> str | None:
     return "; ".join(f"{name}: {reason}" for name, reason in reasons.items())
 
 
-class MainWindow(PitchTools, QMainWindow):
+class MainWindow(PitchTools, TeamTools, QMainWindow):
     def __init__(self, hwaccel: str | None = "auto") -> None:
         super().__init__()
         self.hwaccel = hwaccel
@@ -1011,6 +1034,7 @@ class MainWindow(PitchTools, QMainWindow):
         self.disk = DiskWatch(self)
         self.recent = Recent()
         self._init_pitch_tools()
+        self._init_team_tools()
 
         self._make_actions()
         self._update_enabled()
@@ -1269,6 +1293,7 @@ class MainWindow(PitchTools, QMainWindow):
         view.addSeparator()
         analysis.addSeparator()
         self._make_pitch_actions(analysis, view)
+        self._make_team_actions(analysis)
 
     def _update_enabled(self) -> None:
         has_video = self.video is not None
@@ -1285,6 +1310,7 @@ class MainWindow(PitchTools, QMainWindow):
         self.proxy_action.setEnabled(has_video and not busy)
         self.detect_action.setEnabled(has_video and not busy and not self.detect_reason)
         self.track_action.setEnabled(has_video and not busy and self._detections_file() is not None)
+        self._update_team_actions(has_video, busy)
         self.motion_action.setEnabled(has_video and not busy and not self.motion_reason)
         self.whistles_action.setEnabled(has_video and not busy and self.annotations is not None)
         self.follow_action.setEnabled(
@@ -1390,6 +1416,7 @@ class MainWindow(PitchTools, QMainWindow):
         self.view.placeholder = f"Opening {path.name}…"
         self.timeline.set_index(None)
         self.overlay = None
+        self._reset_teams()
         self.view.set_detections([])
         self.view.area_draft = None
         self.view.editing_area = False
@@ -1471,6 +1498,7 @@ class MainWindow(PitchTools, QMainWindow):
             return
         self.overlay = Overlay(analysis)
         self.overlay_path = path
+        self._team_analysis_loaded(path, analysis)
         self.disk.analysis_loaded(path)
         self._update_overlay()
         self._update_enabled()
@@ -1497,7 +1525,7 @@ class MainWindow(PitchTools, QMainWindow):
         if self.virtual_on and self.virtual is not None and self.video is not None:
             source = (self.video.info.width, self.video.info.height)
             detections, off = self.virtual.detections(detections, off, source)
-        self.view.set_detections(detections, off)
+        self.view.set_detections(detections, off, self.team_colors(detections, frame))
         self._update_pitch(frame, warp)
         self._update_label_view()
 
@@ -2181,6 +2209,10 @@ class MainWindow(PitchTools, QMainWindow):
         return event
 
     def cancel_mark(self) -> None:
+        if self.marking_teams:
+            self._stop_marking_teams()
+            self._update_enabled()
+            return
         if self.calibrating:
             self.stop_calibration()
             return
@@ -3348,4 +3380,5 @@ class MainWindow(PitchTools, QMainWindow):
         self.detail.stop()
         self.second.stop()
         self.loader.stop()
+        self.team_loader.stop()
         super().closeEvent(event)
