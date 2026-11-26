@@ -113,12 +113,16 @@ class FisheyeLens(BaseModel):
     kind: Literal["fisheye"] = "fisheye"
     width: int
     height: int
-    #: Pixels per radian at the centre.
+    #: Pixels per radian at the centre (across; ``focal_y`` down, if it differs).
     focal: float = Field(gt=0)
     cx: float
     cy: float
     k1: float = 0.0
     k2: float = 0.0
+    #: Higher terms, from a camera profile (OpenCV's fisheye model has four).
+    k3: float = 0.0
+    k4: float = 0.0
+    focal_y: float | None = Field(None, gt=0)
     source: Literal["profile", "fitted", "given"] = "fitted"
     note: str | None = None
 
@@ -135,31 +139,37 @@ class FisheyeLens(BaseModel):
     def with_params(self, focal: float, k1: float, k2: float) -> FisheyeLens:
         return self.model_copy(update={"focal": focal, "k1": k1, "k2": k2})
 
+    @property
+    def _fy(self) -> float:
+        return self.focal_y if self.focal_y is not None else self.focal
+
     def _rd(self, theta: np.ndarray) -> np.ndarray:
         t2 = theta * theta
-        return theta * (1 + t2 * (self.k1 + t2 * self.k2))
+        return theta * (1 + t2 * (self.k1 + t2 * (self.k2 + t2 * (self.k3 + t2 * self.k4))))
+
+    def _drd(self, theta: np.ndarray) -> np.ndarray:
+        t2 = theta * theta
+        k1, k2, k3, k4 = self.k1, self.k2, self.k3, self.k4
+        return 1 + t2 * (3 * k1 + t2 * (5 * k2 + t2 * (7 * k3 + 9 * k4 * t2)))
 
     def _theta(self, rd: np.ndarray) -> np.ndarray:
         """The angle off the axis of a normalized distance ``rd`` (Newton's method)."""
         theta = rd.copy()
         for _ in range(UNDISTORT_ITERATIONS):
-            t2 = theta * theta
-            f = theta * (1 + t2 * (self.k1 + t2 * self.k2)) - rd
-            df = 1 + t2 * (3 * self.k1 + 5 * self.k2 * t2)
-            theta = theta - f / np.where(np.abs(df) < 1e-9, 1e-9, df)
+            df = self._drd(theta)
+            theta = theta - (self._rd(theta) - rd) / np.where(np.abs(df) < 1e-9, 1e-9, df)
         return theta
 
     def _max_theta(self) -> float:
         """Where the polynomial stops growing (it folds back beyond), up to 180 degrees."""
         t = np.linspace(0, math.pi, 721)
-        t2 = t * t
-        grows = 1 + t2 * (3 * self.k1 + 5 * self.k2 * t2) > 0
+        grows = self._drd(t) > 0
         return float(t[np.argmin(grows)] if not grows.all() else math.pi)
 
     def rays(self, points: np.ndarray) -> np.ndarray:
         p = np.asarray(points, np.float64).reshape(-1, 2)
         x = (p[:, 0] - self.cx) / self.focal
-        y = (p[:, 1] - self.cy) / self.focal
+        y = (p[:, 1] - self.cy) / self._fy
         rd = np.hypot(x, y)
         theta = self._theta(rd)
         s = np.where(rd > 1e-12, np.sin(theta) / np.maximum(rd, 1e-12), 1.0)
@@ -175,7 +185,7 @@ class FisheyeLens(BaseModel):
         rd = self._rd(theta)
         s = np.where(side > 1e-12, rd / np.maximum(side, 1e-12), 0.0)
         out = np.column_stack(
-            [self.cx + self.focal * d[:, 0] * s, self.cy + self.focal * d[:, 1] * s]
+            [self.cx + self.focal * d[:, 0] * s, self.cy + self._fy * d[:, 1] * s]
         )
         out[~ok] = np.nan
         return out, ok
@@ -250,12 +260,30 @@ def unknown_fisheye(width: int, height: int, hfov: float = 120.0) -> FisheyeLens
     )  # fmt: skip
 
 
-def lens_from_profile(profile, width: int, height: int, note: str | None = None) -> PinholeLens:
+def lens_from_profile(
+    profile, width: int, height: int, note: str | None = None
+) -> PinholeLens | FisheyeLens:
     """The lens of a camera profile (``openpitch.core.camera.CameraProfile``), scaled to
     a picture of ``width`` x ``height``. OpenCV puts pixel centres at integers, so the
     principal point moves by half a pixel into continuous coordinates."""
     sx, sy = width / profile.mode.width, height / profile.mode.height
     k = profile.intrinsics
+    if profile.distortion_model == "fisheye":
+        k1, k2, k3, k4 = (list(profile.distortion) + [0.0] * 4)[:4]
+        return FisheyeLens(
+            width=width,
+            height=height,
+            focal=k.fx * sx,
+            focal_y=k.fy * sy,
+            cx=(k.cx + 0.5) * sx,
+            cy=(k.cy + 0.5) * sy,
+            k1=k1,
+            k2=k2,
+            k3=k3,
+            k4=k4,
+            source="profile",
+            note=note,
+        )
     d = (list(profile.distortion) + [0.0] * 5)[:5]
     return PinholeLens(
         width=width,

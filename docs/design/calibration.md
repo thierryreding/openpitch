@@ -57,7 +57,8 @@ covers `[i, i + 1)`).
   exactly the geometry the virtual camera uses (0016).
 - `pinhole` with `source: profile`: a camera profile's intrinsics and OpenCV distortion
   (`k1 k2 p1 p2 k3`, undistorted iteratively); OpenCV's principal point moves by half a
-  pixel into continuous coordinates.
+  pixel into continuous coordinates. A profile of the fisheye model becomes a `fisheye`
+  lens with `source: profile` and all four terms (and `fy` as `focal_y`).
 - `pinhole` with `source: known`: a camera whose lens OpenPitch knows (the DJI Osmo
   Action 6 in Standard (Dewarp) FOV with stabilization off, as for stitching).
 - `pinhole` with `source: fitted`: an unknown lens, rectilinear and centred, its focal

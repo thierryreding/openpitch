@@ -25,10 +25,18 @@ mode. Not to be confused with *pitch* calibration, which maps image points to th
    the mode to calibrate. Keep the camera still and move the screen through the whole
    image, corners and edges included, tilted up to about 45 degrees, at about 0.7-1.2 m.
 3. `openpitch camera calibrate VIDEO` detects the board in every 4th frame (decoding on the
-   GPU when it can), picks up to 60 frames that cover the image, and fits a pinhole model
-   three ways: no distortion, radial `k1 k2`, and OpenCV's `k1 k2 p1 p2 k3`. It keeps the
-   simplest model whose RMS is within 10% of the best: extra terms fitted on noise only
-   make the edges worse. It writes a camera profile.
+   GPU when it can), and picks up to 60 frames that cover the image. It fits four models:
+   - a pinhole with no distortion;
+   - a pinhole with radial `k1 k2`;
+   - a pinhole with OpenCV's `k1 k2 p1 p2 k3`;
+   - OpenCV's fisheye model (`cv2.fisheye`: `theta_d = theta (1 + k1 theta^2 + k2
+     theta^4 + k3 theta^6 + k4 theta^8)`), for wide FOV settings that are not
+     rectilinear (Wide, Ultra Wide).
+
+   It keeps the simplest model whose RMS is within 10% of the best (in that order,
+   fisheye before the 5-term pinhole): extra terms fitted on noise only make the edges
+   worse. A frame whose board the fisheye solver cannot place is dropped from that fit.
+   It writes a camera profile.
 
 Planned: the whole workflow in Studio, which shows the board and calibrates while the
 user moves the laptop in front of the camera.
@@ -41,8 +49,9 @@ A JSON file (`CameraProfile`, `kind: "camera_profile"`, `version: 1`):
   the metadata records them. A profile is valid for one mode only: another FOV setting,
   stabilization (which crops) or resolution needs its own profile.
 - `intrinsics` (`fx`, `fy`, `cx`, `cy` in source pixels), `distortion_model` and
-  `distortion` (always OpenCV order `k1 k2 p1 p2 k3`, zeros for unused terms), `rms_px`
-  and `fov` (horizontal, vertical and diagonal degrees after undistortion).
+  `distortion` (OpenCV order: `k1 k2 p1 p2 k3` with zeros for unused terms, or `k1 k2 k3
+  k4` for `fisheye`), `rms_px` (per point, for every model) and `fov` (horizontal,
+  vertical and diagonal degrees after undistortion).
 - `fits`: every model that was fitted, for comparison; `frames_used`, `corners_used` and
   `coverage` (8x6 image cells with detected corners).
 - `board`, `source` (fingerprint and file name of the calibration video), `created_at`,
@@ -68,6 +77,13 @@ screen (2560x1600, 21.6 mm squares):
   point, although the camera stood still: stabilization changes its crop or rotation
   over time. Its geometry is therefore only approximately constant.
 - Stabilization crops about 10° of horizontal FOV.
+- Wide FOV settings (Wide, Ultra Wide) are not rectilinear; their profiles need the
+  fisheye model. On a synthetic fisheye of 126° across, the fisheye fit recovers the
+  focal length within 1% (tests/test_camera.py). Not yet measured on the camera. Pitch
+  calibration fitted a fisheye to a match half's landmarks instead
+  ([calibration.md](calibration.md)): 115° across, 139° corner to corner, with
+  stabilization on. Undoing stabilization's crop (1.145x in Standard) gives about 154°,
+  close to the 155° the camera quotes for Ultra Wide.
 
 For the two-camera rig (two cameras side by side, angled outwards; see
 [overview.md](overview.md)), cameras whose axes are β apart cover β + HFOV with

@@ -2,7 +2,8 @@
 """Camera profiles: the calibration of one camera in one recording mode.
 
 A profile is a JSON file (``CameraProfile``). It holds a pinhole model with OpenCV's
-distortion coefficients, the mode it was calibrated in (resolution, frame rate, and the
+distortion coefficients, or OpenCV's fisheye model for wide lenses that are not
+rectilinear, the mode it was calibrated in (resolution, frame rate, and the
 camera's FOV and stabilization settings where the metadata records them), the fit, and
 where it came from. Profiles are per mode: a lens setting, stabilization (which crops)
 or a different resolution needs its own profile. See docs/design/camera.md.
@@ -18,9 +19,12 @@ from pydantic import BaseModel, ConfigDict
 
 from openpitch.core.camera.board import BoardSpec
 
-#: Distortion models, simplest first. Coefficients are always stored in OpenCV order
-#: (k1, k2, p1, p2, k3), with zeros for terms a model does not use.
-DISTORTION_MODELS = ("none", "k1k2", "k1k2p1p2k3")
+#: Distortion models, simplest first. Coefficients are stored in OpenCV order: for the
+#: pinhole models (k1, k2, p1, p2, k3), with zeros for terms a model does not use; for
+#: ``fisheye`` (OpenCV's ``cv2.fisheye``: ``theta_d = theta (1 + k1 theta^2 + k2
+#: theta^4 + k3 theta^6 + k4 theta^8)``), (k1, k2, k3, k4).
+DISTORTION_MODELS = ("none", "k1k2", "fisheye", "k1k2p1p2k3")
+DistortionModel = Literal["none", "k1k2", "fisheye", "k1k2p1p2k3"]
 PROFILE_VERSION = 1
 
 
@@ -46,7 +50,7 @@ class FieldOfView(_Frozen):
 
 
 class Fit(_Frozen):
-    distortion_model: Literal["none", "k1k2", "k1k2p1p2k3"]
+    distortion_model: DistortionModel
     rms_px: float
     frame_rms_median_px: float
     frame_rms_max_px: float
@@ -85,8 +89,8 @@ class CameraProfile(_Frozen):
     camera: CameraInfo
     mode: CameraMode
     intrinsics: Intrinsics
-    distortion_model: Literal["none", "k1k2", "k1k2p1p2k3"]
-    #: OpenCV order (k1, k2, p1, p2, k3).
+    distortion_model: DistortionModel
+    #: OpenCV order: (k1, k2, p1, p2, k3), or (k1, k2, k3, k4) for ``fisheye``.
     distortion: list[float]
     rms_px: float
     fov: FieldOfView

@@ -89,10 +89,11 @@ def board_cmd(output: Path, size: str, screen_mm: str | None, rows: int) -> None
 )
 @click.option(
     "--model",
-    type=click.Choice(["auto", "none", "k1k2", "k1k2p1p2k3"]),
+    type=click.Choice(["auto", "none", "k1k2", "fisheye", "k1k2p1p2k3"]),
     default="auto",
     show_default=True,
-    help="Distortion model. auto keeps the simplest one that fits as well as the others.",
+    help="Distortion model. auto keeps the simplest one that fits as well as the others."
+    " fisheye: OpenCV's fisheye model, for wide FOV settings (Wide, Ultra Wide).",
 )
 @click.option("--stride", default=4, show_default=True, help="Look at every Nth frame.")
 @click.option("--max-frames", default=60, show_default=True, help="Frames to fit with.")

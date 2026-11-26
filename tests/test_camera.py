@@ -57,6 +57,65 @@ def _board_video(path, spec, frames=36, seed=7):
     return path
 
 
+#: The synthetic fisheye: OpenCV's model, about 128 degrees across 960 px.
+FISHEYE_F = 430.0
+FISHEYE_K = (0.02, -0.01, 0.0, 0.0)
+
+
+def _fisheye_board_video(path, spec, frames=40, seed=11):
+    """Video of the board seen through the fisheye from varied poses (by remapping
+    every output pixel through the lens onto the board)."""
+    from openpitch.core.camera.board import cv_board
+
+    cols, rows = spec.squares
+    sq_px, margin = spec.square_px, spec.square_px // 2
+    board_img = cv_board(spec).generateImage((cols * sq_px, rows * sq_px), marginSize=0)
+    padded = cv2.copyMakeBorder(
+        board_img, margin, margin, margin, margin, cv2.BORDER_CONSTANT, value=255
+    )
+    unit = 1.0 / sq_px
+    to_world = np.array([[unit, 0, -margin * unit], [0, unit, -margin * unit], [0, 0, 1]])
+    center = np.array([cols / 2, rows / 2, 0])
+    # Every output pixel's ray, from the fisheye model (theta_d -> theta by Newton).
+    u, v = np.meshgrid(np.arange(SIZE[0]) + 0.0, np.arange(SIZE[1]) + 0.0)
+    x, y = (u - SIZE[0] / 2) / FISHEYE_F, (v - SIZE[1] / 2) / FISHEYE_F
+    rd = np.hypot(x, y)
+    theta = rd.copy()
+    k1, k2, k3, k4 = FISHEYE_K
+    for _ in range(30):
+        t2 = theta * theta
+        f = theta * (1 + t2 * (k1 + t2 * (k2 + t2 * (k3 + t2 * k4)))) - rd
+        df = 1 + t2 * (3 * k1 + t2 * (5 * k2 + t2 * (7 * k3 + 9 * k4 * t2)))
+        theta -= f / df
+    s = np.where(rd > 1e-12, np.tan(theta) / np.maximum(rd, 1e-12), 1.0)
+    plane = np.stack([x * s, y * s, np.ones_like(x)], axis=-1)  # on z = 1
+    rng = np.random.default_rng(seed)
+    with av.open(str(path), "w", format="mp4") as out:
+        stream = out.add_stream("libx264", rate=30)
+        stream.width, stream.height, stream.pix_fmt = *SIZE, "yuv420p"
+        stream.options = {"qp": "0", "preset": "ultrafast"}
+        for i in range(frames):
+            R = _rotation(*rng.uniform(-30, 30, 2), rng.uniform(-10, 10))
+            depth = rng.uniform(8, 11)
+            # Aim at points all over the picture, edges included.
+            a = np.radians(rng.uniform(-55, 55)), np.radians(rng.uniform(-40, 40))
+            aim = np.array([math.tan(a[0]), math.tan(a[1]), 1.0])
+            t = depth * aim / np.linalg.norm(aim) - R @ center
+            h = np.column_stack([R[:, 0], R[:, 1], t]) @ to_world  # board px -> plane
+            back = plane @ np.linalg.inv(h).T
+            ok = back[..., 2] > 0
+            mx = np.where(ok, back[..., 0] / back[..., 2], -1).astype(np.float32)
+            my = np.where(ok, back[..., 1] / back[..., 2], -1).astype(np.float32)
+            gray = cv2.remap(padded, mx, my, cv2.INTER_LINEAR, borderValue=110)
+            frame = av.VideoFrame.from_ndarray(np.dstack([gray] * 3), format="rgb24")
+            frame.pts = i
+            for packet in stream.encode(frame):
+                out.mux(packet)
+        for packet in stream.encode(None):
+            out.mux(packet)
+    return path
+
+
 @pytest.fixture(scope="module")
 def board_files(tmp_path_factory):
     d = tmp_path_factory.mktemp("camera")
@@ -121,8 +180,36 @@ def test_calibration_recovers_the_camera(board_files):
     assert (profile.mode.width, profile.mode.height) == SIZE
     assert Fraction(profile.mode.fps) == 30
     assert profile.mode.fov_setting is None and profile.camera.model is None  # not DJI
-    assert [f.distortion_model for f in profile.fits] == ["none", "k1k2", "k1k2p1p2k3"]
+    assert [f.distortion_model for f in profile.fits] == ["none", "k1k2", "fisheye", "k1k2p1p2k3"]
     assert len(profile.coverage) == 6 and all(len(r) == 8 for r in profile.coverage)
+
+
+def test_calibration_recovers_a_fisheye(board_files, tmp_path):
+    from openpitch.core.camera import calibrate
+    from openpitch.core.pitch.lens import FisheyeLens, lens_from_profile
+
+    _, spec, _ = board_files
+    video = _fisheye_board_video(tmp_path / "fisheye.mp4", spec)
+    profile = calibrate(video, spec, stride=1, hwaccel=None)
+    assert profile.distortion_model == "fisheye"
+    fits = {f.distortion_model: f for f in profile.fits}
+    assert fits["fisheye"].rms_px < 0.6
+    assert all(f.rms_px > 2 * fits["fisheye"].rms_px for m, f in fits.items() if m != "fisheye")
+    k = profile.intrinsics
+    assert k.fx == pytest.approx(FISHEYE_F, rel=0.01)
+    assert k.cx == pytest.approx(480, abs=3) and k.cy == pytest.approx(360, abs=3)
+    # Across the picture: 2 theta where theta_d = 480 / f.
+    assert profile.fov.horizontal == pytest.approx(127.5, abs=1.5)
+    # The pitch calibration takes it as its fisheye lens: same rays as the true lens.
+    lens = lens_from_profile(profile, *SIZE)
+    assert isinstance(lens, FisheyeLens) and lens.source == "profile"
+    true = FisheyeLens(
+        width=SIZE[0], height=SIZE[1], focal=FISHEYE_F, cx=480.0, cy=360.0,
+        k1=FISHEYE_K[0], k2=FISHEYE_K[1], source="given",
+    )  # fmt: skip
+    pixels = np.array([[480.0, 360.0], [100.0, 360.0], [860.0, 100.0], [300.0, 650.0]])
+    angle = np.degrees(np.arccos(np.clip((lens.rays(pixels) * true.rays(pixels)).sum(1), -1, 1)))
+    assert angle.max() < 0.5
 
 
 def test_calibration_rejects_footage_without_the_board(videos, tmp_path):

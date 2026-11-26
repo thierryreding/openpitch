@@ -2,10 +2,12 @@
 """Camera calibration from a video of a ChArUco board (see ``board``).
 
 Detects the board in every ``stride``-th frame, picks frames that cover the image, and
-fits a pinhole model three ways: without distortion, with radial k1 k2, and with OpenCV's
-k1 k2 p1 p2 k3. The profile keeps the simplest model whose fit is within 10% of the
-best: in-camera dewarped footage (e.g. DJI "Standard (Dewarp)") needs no distortion
-terms, and extra terms fitted on noise only make the edges worse.
+fits four models: a pinhole without distortion, with radial k1 k2, and with OpenCV's
+k1 k2 p1 p2 k3, and OpenCV's fisheye model (k1 k2 k3 k4 on the angle off the axis) for
+wide lenses that are not rectilinear (an action camera's Wide and Ultra Wide FOV). The
+profile keeps the simplest model whose fit is within 10% of the best: in-camera
+dewarped footage (e.g. DJI "Standard (Dewarp)") needs no distortion terms, and extra
+terms fitted on noise only make the edges worse.
 
 Long-running: decoding dominates (4K60 HEVC with tiles decodes at about 30 fps in
 software). ``progress`` may raise to cancel. OpenCV (the ``cv`` extra) is imported lazily.
@@ -16,6 +18,7 @@ from __future__ import annotations
 import datetime as _dt
 import math
 import os
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
@@ -116,14 +119,32 @@ def select(
     return sorted(chosen, key=lambda d: d.frame), covered
 
 
-def field_of_view(K: np.ndarray, dist: np.ndarray, size: tuple[int, int]) -> FieldOfView:
+def field_of_view(
+    K: np.ndarray, dist: np.ndarray, size: tuple[int, int], fisheye: bool = False
+) -> FieldOfView:
     """Angles between opposite edge midpoints (and corners) after undistortion."""
     import cv2
 
     w, h = size
     pts = np.array([[0, h / 2], [w, h / 2], [w / 2, 0], [w / 2, h], [0, 0], [w, h]], float)
-    rays = cv2.undistortPoints(pts.reshape(-1, 1, 2), K, dist).reshape(-1, 2)
-    rays = np.hstack([rays, np.ones((len(rays), 1))])
+    if fisheye:
+        # The angle off the axis of each point, from theta_d (no tangent: it may be
+        # beyond 90 degrees).
+        k1, k2, k3, k4 = (list(np.ravel(dist)) + [0.0] * 4)[:4]
+        x = (pts[:, 0] - K[0, 2]) / K[0, 0]
+        y = (pts[:, 1] - K[1, 2]) / K[1, 1]
+        rd = np.hypot(x, y)
+        theta = rd.copy()
+        for _ in range(30):
+            t2 = theta * theta
+            f = theta * (1 + t2 * (k1 + t2 * (k2 + t2 * (k3 + t2 * k4)))) - rd
+            df = 1 + t2 * (3 * k1 + t2 * (5 * k2 + t2 * (7 * k3 + 9 * k4 * t2)))
+            theta = theta - f / np.where(np.abs(df) < 1e-9, 1e-9, df)
+        s = np.where(rd > 1e-12, np.sin(theta) / np.maximum(rd, 1e-12), 1.0)
+        rays = np.column_stack([x * s, y * s, np.cos(theta)])
+    else:
+        rays = cv2.undistortPoints(pts.reshape(-1, 1, 2), K, dist).reshape(-1, 2)
+        rays = np.hstack([rays, np.ones((len(rays), 1))])
 
     def angle(a: int, b: int) -> float:
         cos = rays[a] @ rays[b] / np.linalg.norm(rays[a]) / np.linalg.norm(rays[b])
@@ -136,6 +157,8 @@ def fit(detections: list[Detection], spec: BoardSpec, size: tuple[int, int], mod
     """Fit one distortion model (``DISTORTION_MODELS``) to the detections."""
     import cv2
 
+    if model == "fisheye":
+        return _fit_fisheye(detections, spec, size)
     flags = {
         "none": cv2.CALIB_ZERO_TANGENT_DIST
         | cv2.CALIB_FIX_K1
@@ -144,12 +167,7 @@ def fit(detections: list[Detection], spec: BoardSpec, size: tuple[int, int], mod
         "k1k2": cv2.CALIB_ZERO_TANGENT_DIST | cv2.CALIB_FIX_K3,
         "k1k2p1p2k3": 0,
     }[model]
-    board = cv_board(spec)
-    obj, img = [], []
-    for d in detections:
-        o, i = board.matchImagePoints(d.corners, d.ids)
-        obj.append(o)
-        img.append(i)
+    obj, img = _points(detections, spec)
     rms, K, dist, rvecs, tvecs = cv2.calibrateCamera(obj, img, size, None, None, flags=flags)
     per_frame = []
     for o, i, r, t in zip(obj, img, rvecs, tvecs, strict=True):
@@ -165,6 +183,73 @@ def fit(detections: list[Detection], spec: BoardSpec, size: tuple[int, int], mod
         ),
         distortion=[float(x) for x in dist.ravel()[:5]],
         fov=field_of_view(K, dist, size),
+    )
+
+
+def _points(detections: list[Detection], spec: BoardSpec) -> tuple[list, list]:
+    board = cv_board(spec)
+    obj, img = [], []
+    for d in detections:
+        o, i = board.matchImagePoints(d.corners, d.ids)
+        obj.append(o)
+        img.append(i)
+    return obj, img
+
+
+def _fit_fisheye(detections: list[Detection], spec: BoardSpec, size: tuple[int, int]) -> Fit:
+    """OpenCV's fisheye model. Its solver gives up on a frame whose board it cannot
+    place (``CALIB_CHECK_COND``); such frames are dropped and the fit repeated."""
+    import cv2
+
+    obj, img = _points(detections, spec)
+    # (1, N, 3) and (1, N, 2): the shapes cv2.fisheye takes in every OpenCV version.
+    obj = [o.reshape(1, -1, 3).astype(np.float64) for o in obj]
+    img = [i.reshape(1, -1, 2).astype(np.float64) for i in img]
+
+    def flag(name: str) -> int:  # cv2.fisheye.CALIB_* up to OpenCV 4, cv2.CALIB_* from 5
+        return getattr(cv2.fisheye, name, None) or getattr(cv2, name)
+
+    flags = flag("CALIB_RECOMPUTE_EXTRINSIC") | flag("CALIB_FIX_SKEW") | flag("CALIB_CHECK_COND")
+    criteria = (cv2.TERM_CRITERIA_COUNT + cv2.TERM_CRITERIA_EPS, 200, 1e-9)
+    K0 = np.array([[size[0] / 2.5, 0, size[0] / 2], [0, size[0] / 2.5, size[1] / 2], [0, 0, 1]])
+    keep = list(range(len(obj)))
+    while True:
+        try:
+            rms, K, dist, rvecs, tvecs = cv2.fisheye.calibrate(
+                [obj[i] for i in keep],
+                [img[i] for i in keep],
+                size,
+                K0.copy(),
+                np.zeros(4),
+                flags=flags,
+                criteria=criteria,
+            )
+            break
+        except cv2.error as e:
+            # "CALIB_CHECK_COND - Ill-conditioned matrix for input array N"
+            found = re.search(r"input array (\d+)", str(e))
+            if found is None or len(keep) <= 5:
+                raise ValueError(f"the fisheye model does not fit: {e}") from e
+            del keep[int(found.group(1))]
+    per_frame = []
+    squares = []
+    for n, r, t in zip(keep, rvecs, tvecs, strict=True):
+        proj, _ = cv2.fisheye.projectPoints(obj[n], r, t, K, dist)
+        sq = np.sum((proj - img[n]) ** 2, axis=2).ravel()
+        squares.append(sq)
+        per_frame.append(float(np.sqrt(np.mean(sq))))
+    # Per point, as calibrateCamera's, over the frames kept.
+    rms = float(np.sqrt(np.mean(np.concatenate(squares))))
+    return Fit(
+        distortion_model="fisheye",
+        rms_px=round(rms, 4),
+        frame_rms_median_px=round(float(np.median(per_frame)), 4),
+        frame_rms_max_px=round(max(per_frame), 4),
+        intrinsics=Intrinsics(
+            fx=float(K[0, 0]), fy=float(K[1, 1]), cx=float(K[0, 2]), cy=float(K[1, 2])
+        ),
+        distortion=[float(x) for x in np.ravel(dist)[:4]],
+        fov=field_of_view(K, dist, size, fisheye=True),
     )
 
 
@@ -199,7 +284,13 @@ def calibrate(
             " too far away, or out of focus?)"
         )
     chosen, covered = select(detections, size, max_frames)
-    fits = [fit(chosen, spec, size, m) for m in DISTORTION_MODELS]
+    fits = []
+    for m in DISTORTION_MODELS:
+        try:
+            fits.append(fit(chosen, spec, size, m))
+        except ValueError:
+            if m == model:
+                raise
     best = choose(fits) if model == "auto" else next(f for f in fits if f.distortion_model == model)
     if progress is not None:
         progress(1.0)
