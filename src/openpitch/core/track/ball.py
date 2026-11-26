@@ -18,7 +18,10 @@ docs/design/pipeline.md, "Ball"):
 2. **Pitch area.** With a pitch area, candidates outside it are dropped. A ball in the
    air shows above the point on the ground below it, so a candidate counts as inside if
    it lands in the area when moved down by up to ``area_height`` ball sizes; never
-   sideways or upwards (spectators in front of the camera).
+   sideways or upwards (spectators in front of the camera). The ball passes a spot in
+   the air once, so a candidate above the area at a spot where candidates keep showing
+   up (``air_hits`` frames within ``air_window``: a lens flare in the sky, a bright spot
+   on the fence) is dropped, even if it shows too seldom to be static.
 3. **One path.** Of the rest, at most one candidate per frame is chosen by dynamic
    programming over the frames: every chosen candidate earns its score above
    ``min_conf``, every link to a candidate of an earlier frame that a ball could have
@@ -76,15 +79,23 @@ class BallSpec(BaseModel):
     rest_link: float = 0.05
     #: How far above the pitch area a ball may show (in the air), in ball sizes.
     area_height: float = 10.0
+    #: A candidate above the pitch area (in the air) is not the ball if candidates show
+    #: up at its spot in at least ``air_hits`` other frames within ``air_window`` seconds
+    #: either side, not counting the ``air_skip`` seconds around it; 0: no such test.
+    air_window: float = 30.0
+    air_skip: float = 1.0
+    air_hits: int = 3
     #: Longest time without the ball (seconds) that is filled in between two chosen
     #: candidates of one segment; 0: no filling.
     fill_gap: float = 0.5
 
 
-def static_candidates(
-    times: np.ndarray, candidates: list[np.ndarray], spec: BallSpec
-) -> list[np.ndarray]:
-    """Per frame, which candidates sit at a static spot (bool arrays).
+def _spot_hits(
+    times: np.ndarray, candidates: list[np.ndarray], spec: BallSpec, windows: list[float]
+) -> tuple[list[np.ndarray], np.ndarray]:
+    """Per window (seconds either side), per candidate: in how many other frames of
+    that window a candidate sits at its spot (all candidates of all frames, in order),
+    and the times of the candidates.
 
     Spots are cells of a grid as large as the spot radius (median ball size times
     ``static_radius``); a candidate's spot is its cell and the 8 around it. Counting is
@@ -92,8 +103,6 @@ def static_candidates(
     by binary search.
     """
     counts = [len(c) for c in candidates]
-    if sum(counts) == 0:
-        return [np.zeros(0, bool) for _ in candidates]
     allc = np.concatenate([c for c in candidates if len(c)])
     t = np.repeat(np.asarray(times, np.float64), counts)
     cell = max(3.0, spec.static_radius * float(np.median(allc[:, SIZE])))
@@ -101,23 +110,55 @@ def static_candidates(
     cy = np.floor(allc[:, Y] / cell).astype(np.int64)
     nx = int(cx.max()) + 3
     ms = np.round(t * 1000).astype(np.int64)
-    scale = int(ms.max()) + 2 * int(spec.static_window * 1000) + 10
+    widest = int(round(max(windows) * 1000))
+    scale = int(ms.max()) + 2 * widest + 10
     keys = np.unique((cy + 1) * nx * scale + (cx + 1) * scale + ms)
+    out = []
+    for seconds in windows:
+        window = int(round(seconds * 1000))
+        hits = np.zeros(len(allc), np.int64)
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                base = (cy + 1 + dy) * nx * scale + (cx + 1 + dx) * scale
+                lo = np.searchsorted(keys, base + ms - window, "left")
+                hi = np.searchsorted(keys, base + ms + window, "right")
+                hits += hi - lo
+        out.append(hits - 1)  # the candidate itself
+    return out, ms
+
+
+def static_candidates(
+    times: np.ndarray, candidates: list[np.ndarray], spec: BallSpec
+) -> list[np.ndarray]:
+    """Per frame, which candidates sit at a static spot (bool arrays): a spot with
+    candidates in at least ``static_share`` of the frames within ``static_window``."""
+    counts = [len(c) for c in candidates]
+    if sum(counts) == 0:
+        return [np.zeros(0, bool) for _ in candidates]
+    (hits,), ms = _spot_hits(times, candidates, spec, [spec.static_window])
     window = int(round(spec.static_window * 1000))
-    hits = np.zeros(len(allc), np.int64)
-    for dy in (-1, 0, 1):
-        for dx in (-1, 0, 1):
-            base = (cy + 1 + dy) * nx * scale + (cx + 1 + dx) * scale
-            lo = np.searchsorted(keys, base + ms - window, "left")
-            hi = np.searchsorted(keys, base + ms + window, "right")
-            hits += hi - lo
-    hits -= 1  # the candidate itself
     frame_ms = np.round(np.asarray(times, np.float64) * 1000).astype(np.int64)
     frames_in = np.searchsorted(frame_ms, ms + window, "right") - np.searchsorted(
         frame_ms, ms - window, "left"
     )
     static = hits >= spec.static_share * np.maximum(frames_in - 1, 1)
     return np.split(static, np.cumsum(counts)[:-1])
+
+
+def haunted_candidates(
+    times: np.ndarray, candidates: list[np.ndarray], spec: BallSpec
+) -> list[np.ndarray]:
+    """Per frame, which candidates sit at a spot where candidates show up again and
+    again: in at least ``air_hits`` frames within ``air_window`` seconds, not counting
+    the ``air_skip`` seconds around the candidate itself (a slow ball's own frames).
+    The ball passes a spot above the pitch area once; a lens flare or a bright spot on
+    the fence beyond the pitch stays there, even if it is detected only now and then.
+    """
+    counts = [len(c) for c in candidates]
+    if sum(counts) == 0 or spec.air_hits <= 0:
+        return [np.zeros(n, bool) for n in counts]
+    (wide, near), _ = _spot_hits(times, candidates, spec, [spec.air_window, spec.air_skip])
+    return np.split(wide - near >= spec.air_hits, np.cumsum(counts)[:-1])
 
 
 def in_area(candidates: np.ndarray, area, height: float) -> np.ndarray:
@@ -148,12 +189,15 @@ def select_ball(
     n = len(times)
     candidates = [np.asarray(c, np.float64).reshape(-1, 4) for c in candidates]
     static = static_candidates(times, candidates, spec)
+    haunted = haunted_candidates(times, candidates, spec) if area is not None else None
     usable: list[np.ndarray] = []  # indices into the frame's candidates
     resting: list[np.ndarray] = []  # per usable candidate: at a static spot
     for i, c in enumerate(candidates):
         ok = np.ones(len(c), bool)
         if area is not None and len(c):
             ok &= in_area(c, area, spec.area_height)
+            # In the air only where nothing else keeps showing up.
+            ok &= ~haunted[i] | in_area(c, area, 0.0)  # type: ignore[index]
         usable.append(np.flatnonzero(ok))
         resting.append(static[i][ok])
 

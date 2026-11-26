@@ -394,6 +394,10 @@ def test_short_ball_gaps_are_filled(tmp_path):
     assert all(not b.interpolated for b in _balls(Analysis.load(tracked_path(src))).values())
     out = CliRunner().invoke(main, ["track", str(src)])
     assert "ball: in 90 frames (5 interpolated), 1 segments" in out.output
+    assert Analysis.load(tracked_path(src)).header.params["ball"]["air_hits"] == 3
+    out = CliRunner().invoke(main, ["track", str(src), "--air-hits", "0"])
+    assert out.exit_code == 0
+    assert Analysis.load(tracked_path(src)).header.params["ball"]["air_hits"] == 0
 
 
 def test_long_ball_gaps_and_segment_changes_are_not_filled(tmp_path):

@@ -124,6 +124,12 @@ misses a small, fast ball now and then; where it was missed for at most half a s
 between two detections of one ball path, the position is filled in (interpolated).
 `--fill-gap SECONDS` changes that limit, `--fill-gap 0` turns it off.
 
+A ball in the air may show above the pitch area, but a lens flare in the sky or a
+bright spot on the fence behind it shows there too. Such a spot keeps coming back,
+while the ball passes once, so above the area a candidate is not taken where
+candidates showed up in 3 other frames within 30 s (`--air-hits N`; `--air-hits 0`
+turns the test off).
+
 See [design/pipeline.md](../design/pipeline.md), "Ball".
 
 ## Look at a panorama through a virtual camera
