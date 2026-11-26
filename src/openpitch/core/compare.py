@@ -88,9 +88,10 @@ def _read(path: Path):
             for d in r.get("detections", ()):
                 x1, y1, x2, y2 = d["bbox"]
                 if d["cls"] == "ball":
-                    candidates += 1
                     c = ((x1 + x2) / 2, (y1 + y2) / 2)
-                    data.ball_rows.append((row, *c))
+                    if not d.get("interpolated"):  # a filled-in ball is no candidate
+                        candidates += 1
+                        data.ball_rows.append((row, *c))
                     if d.get("track_id") is not None:
                         chosen = c
                 else:

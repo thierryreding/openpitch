@@ -95,3 +95,40 @@ def test_scores_only_the_playing_time(tmp_path):
     labels = _labels(tmp_path / "g.mp4.labels.jsonl")
     s = score_ball(analysis, labels, periods=[(0, 2)])  # frames 0 and 1 (pts = frame)
     assert (s.frames, s.correct, s.wrong_place) == (2, 1, 1)
+
+
+def test_interpolated_balls_are_scored_apart(tmp_path):
+    def filled(x, y):
+        return ball(x, y, track=1).model_copy(update={"interpolated": True})
+
+    path = tmp_path / "g.mp4.tracks.analysis.jsonl"
+    with AnalysisWriter.open(path, Header(video=VIDEO, params={"stage": "track", "ball": {}})) as w:
+        frames = {
+            0: [ball(100, 100, track=1)],  # detected, right
+            1: [filled(105, 100)],  # filled in, on the ball
+            2: [filled(300, 300)],  # filled in, no ball there
+            3: [filled(150, 200)],  # filled in, off the ball: not a detector hit
+        }
+        for f, dets in frames.items():
+            w.write(Frame(frame=f, pts=f, detections=dets))
+    labels = Labels.open(
+        tmp_path / "g.mp4.labels.jsonl",
+        VideoRef(content_hash=HASH, path_hint="g.mp4", time_base="1/30"),
+    )
+    labels.set_ball(0, 0, (95, 95, 105, 105))
+    labels.set_ball(1, 1, (100, 95, 110, 105))
+    labels.set_ball(2, 2, None)
+    labels.set_ball(3, 3, (95, 95, 105, 105))
+    s = score_ball(Analysis.load(path), labels)
+    assert (s.chosen, s.correct, s.wrong_place, s.when_none) == (4, 2, 1, 1)
+    assert s.recall == pytest.approx(2 / 3) and s.precision == pytest.approx(2 / 4)
+    d, i = s.detected, s.interpolated
+    assert (d.chosen, d.correct, d.precision) == (1, 1, 1.0)
+    assert (i.chosen, i.correct, i.wrong_place, i.when_none) == (3, 1, 1, 1)
+    assert d.recall + i.recall == pytest.approx(s.recall)
+    # The detector found the ball in frame 0 only: a filled-in ball is not a candidate.
+    assert s.detector_recall == pytest.approx(1 / 3)
+    result = CliRunner().invoke(main, ["eval", str(path), "--labels", str(labels.path)])
+    assert result.exit_code == 0, result.output
+    assert "detected: 1 frames, precision 100%" in result.output
+    assert "interpolated: 3 frames, precision 33%" in result.output

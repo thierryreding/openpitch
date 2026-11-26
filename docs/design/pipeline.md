@@ -331,7 +331,11 @@ real ball among them (`openpitch.core.track.ball`).
 Only frames that are analyzed and labeled as done count. For the ball: whether the
 detector had the ball among its candidates at all (the most selection can find), and
 the precision and recall of the chosen ball of a tracked analysis, with a ball counted
-right within one ball size of the labeled one. Labels come from Studio.
+right within one ball size of the labeled one. Labels come from Studio. The detector is
+scored on real detections only; the chosen ball as a whole and, apart, where it was
+detected and where tracking filled it in (`interpolated`): a label at a filled-in frame
+says whether the filled-in position was on the ball. The two recalls add up to the
+whole.
 
 ## Comparing two analyses
 `openpitch compare A B` (`openpitch.core.compare`) shows how two analyses of the same
@@ -341,8 +345,8 @@ writes nothing; `--json` gives everything.
 - Over the frames both analyzed: people per frame, on the pitch area (foot point
   inside the polygon, no margin) if the video has one, and the small ones there (under
   80 px tall, the far players a tiling change is about); ball candidates per frame.
-- The chosen ball (ball detections with a track id; a run that was not tracked says
-  so): frames where both chose one, in the same place (centres within 10 px) or not,
+- The chosen ball (ball detections with a track id, filled-in ones included; a run
+  that was not tracked says so; filled-in balls are not candidates): frames where both chose one, in the same place (centres within 10 px) or not,
   and frames where only one did. A's chosen ball where B chose none or another is
   grouped into clusters by place and time (frames within 2 s and 60 px of the previous
   one), and the same for B: frames, span, median spot, the time and frame to look at in

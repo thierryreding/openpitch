@@ -348,7 +348,9 @@ They hold positions only, no pictures. Then, on the command line:
 uv run openpitch eval game.mp4.tracks.analysis.jsonl
 ```
 
-prints how often the detector found the ball and how often the chosen ball was right.
+prints how often the detector found the ball and how often the chosen ball was right:
+in all, where it was detected, and where tracking filled it in between two detections
+(the dashed ring).
 
 ### Labeling your first match
 1. Open the video (for DJI cameras the `.MP4`; the `.LRF` next to it makes it play
