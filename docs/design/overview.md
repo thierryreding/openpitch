@@ -118,7 +118,8 @@ Phase 1 was accepted on 2026-11-08. Phases 2-6 are still proposed.
      or suggested by following the ball, else the players near its last position,
      smoothed over about 1 s with a dead zone, zoom 50 to 90° from the players'
      spread), then export rendered from the panorama (from the cameras' originals
-     later, if a tight zoom shows it gains detail). Later: whole halves along a
+     later, if a tight zoom shows it gains detail). Built: all but the originals
+     ([panorama.md](panorama.md), "Virtual camera"). Later: whole halves along a
      followed path, as a normal-looking match video for sharing.
 6. Live capture on Jetson.
 
