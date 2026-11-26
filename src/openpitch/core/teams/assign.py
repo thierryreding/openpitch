@@ -17,6 +17,10 @@ redone whenever a mark changes.
    segments (an identity switch); each segment takes its majority.
 4. Marks win: the segment a mark lies on gets its class. Two marks of different classes
    on one segment split it halfway between them.
+5. Limits: at most one referee and one goalkeeper per team at once (``AssignSpec``).
+   Where more segments claim such a class at the same time, the ones that fit it best
+   keep it (marks first); the others get their nearest other class for the overlap.
+   Each such overlap is a ``Conflict``, a place worth a mark.
 """
 
 from __future__ import annotations
@@ -67,6 +71,18 @@ class AssignSpec(BaseModel):
     #: ``min_run`` samples does not split a track.
     smooth: int = 5
     min_run: int = 4
+    #: At most this many people of a class at once: one referee, one goalkeeper per team
+    #: (0 or less: no limit). Where more tracks claim it, the ones whose colours fit it
+    #: worst get their next class for that time (``Conflict``).
+    referees: int = 1
+    goalkeepers: int = 1
+    #: Overlaps shorter than this (seconds) are left alone: a track that lingers for a
+    #: moment after its person got a new one.
+    overlap_tolerance: float = 1.0
+
+    def limits(self) -> dict[str, int]:
+        out = {"r": self.referees, "0g": self.goalkeepers, "1g": self.goalkeepers}
+        return {k: v for k, v in out.items() if v > 0}
 
 
 @dataclass(frozen=True)
@@ -129,11 +145,26 @@ class MarkResult:
     track_id: int | None
 
 
+@dataclass(frozen=True)
+class Conflict:
+    """More tracks claimed a limited class (referee, a goalkeeper) at once than it
+    allows: ``loser`` got ``given`` instead for ``start..end`` (frames, inclusive), while
+    ``winner`` kept it."""
+
+    key: str
+    start: int
+    end: int
+    winner: int
+    loser: int
+    given: str
+
+
 @dataclass
 class TeamAssignment:
     classes: dict[str, ClassInfo]
     tracks: dict[int, TrackTeams]
     marks: list[MarkResult]
+    conflicts: list[Conflict] = field(default_factory=list)
 
     def at(self, track_id: int | None, frame: int) -> Segment | None:
         """The segment of ``track_id`` at ``frame`` (None: untracked or unknown)."""
@@ -198,6 +229,8 @@ class TrackIndex:
     people: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]]
     #: track id -> [first frame, last frame, detections].
     spans: dict[int, list[int]]
+    #: frame -> pts of the analyzed frames.
+    pts: dict[int, int] = field(default_factory=dict)
 
     @classmethod
     def build(cls, frames: Iterable) -> TrackIndex:
@@ -206,11 +239,13 @@ class TrackIndex:
         order: list[int] = []
         people: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
         spans: dict[int, list[int]] = {}
+        pts: dict[int, int] = {}
         for record in frames:
             if getattr(record, "type", None) != "frame":
                 continue
             f = record.frame
             order.append(f)
+            pts[f] = record.pts
             rows = [
                 (i, d.track_id, d.bbox)
                 for i, d in enumerate(record.detections)
@@ -229,7 +264,7 @@ class TrackIndex:
                 np.array([b for _, _, b in rows], np.float32).reshape(-1, 4),
             )
         order.sort()
-        return cls(order, people, spans)
+        return cls(order, people, spans, pts)
 
     def near(self, frame: int) -> int | None:
         """The analyzed frame nearest ``frame`` (None: no frames)."""
@@ -565,23 +600,9 @@ def _assign(model: TeamModel, marks: list, spec: AssignSpec) -> TeamAssignment:
                 team, role = CLASSES[m.key]
                 new.append(Segment(start, end, team, role, 1.0, "manual", segment.samples))
                 start = end + 1
-        # Neighbours of one class from one source become one segment.
-        merged: list[Segment] = []
-        for s in new:
-            if merged and (merged[-1].key, merged[-1].source) == (s.key, s.source):
-                last_one = merged[-1]
-                merged[-1] = Segment(
-                    last_one.start,
-                    s.end,
-                    s.team,
-                    s.role,
-                    max(last_one.confidence, s.confidence),
-                    s.source,
-                    last_one.samples + s.samples,
-                )
-            else:
-                merged.append(s)
-        track.segments = merged
+        track.segments = _merge_segments(new)
+
+    conflicts = _limit(result, model, prototypes, spec)
 
     # Classes, with a colour each from their members' shirts.
     members: dict[str, list[int]] = {}
@@ -597,7 +618,147 @@ def _assign(model: TeamModel, marks: list, spec: AssignSpec) -> TeamAssignment:
             continue
         colors = [c for t in tracks for cs in model.colors.get(t, []) for c in cs]
         classes[key] = ClassInfo(key, team, role, _class_color(colors), len(tracks), n_marks)
-    return TeamAssignment(classes, result, mark_results)
+    return TeamAssignment(classes, result, mark_results, conflicts)
+
+
+def _merge_segments(segments: list[Segment]) -> list[Segment]:
+    """Neighbours of one class from one source become one segment."""
+    merged: list[Segment] = []
+    for s in segments:
+        if merged and (merged[-1].key, merged[-1].source) == (s.key, s.source):
+            last_one = merged[-1]
+            merged[-1] = Segment(
+                last_one.start,
+                s.end,
+                s.team,
+                s.role,
+                max(last_one.confidence, s.confidence),
+                s.source,
+                last_one.samples + s.samples,
+            )
+        else:
+            merged.append(s)
+    return merged
+
+
+def _limit(
+    result: dict[int, TrackTeams],
+    model: TeamModel,
+    prototypes: dict[str, np.ndarray],
+    spec: AssignSpec,
+) -> list[Conflict]:
+    """Keep the limited classes within their limits (step 5 of the module docstring);
+    changes ``result``'s segments, returns the conflicts."""
+    limits = {k: n for k, n in spec.limits().items() if k in prototypes}
+    if not limits:
+        return []
+    tolerance = spec.overlap_tolerance * model.fps
+    keys = list(prototypes)
+    p = np.array([prototypes[k] for k in keys])
+    # Where a demoted part may go: the classes without a limit.
+    open_keys = [k for k in keys if k not in limits] or [OTHER]
+
+    def fit(track_id: int, seg: Segment) -> tuple[np.ndarray | None, float]:
+        """Distances of the segment's mean colour to every class, and how much better
+        it fits its own class than the next one (infinite for a mark)."""
+        frames = model.frames.get(track_id)
+        if frames is None:
+            return None, 0.0
+        inside = (frames >= seg.start) & (frames <= seg.end)
+        if not inside.any():
+            return None, 0.0
+        d = _distances(_unit(model.vectors[track_id][inside].mean(axis=0))[None], p)[0]
+        if seg.source == "manual":
+            return d, np.inf
+        own = d[keys.index(seg.key)]
+        others = np.delete(d, keys.index(seg.key))
+        margin = float(others.min() - own) if len(others) else 0.0
+        return d, margin * min(1.0, inside.sum() / spec.fit_samples)
+
+    conflicts: list[Conflict] = []
+    replaced: dict[int, list[tuple[Segment, list[Segment]]]] = {}
+    for key, limit in limits.items():
+        claims = []
+        for t, track in result.items():
+            for seg in track.segments:
+                if seg.key == key:
+                    d, strength = fit(t, seg)
+                    claims.append((strength, seg.end - seg.start, t, seg, d))
+        claims.sort(key=lambda c: (c[0], c[1]), reverse=True)
+        kept: list[tuple[int, int, int]] = []  # (start, end, track)
+        for _strength, _length, t, seg, d in claims:
+            blocked = _blocked(seg.start, seg.end, kept, limit)
+            blocked = [(a, b, w) for a, b, w in blocked if b - a + 1 > tolerance]
+            if not blocked or seg.source == "manual":
+                kept.append((seg.start, seg.end, t))
+                continue
+            given = (
+                OTHER
+                if d is None
+                else open_keys[int(np.argmin([d[keys.index(k)] for k in open_keys]))]
+            )
+            team, role = CLASSES[given]
+            pieces: list[Segment] = []
+            start = seg.start
+            for a, b, w in blocked:
+                if a > start:
+                    pieces.append(_span(seg, start, a - 1))
+                    kept.append((start, a - 1, t))
+                pieces.append(Segment(a, b, team, role, 0.5, "auto", seg.samples))
+                conflicts.append(Conflict(key, a, b, w, t, given))
+                start = b + 1
+            if start <= seg.end:
+                pieces.append(_span(seg, start, seg.end))
+                kept.append((start, seg.end, t))
+            replaced.setdefault(t, []).append((seg, pieces))
+    for t, changes in replaced.items():
+        track = result[t]
+        segments = list(track.segments)
+        for old, pieces in changes:
+            i = next(n for n, s in enumerate(segments) if s is old)
+            segments[i : i + 1] = pieces
+        track.segments = _merge_segments(segments)
+    conflicts.sort(key=lambda c: (c.start, c.key))
+    return conflicts
+
+
+def _span(seg: Segment, start: int, end: int) -> Segment:
+    return Segment(start, end, seg.team, seg.role, seg.confidence, seg.source, seg.samples)
+
+
+def _blocked(
+    start: int, end: int, kept: list[tuple[int, int, int]], limit: int
+) -> list[tuple[int, int, int]]:
+    """The parts of ``start..end`` where ``limit`` kept spans already overlap, merged,
+    each with one of the tracks that hold it."""
+    events: list[tuple[int, int, int]] = []
+    for a, b, t in kept:
+        a, b = max(a, start), min(b, end)
+        if a <= b:
+            events.append((a, 1, t))
+            events.append((b + 1, -1, t))
+    if not events:
+        return []
+    events.sort()
+    out: list[list[int]] = []
+    active: dict[int, int] = {}
+    i = 0
+    while i < len(events):
+        x = events[i][0]
+        while i < len(events) and events[i][0] == x:
+            _, delta, t = events[i]
+            active[t] = active.get(t, 0) + delta
+            if active[t] == 0:
+                del active[t]
+            i += 1
+        nxt = events[i][0] if i < len(events) else end + 1
+        if len(active) >= limit and x <= end:
+            holder = next(iter(active))
+            if out and out[-1][1] == x - 1 and out[-1][2] == holder:
+                out[-1][1] = nxt - 1
+            else:
+                out.append([x, nxt - 1, holder])
+    return [(a, min(b, end), t) for a, b, t in out]
 
 
 def _class_color(colors: list) -> str | None:
@@ -729,6 +890,28 @@ def teams_for_analysis(
     if marks is None:
         marks, _, _ = marks_for_analysis(analysis)
     return model.assign(marks, spec)
+
+
+@dataclass(frozen=True)
+class Moment:
+    """Conflicts close together in time: one place to look at and mark."""
+
+    start: int
+    end: int
+    conflicts: tuple[Conflict, ...]
+
+
+def conflict_moments(conflicts: list[Conflict], gap: int) -> list[Moment]:
+    """``conflicts`` grouped into moments: those starting within ``gap`` frames of the
+    previous one's end belong together."""
+    moments: list[list] = []
+    for c in sorted(conflicts, key=lambda c: c.start):
+        if moments and c.start <= moments[-1][1] + gap:
+            moments[-1][1] = max(moments[-1][1], c.end)
+            moments[-1][2].append(c)
+        else:
+            moments.append([c.start, c.end, [c]])
+    return [Moment(a, b, tuple(cs)) for a, b, cs in moments]
 
 
 def nearest_frame(frames: list[int], frame: int) -> int:

@@ -620,6 +620,18 @@ or the goalkeeper of team 0 or 1, a referee, or other (coaches, substitutes, spe
   for fewer than 3 samples.
 - A mark sets its segment's class (source `manual`, confidence 1); two marks of
   different classes on one segment split it halfway between them.
+- Limits: at most one referee and one goalkeeper per team at once (`AssignSpec`;
+  `--referees 3` with assistant referees). For each such class, its segments are taken
+  strongest first: marks, then by how much nearer their mean colour is to the class
+  than to the next one (times the sample share, up to 3 samples). A segment that
+  overlaps the kept ones beyond the limit for more than 1 s gets its nearest class
+  without a limit (a team's player, or other) for the overlap. Each overlap is a
+  `Conflict` (class, frames, the track that kept it, the one that gave way, what it
+  got). Conflicts within 5 s are one moment (`conflict_moments`), a place worth a mark:
+  `teams check`, Studio's Shift+T. On the night half above, with 8 marks all on one
+  frame, 5% of the sampled frames had two referees and 8% two goalkeepers of one team.
+  The limits left none, from 59 conflicts in 44 moments (347 s of segments that gave
+  way).
 - `TeamModel` keeps the embedded samples, so a new mark is assigned again quickly.
 
 **Marks and team names** live in the annotations file ([schema.md](schema.md)):

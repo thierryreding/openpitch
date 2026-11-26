@@ -87,11 +87,35 @@ def sample_cmd(analysis: Path, video: Path | None, every: float, output: Path | 
     )
 
 
-def _assignment(analysis: Path, colors: Path | None):
+def limit_options(f):
+    """How many referees and goalkeepers can be on at once."""
+    f = click.option(
+        "--goalkeepers",
+        type=int,
+        default=1,
+        show_default=True,
+        help="Goalkeepers per team at once (0: no limit).",
+    )(f)
+    return click.option(
+        "--referees",
+        type=int,
+        default=1,
+        show_default=True,
+        help="Referees at once; 3 with assistant referees (0: no limit).",
+    )(f)
+
+
+def _spec(referees: int, goalkeepers: int):
+    from openpitch.core.teams.assign import AssignSpec
+
+    return AssignSpec(referees=referees, goalkeepers=goalkeepers)
+
+
+def _assignment(analysis: Path, colors: Path | None, spec=None):
     from openpitch.core.teams.assign import teams_for_analysis
 
     try:
-        return teams_for_analysis(analysis, colors=colors)
+        return teams_for_analysis(analysis, colors=colors, spec=spec)
     except ValueError as e:
         raise click.ClickException(str(e)) from e
 
@@ -106,7 +130,15 @@ def _assignment(analysis: Path, colors: Path | None):
     help="Write every track segment as CSV to this file ('-': standard output).",
 )
 @click.option("--json", "as_json", is_flag=True, help="Print the summary as JSON.")
-def show_cmd(analysis: Path, colors: Path | None, csv_out: Path | None, as_json: bool) -> None:
+@limit_options
+def show_cmd(
+    analysis: Path,
+    colors: Path | None,
+    csv_out: Path | None,
+    as_json: bool,
+    referees: int,
+    goalkeepers: int,
+) -> None:
     """The team assignment of the tracked ANALYSIS: classes, tracks, marks.
 
     The assignment is derived on the fly from the colour samples and the marks in the
@@ -118,7 +150,7 @@ def show_cmd(analysis: Path, colors: Path | None, csv_out: Path | None, as_json:
     header = read_header(analysis)
     if header is None:
         raise click.ClickException(f"{analysis}: not an analysis file")
-    result = _assignment(analysis, colors)
+    result = _assignment(analysis, colors, _spec(referees, goalkeepers))
     if csv_out is not None:
         if str(csv_out) == "-":
             write_csv(result, sys.stdout, header.video.fps_nominal)
@@ -143,6 +175,78 @@ def show_cmd(analysis: Path, colors: Path | None, csv_out: Path | None, as_json:
     for m in summary["marks"]:
         where = f"track {m['track_id']}" if m["track_id"] is not None else "NO DETECTION"
         click.echo(f"  mark {m['id'][:8]} {NAMES[m['key']]:13} frame {m['frame']:7} {where}")
+    if result.conflicts:
+        click.echo(
+            f"{len(result.conflicts)} conflicts (more referees or goalkeepers at once than"
+            " allowed): openpitch teams check"
+        )
+
+
+@teams_cmd.command("check")
+@click.argument("analysis", type=ANALYSIS)
+@click.option("--colors", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@limit_options
+@click.option(
+    "--gap",
+    type=float,
+    default=5.0,
+    show_default=True,
+    help="Conflicts closer than this (seconds) are one moment.",
+)
+def check_cmd(
+    analysis: Path, colors: Path | None, referees: int, goalkeepers: int, gap: float
+) -> None:
+    """Moments worth a mark: where more tracks looked like the referee or a goalkeeper
+    than can be on at once.
+
+    The tracks that fit the class best kept it; the others got their next class. A
+    mark on the right person there settles it (Studio: Shift+T jumps to the next one,
+    T marks). Times are as on Studio's timeline (Ctrl+G goes there).
+    """
+    from fractions import Fraction
+
+    from openpitch.core.schema.analysis import read_header
+    from openpitch.core.teams.assign import conflict_moments, marks_for_analysis, model_for_analysis
+
+    header = read_header(analysis)
+    if header is None:
+        raise click.ClickException(f"{analysis}: not an analysis file")
+    try:
+        model = model_for_analysis(analysis, colors=colors)
+        marks, _, _ = marks_for_analysis(analysis)
+    except ValueError as e:
+        raise click.ClickException(str(e)) from e
+    result = model.assign(marks, _spec(referees, goalkeepers))
+    fps = header.video.fps_nominal or 30.0
+    moments = conflict_moments(result.conflicts, round(gap * fps))
+    if not moments:
+        click.echo("no conflicts")
+        return
+    pts = model.index.pts
+    first = pts.get(0, 0)  # times as Studio shows them
+    time_base = Fraction(header.video.time_base)
+
+    def clock(frame: int) -> str:
+        from openpitch.core.teams.assign import nearest_frame
+
+        seconds = float((pts[nearest_frame(model.index.frames, frame)] - first) * time_base)
+        m, sec = divmod(max(0.0, seconds), 60)
+        h, m = divmod(int(m), 60)
+        return f"{h}:{m:02d}:{sec:04.1f}" if h else f"{m}:{sec:04.1f}"
+
+    total = sum(c.end - c.start + 1 for c in result.conflicts) / fps
+    click.echo(f"{len(moments)} moments, {len(result.conflicts)} conflicts, {total:.0f} s")
+    click.echo(f"  {'time':>9}  {'frame':>7}  {'length':>6}  what")
+    for moment in moments:
+        parts = [
+            f"{NAMES[c.key]}: track {c.winner} kept it, track {c.loser} -> {NAMES[c.given]}"
+            for c in moment.conflicts
+        ]
+        length = (moment.end - moment.start + 1) / fps
+        click.echo(
+            f"  {clock(moment.start):>9}  {moment.start:7}  {length:5.1f}s  {parts[0]}"
+            + (f" (+{len(parts) - 1} more)" if len(parts) > 1 else "")
+        )
 
 
 def _box(text: str) -> tuple[float, float, float, float]:

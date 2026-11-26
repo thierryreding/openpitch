@@ -133,6 +133,7 @@ uv run openpitch teams mark game.mp4 --analysis game.mp4.tracks.analysis.jsonl \
 uv run openpitch teams mark game.mp4 --frame 9000 --box 1999,1259,2020,1322 --role referee
 uv run openpitch teams name game.mp4 --team 0 --label Home --color "#1030a0"
 uv run openpitch teams show game.mp4.tracks.analysis.jsonl --csv teams.csv
+uv run openpitch teams check game.mp4.tracks.analysis.jsonl
 ```
 `sample` decodes one keyframe per second of the playing time (`--every` for fewer) and
 saves the shirt colours of the people on it next to the analysis (`game.mp4.colors.jsonl`):
@@ -149,6 +150,13 @@ on (tracks that change person midway are split where the colours change). Marks 
 the video's annotations, as the box at that frame, so they survive tracking again.
 `unmark VIDEO ID` deletes one. `--csv` writes every track segment: frames, times, team,
 role, confidence, and whether a mark set it.
+
+There is one referee and one goalkeeper per team at a time. When more tracks look like
+one of them at once, the ones that fit best keep the role, and the others become a
+player (or other) for that time. `check` lists those moments, with the time as on
+Studio's timeline, the frame, and which tracks were involved. A mark on the right person
+there settles it. `--referees 3` allows assistant referees; `--referees 0` and
+`--goalkeepers 0` turn the limits off (on `show` too).
 
 `openpitch pitch positions` fills its `team` column, and adds `role`, once there are
 colour samples.

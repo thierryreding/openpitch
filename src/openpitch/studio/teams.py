@@ -19,7 +19,7 @@ from PySide6.QtWidgets import QMenu, QMessageBox
 
 from openpitch.core.jobs import Job
 from openpitch.core.schema.analysis import DEFAULT_VIEW, Analysis, Detection
-from openpitch.core.teams.assign import CLASSES, TeamAssignment, TeamModel
+from openpitch.core.teams.assign import CLASSES, TeamAssignment, TeamModel, conflict_moments
 
 #: Colours of classes without a colour of their own (no members yet).
 FALLBACK = {
@@ -101,11 +101,22 @@ class TeamTools:
             " referee, or someone else. One player of each team is enough to start."
         )
 
+        self.next_conflict_action = self._action(
+            analysis, "&Next team conflict", "Shift+T", self.next_team_conflict
+        )
+        self.next_conflict_action.setToolTip(
+            "Go to the next moment where more people looked like the referee or a"
+            " goalkeeper than can be on at once: a mark there settles it"
+        )
+
     def _update_team_actions(self, has_video: bool, busy: bool) -> None:
         tracked = self._tracked_path() is not None
         self.sample_colors_action.setEnabled(has_video and not busy and tracked)
         self.mark_teams_action.setEnabled(has_video and self.team_model is not None)
         self.mark_teams_action.setChecked(self.marking_teams)
+        self.next_conflict_action.setEnabled(
+            has_video and self.teams is not None and bool(self.teams.conflicts)
+        )
 
     def _tracked_path(self) -> Path | None:
         if (
@@ -245,6 +256,26 @@ class TeamTools:
             self.view.marking_teams = True
             self.statusBar().showMessage("Click a person to mark who they are; T or Esc to stop")
         self._update_enabled()
+
+    def next_team_conflict(self) -> bool:
+        """Seek to the start of the next conflict moment after the playhead (from the
+        start again after the last one); False when there are none."""
+        if self.teams is None or not self.teams.conflicts or self.overlay is None:
+            return False
+        fps = self.overlay.analysis.header.video.fps_nominal or 30.0
+        moments = conflict_moments(self.teams.conflicts, round(5 * fps))
+        later = [m for m in moments if m.start > self.current]
+        moment = later[0] if later else moments[0]
+        n = moments.index(moment) + 1
+        self.seek(moment.start)
+        names = "; ".join(
+            f"{self._class_name(c.key)}: track {c.loser} taken as {self._class_name(c.given)}"
+            for c in moment.conflicts[:2]
+        )
+        self.statusBar().showMessage(
+            f"Team conflict {n} of {len(moments)}: {names}. T to mark who is who"
+        )
+        return True
 
     def _stop_marking_teams(self) -> None:
         self.marking_teams = False

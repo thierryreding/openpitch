@@ -52,6 +52,7 @@ Clips are always exported from the original, at full quality.
 | Home / End | start / end of the video |
 | Ctrl+G | go to a time (10:00.90, as the timeline shows it, or as `openpitch eval --frames` lists it) or a frame (f36018) |
 | W / Shift+W | next / previous referee whistle (once whistles were found) |
+| Shift+T | next team conflict: two referees or goalkeepers at once (once teams were sampled; `openpitch teams check` lists them) |
 | click or drag in the timeline | go there |
 | mouse wheel over the timeline | zoom in and out around the pointer |
 | Shift+wheel | scroll the timeline sideways |
@@ -389,6 +390,15 @@ referee once you have shown it one of each. It needs a tracked analysis.
 
 Players are followed by tracks, and a track sometimes jumps from one player to another
 when they cross; Studio notices when the shirt changes and splits the track there.
+
+A mark holds for the part of the track it is on. After a track is lost (players
+crossing), the new track is sorted by its shirt colour again, so marks spread over the
+half do better than many marks at one moment: one player of each team, the referee and
+the goalkeepers near the start, the middle and the end teach Studio their colours as
+the light changes. Only one referee and one goalkeeper per team can be on at once.
+Where more people look like one of them, Studio keeps the best fit and counts the
+others as players. Analysis > Next team conflict (**Shift+T**) jumps to the next such
+moment; mark who is who there with T.
 
 Marks are saved with the clips, and work for every coach who has the analysis and the
 colours. On the command line: `uv run openpitch teams` ([commands.md](commands.md),

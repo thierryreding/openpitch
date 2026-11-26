@@ -88,3 +88,21 @@ def test_boxes_in_team_colours_and_marking(app, window, monkeypatch):
 
     window.cancel_mark()
     assert not window.marking_teams
+
+
+def test_next_team_conflict_seeks_to_it(app, window):
+    from openpitch.core.teams.assign import Conflict
+
+    window.teams.conflicts = [Conflict("r", 20, 30, 1, 2, "0"), Conflict("0g", 200, 210, 3, 4, "1")]
+    window._update_enabled()
+    assert window.next_conflict_action.isEnabled()
+    window.seek(0)
+    assert window.next_team_conflict()
+    assert window.current == 20
+    assert "conflict 1 of 2" in window.statusBar().currentMessage()
+    assert window.next_team_conflict()
+    assert window.current == 200
+    assert window.next_team_conflict()  # around again
+    assert window.current == 20
+    window.teams.conflicts = []
+    assert not window.next_team_conflict()
