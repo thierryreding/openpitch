@@ -225,6 +225,10 @@ class FrameServer(QObject):
             self.status.emit(f"frame {requested}: {exc}")
             return
         image = decoded.image
+        if not image.flags.c_contiguous:
+            # Rows padded by the decoder (a width whose bytes per row are not aligned):
+            # a memoryview needs contiguous data. QImage copies it below anyway.
+            image = np.ascontiguousarray(image)
         height, width = image.shape[:2]
         qimage = QImage(image.data, width, height, image.strides[0], QImage.Format.Format_RGB888)
         if proxy is not None:
