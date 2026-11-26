@@ -321,11 +321,19 @@ def check_cmd(video: Path) -> None:
     help="Flag positions further than this outside the pitch (m).",
 )
 @click.option("--no-motion", is_flag=True, help="Ignore the video's motion file.")
-def positions_cmd(analysis: Path, csv_out: Path | None, margin: float, no_motion: bool) -> None:
+@click.option(
+    "--no-teams",
+    is_flag=True,
+    help="Leave out the team assignment (by default used when there are colour samples).",
+)
+def positions_cmd(
+    analysis: Path, csv_out: Path | None, margin: float, no_motion: bool, no_teams: bool
+) -> None:
     """Pitch positions of the detections of ANALYSIS, from its video's calibration.
 
     Positions are derived, never stored: calibrate again and run this again. Without
-    --csv, prints a summary.
+    --csv, prints a summary. With colour samples (openpitch teams sample), tracked
+    people get their team and role (openpitch teams show).
     """
     from fractions import Fraction
 
@@ -340,7 +348,17 @@ def positions_cmd(analysis: Path, csv_out: Path | None, margin: float, no_motion
         projector = projector_for_analysis(analysis, margin=margin, motion=not no_motion)
     except CalibrationError as e:
         raise click.ClickException(str(e)) from e
-    rows = positions(analysis, projector)
+    teams = None
+    if not no_teams:
+        from openpitch.core.teams.assign import teams_for_analysis
+        from openpitch.core.teams.sample import find_colors
+
+        if find_colors(analysis) is not None:
+            try:
+                teams = teams_for_analysis(analysis)
+            except ValueError as e:
+                raise click.ClickException(str(e)) from e
+    rows = positions(analysis, projector, teams=teams)
     if csv_out is not None:
         time_base = Fraction(header.video.time_base)
         if str(csv_out) == "-":

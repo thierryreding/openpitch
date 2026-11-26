@@ -90,12 +90,43 @@ and, for a rectilinear lens, compares it with a plain homography.
 
 `positions` puts every detection of an analysis on the pitch, through the video's
 calibration and its motion file: a summary, or with `--csv` one row per detection
-(frame, pts, time, track, class, team, x, y in meters, and flags: `approximate` for the
-ball, whose box bottom is on the ground only when it rolls; `outside` for positions
-more than `--margin` meters outside the pitch). Positions are never stored: calibrate
-again and run it again.
+(frame, pts, time, track, class, team and role (from `openpitch teams`), x, y in
+meters, and flags: `approximate` for the ball, whose box bottom is on the ground only
+when it rolls; `outside` for positions more than `--margin` meters outside the pitch).
+Positions are never stored: calibrate again and run it again.
 
 See [design/calibration.md](../design/calibration.md).
+
+## Who is in which team
+```sh
+uv run openpitch teams sample game.mp4.tracks.analysis.jsonl
+uv run openpitch teams show game.mp4.tracks.analysis.jsonl
+uv run openpitch teams mark game.mp4 --analysis game.mp4.tracks.analysis.jsonl \
+    --track 12 --frame 4200 --team 0
+uv run openpitch teams mark game.mp4 --frame 9000 --box 1999,1259,2020,1322 --role referee
+uv run openpitch teams name game.mp4 --team 0 --label Home --color "#1030a0"
+uv run openpitch teams show game.mp4.tracks.analysis.jsonl --csv teams.csv
+```
+`sample` decodes one keyframe per second of the playing time (`--every` for fewer) and
+saves the shirt colours of the people on it next to the analysis (`game.mp4.colors.jsonl`):
+a few minutes for a 4K half, CPU only, and it continues where it stopped when
+interrupted. Tracking again with other settings keeps the samples.
+
+`show` sorts the tracks by shirt colour into two teams, and lists the classes with their
+shirt colour, how many tracks each has, and the marks. Without marks the larger team is
+team 0, and goalkeepers and referees count as other. A mark tells it who someone is:
+`--team 0` or `1` for a player, `--role goalkeeper` with a team, `--role referee`, or
+`--role other`. One player of each team names the teams; one goalkeeper or referee finds
+the others in the same colours; and a mark always wins on the part of the track it is
+on (tracks that change person midway are split where the colours change). Marks go into
+the video's annotations, as the box at that frame, so they survive tracking again.
+`unmark VIDEO ID` deletes one. `--csv` writes every track segment: frames, times, team,
+role, confidence, and whether a mark set it.
+
+`openpitch pitch positions` fills its `team` column, and adds `role`, once there are
+colour samples.
+
+See [design/pipeline.md](../design/pipeline.md), "Team assignment".
 
 ## Compare two analyses
 ```sh

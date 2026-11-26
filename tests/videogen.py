@@ -269,3 +269,29 @@ def _encode_tone(out, audio, seconds: float, rate: int = 48000) -> None:
             out.mux(packet)
     for packet in audio.encode(None):
         out.mux(packet)
+
+
+def make_rgb_video(path: Path, frames, *, fps: int = 30, gop: int = 15, crf: int = 18) -> Path:
+    """Encode RGB frames (an iterable of ``(H, W, 3)`` ``uint8`` arrays) with libx264,
+    a keyframe every ``gop`` frames and no B-frames."""
+    tb = Fraction(1, fps * 512)
+    with av.open(str(path), "w", format="mp4") as out:
+        stream = None
+        for i, rgb in enumerate(frames):
+            if stream is None:
+                stream = out.add_stream("libx264", rate=fps)
+                stream.height, stream.width = rgb.shape[:2]
+                stream.pix_fmt = "yuv420p"
+                stream.time_base = tb
+                stream.codec_context.time_base = tb
+                params = f"keyint={gop}:min-keyint={gop}:scenecut=0:bframes=0:log-level=none"
+                stream.options = {"x264-params": params, "preset": "ultrafast", "crf": str(crf)}
+            frame = av.VideoFrame.from_ndarray(rgb, format="rgb24").reformat(format="yuv420p")
+            frame.pts = round(Fraction(i, fps) / tb)
+            frame.time_base = tb
+            for packet in stream.encode(frame):
+                out.mux(packet)
+        if stream is not None:
+            for packet in stream.encode(None):
+                out.mux(packet)
+    return path

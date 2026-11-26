@@ -8,8 +8,8 @@ rest (the *history*):
 - annotations: the header; for every rejected suggestion its last version and the
   ``delete`` that rejected it, so a later run does not suggest it again (0005); the
   latest version of every view; the latest version of every live event, in the order
-  loading puts them. Earlier versions, ``replaced`` suggestions and the deletes of
-  people's own events go.
+  loading puts them; the latest version of every live team mark. Earlier versions,
+  ``replaced`` suggestions and the deletes of people's own events and marks go.
 - labels: the header, the latest version of every live label, the latest ``done`` of
   every frame.
 
@@ -81,6 +81,7 @@ def _keep_annotations(lines: userfile.Lines) -> list[int]:
     header: int | None = None
     events: dict[str, tuple[int, a.Event]] = {}
     views: dict[str, int] = {}
+    marks: dict[str, int] = {}
     rejected: dict[str, tuple[int, int]] = {}
     for number, record in lines:
         if isinstance(record, a.Header):
@@ -90,9 +91,13 @@ def _keep_annotations(lines: userfile.Lines) -> list[int]:
             events[record.id] = (number, record)
         elif isinstance(record, a.View):
             views[record.id] = number
+        elif isinstance(record, a.TeamMark):
+            marks.pop(record.id, None)
+            marks[record.id] = number
         else:
             gone = events.pop(record.id, None)
             views.pop(record.id, None)
+            marks.pop(record.id, None)
             if gone is not None and gone[1].source == "auto" and record.reason is None:
                 rejected[record.id] = (gone[0], number)
     assert header is not None
@@ -102,6 +107,7 @@ def _keep_annotations(lines: userfile.Lines) -> list[int]:
         *(n for pair in rejected.values() for n in pair),
         *views.values(),
         *(n for n, _ in events.values()),
+        *marks.values(),
     ]
 
 
@@ -155,6 +161,7 @@ def loaded_state(path: str | os.PathLike[str]) -> tuple[Any, ...]:
             a.header,
             list(a._events.items()),
             list(a._views.items()),
+            list(a._marks.items()),
             list(a.rejected.items()),
         )
     if kind == "labels":

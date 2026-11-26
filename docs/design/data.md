@@ -14,6 +14,7 @@ folder could not be written ([0011](../decisions/0011-annotations-file-location.
 | whistles | `.whistles.jsonl` | `whistles/` | machine, written whole | the data directory copy |
 | motion | `.motion.jsonl` | `motion/` | machine | the copy next to the video |
 | analysis | `[.<view or stage>].analysis.jsonl` | `analyses/` | machine | all of them (each a run) |
+| colour samples | `.colors.jsonl` | `analyses/` | machine (`teams sample`) | all of them |
 
 and, in the cache (always rebuildable, [0009](../decisions/0009-frame-index-disk-cache.md)),
 the frame index (`frame-index/<scheme>-<digest>-v<version>.npz`) and a made proxy

@@ -35,7 +35,7 @@ next to the video whose fingerprint matches.
 | `video` | `{path_hint, content_hash, width, height, fps_nominal, time_base, duration_pts, codec, pix_fmt, color_range, color_space, frame_count}` |
 | `source` | `{camera, view_type: tracking\|tactical, camera_motion: static\|ptz, lens: {profile, distortion}}` |
 | `view` | `{id, sport: soccer\|american_football, pitch_model: {name, variant}, crop: {x, y, w, h}\|null}` |
-| `teams` | list of `{id, label?, color?}` defining the team ids used in detections (typically two per view; goalkeepers/referees may use their own ids or null) |
+| `teams` | list of `{id, label?, color?}` defining the team ids used in detections. Never filled: [0020](../decisions/0020-team-assignment-from-shirt-colours.md) (proposed) puts team names with the view in the annotations file and derives teams per track on load. Kept for a detector that outputs teams itself. |
 
 `path_hint` is informational only; the `content_hash` is how Studio matches analysis to footage on another machine. It is the sampled fingerprint `opfp1:...` (see [0008](../decisions/0008-sampled-content-fingerprint.md)).
 
@@ -69,10 +69,13 @@ Resolution rule: use the frame's own `homography` if present, otherwise the most
 | `conf` | detector confidence |
 | `bbox` | `[x1, y1, x2, y2]` source pixels |
 | `foot` | optional `[x, y]` image point used for ground position |
-| `team` | team id from header `teams` for player detections; null if unassigned/unknown. Stored per detection. |
+| `team` | team id from header `teams` for player detections; null if unassigned/unknown. Never written by OpenPitch: teams are derived on load per track segment from the colour samples and the marks ([0020](../decisions/0020-team-assignment-from-shirt-colours.md), proposed), which win over this field. |
 | `interpolated` | `true` on a position that was filled in, not detected: the chosen ball across a short gap of its path (tracking, [pipeline.md](pipeline.md), "Ball"). Written only when true. Older files load with it false. OpenPitch versions from before the field ignore it (pydantic drops unknown fields) and take a filled ball for a detected one. |
 
-## Overlay file (user corrections), DECIDED as separate file
+## Overlay file (user corrections), never built
+[0020](../decisions/0020-team-assignment-from-shirt-colours.md) (proposed) drops it: team
+and role corrections and team seeds become `team_mark` records in the annotations file,
+and manual calibration went there with 0019. The draft below is kept for reference.
 Manual corrections made in Studio are NOT written into the analysis file. They go into a separate
 overlay file next to it, so the machine output stays untouched and re-extraction does not lose edits.
 Draft (not finalized): same JSONL style, header referencing the analysis file (view id, video hash), then
@@ -96,6 +99,17 @@ penalty_width, goal_area_depth, goal_area_width, penalty_spot, circle_radius,
 goal_width}`, meters) and the pitch calibration (`calibration`, below); a later `view`
 with the same id supersedes it, and changing one of its fields writes the view again
 with the others kept. `crop` and `sport` of the view are still to come.
+
+Teams ([0020](../decisions/0020-team-assignment-from-shirt-colours.md), proposed;
+[pipeline.md](pipeline.md), "Team assignment"): a view may carry `teams: [{id, label?,
+color?}]` (id 0 or 1, display colour `#rrggbb`), and the file holds `team_mark`
+records: `{type: "team_mark", id, view_id, frame, pts, bbox: [x1, y1, x2, y2], team?,
+role: player|goalkeeper|referee|other, author?, created_at}`. Players and goalkeepers
+have `team` 0 or 1, referees and others none. A mark says who the person in `bbox`
+(source pixels) at `frame` is; it is matched to the detection at the nearest analyzed
+frame, never by track id. A later mark with the same id supersedes it, `delete`
+removes it, `data compact` keeps the live ones. OpenPitch versions from before marks
+refuse a file that has them (an unknown record type).
 
 Pitch calibration ([0019](../decisions/0019-pitch-calibration-from-clicked-landmarks.md),
 proposed; [calibration.md](calibration.md)): `calibration: {points, lens, pose?, fit?,
@@ -177,6 +191,19 @@ previous one: it is regenerated, never edited or resumed.
 The suggested playing time itself goes into the annotations file as `period`
 suggestions; this file is only the evidence, for Studio's whistle ticks.
 
+## Colour samples file (per detection run, machine output)
+[0020](../decisions/0020-team-assignment-from-shirt-colours.md), proposed; implemented as
+`openpitch.core.schema.colors`, `schema_version` 0, written by `openpitch teams sample`.
+Named after the detection analysis (`x.analysis.jsonl` -> `x.colors.jsonl`), next to the
+analysis it was made from, else in the user data directory with the analyses
+(`analyses/<scheme>-<digest>[.<view>].colors.jsonl`). Append-only; a run with the same
+header continues, a file of another run is replaced.
+
+| type | fields |
+|---|---|
+| `header` | `kind: "colors"`, `video` (as in the analysis header), `detections: {file, digest}` (the detection run: its file name and `params_digest` of its parameters; a tracked analysis made from it matches by the digest), `params: {sample, shirt, periods?}` |
+| `frame` | `frame`, `pts`, `samples: [{index, bbox, colors: [[L, a, b, weight], ...], shirt}]`: per detection (its index in the analysis frame and its box) the dominant shirt colours in CIELAB (D65), heaviest first, weights summing to 1, and the share of the shirt region left after removing the grass |
+
 ## Labels file (per video, ground truth)
 [0013](../decisions/0013-labels-file-for-ground-truth.md); implemented as
 `openpitch.core.schema.labels`, `schema_version` 0. `<video file name>.labels.jsonl`,
@@ -190,8 +217,9 @@ located like the annotations file. Coordinates only, never images.
 | `delete` | `id` of a label to hide |
 
 Tracked as issues (drafts in [docs/issues/](../issues/)): pitch coordinate conventions per
-sport, optional pose keypoints, how team assignment is computed, and
+sport, optional pose keypoints, and
 `.jsonl` vs `.jsonl.zst` compression. Decided: metric internally, yards only for display;
-team stored per player detection; the ball is all candidates in the detection run and
+team stored per player detection (proposed to change in 0020: derived per track segment
+on load); the ball is all candidates in the detection run and
 the chosen ones marked by `track_id` in the tracked run, gaps interpolated on load
 (issue 13).

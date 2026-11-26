@@ -131,6 +131,9 @@ Pitch positions are derived on load and never stored (0003; `openpitch.core.pitc
   ground point whose ray misses the ground (at or above the horizon) has no position.
 - `positions(analysis)` reads an analysis frame by frame; `openpitch pitch positions
   ANALYSIS [--csv FILE|-]` summarizes or writes them.
+- With a team assignment ([pipeline.md](pipeline.md), "Team assignment"), tracked
+  people get their team and role (`positions(analysis, teams=...)`; the command uses it
+  whenever the analysis has colour samples).
 
 ## Commands
 `openpitch pitch landmarks`, `calibrate`, `check` and `positions`
