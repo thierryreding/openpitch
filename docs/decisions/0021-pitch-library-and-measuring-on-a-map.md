@@ -1,6 +1,6 @@
 # 0021: Pitch sizes are measured on a map and kept in a per-user library
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-11-26
 
 ## Context

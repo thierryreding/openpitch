@@ -42,4 +42,4 @@ Template:
 | [0018](0018-tidying-up-per-video-data.md) | Per-video data can be listed, moved back, compacted and cleaned up | accepted |
 | [0019](0019-pitch-calibration-from-clicked-landmarks.md) | Pitch calibration fits a camera to clicked landmarks, and lives with the view | accepted |
 | [0020](0020-team-assignment-from-shirt-colours.md) | Teams come from shirt colours, seeded and corrected by marks in the annotations | accepted |
-| [0021](0021-pitch-library-and-measuring-on-a-map.md) | Pitch sizes are measured on a map and kept in a per-user library | proposed |
+| [0021](0021-pitch-library-and-measuring-on-a-map.md) | Pitch sizes are measured on a map and kept in a per-user library | accepted |

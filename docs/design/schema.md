@@ -205,7 +205,7 @@ header continues, a file of another run is replaced.
 | `frame` | `frame`, `pts`, `samples: [{index, bbox, colors: [[L, a, b, weight], ...], shirt}]`: per detection (its index in the analysis frame and its box) the dominant shirt colours in CIELAB (D65), heaviest first, weights summing to 1, and the share of the shirt region left after removing the grass |
 
 ## Pitch library (per user)
-[0021](../decisions/0021-pitch-library-and-measuring-on-a-map.md), PROPOSED; implemented
+[0021](../decisions/0021-pitch-library-and-measuring-on-a-map.md); implemented
 as `openpitch.core.pitch.library`, `schema_version` 0. `pitches.jsonl` in the user data
 directory (`OPENPITCH_PITCHES` overrides). Append-only; names match ignoring case, a later
 record of a name replaces the earlier one.
