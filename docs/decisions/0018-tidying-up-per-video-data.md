@@ -1,6 +1,6 @@
 # 0018: Per-video data can be listed, moved back, compacted and cleaned up
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-11-26
 
 ## Context
@@ -36,6 +36,10 @@ Users have no tools to see any of this, or to tidy it up.
     whistles, caches) where it is no longer needed, after listing it with sizes and
     asking. It never deletes annotations, labels or the overlay of a video that still
     exists.
+- Studio watches the files of the video it has open. When one changes on disk (a
+  command compacted or moved it, another program appended to it), Studio asks whether
+  to reload it, and reloads it before it writes its next change, so a change never goes
+  into a file that was replaced under it.
 - Everything else stays append-only: compacting is the one step that rewrites a user
   file, and only when a person asks for it.
 
@@ -44,8 +48,7 @@ Users have no tools to see any of this, or to tidy it up.
   earlier positions); the backup keeps it until the user deletes it.
 - A compacted file holds only records the schema already has, so older OpenPitch reads
   it.
-- Compacting or moving a file that Studio has open for that video could lose Studio's
-  next change; the commands refuse while Studio has the video open, or Studio reloads.
-  Which of the two is decided when it is built.
+- The commands do not need to know whether Studio is running: Studio notices the
+  change itself.
 - Analysis files are machine output and are not compacted; making them smaller (tracks
   as a thin layer over the detections) is a separate question.
