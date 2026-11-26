@@ -320,6 +320,13 @@ real ball among them (`openpitch.core.track.ball`).
   threshold (following) then treat it like its neighbours, and the flag tells the
   others it was not detected (evaluation scores the detector on real detections only,
   Studio draws it dashed).
+- Result on that half: the chosen ball in 96.9% of the playing time instead of 74.3%,
+  in 117 runs (one per segment) instead of about 5700, with 12540 frames filled. All
+  gaps within a segment were 1 to 7 analyzed frames; the 80 gaps of 8 to 15 frames
+  (805 frames) lay between two segments and stay unfilled. Tracking took the same time
+  (about 250 s for 55500 frames). Its 125 labels, all from reviewing the chosen ball
+  before filling, are at detected frames only, so the filled-in positions are not
+  scored yet: a review now also shows filled-in balls.
 - Static camera only: on a panning camera static spots move in the picture (camera-
   motion compensation, phase 4). A football-trained ball model would help on both.
 - Detection files grow with the candidates: about 1.7 MB per 10 s tiled at 30
