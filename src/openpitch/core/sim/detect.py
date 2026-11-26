@@ -52,6 +52,9 @@ class NoiseSpec:
     ball_half_px: float = 8.0
     #: Factor on the ball's detection rate while a player has it at their feet.
     ball_carried: float = 0.7
+    #: Extra chance per frame that the ball is missed, whatever its size (motion blur
+    #: on real footage): it is then found in short runs with short gaps.
+    ball_dropout: float = 0.0
     leaves: int = 8
     leaf_rate: float = 0.3
     lights: int = 2
@@ -280,6 +283,8 @@ def synthesize(
                     found = rng.random() < 0.9 * p
                 else:
                     found = True
+                if noise.ball_dropout > 0 and rng.random() < noise.ball_dropout:
+                    found = False
             if found:
                 if noise.ball_half_px > 0:
                     conf = 0.05 + 0.65 / (1 + np.exp(-(size - 18) / 5)) + rng.normal(0, 0.03)

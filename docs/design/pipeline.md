@@ -397,6 +397,21 @@ the detector reported the true ball, "in play" without dead balls), after tuning
 | 9v9, strong sway and a knock, not compensated | 0.85 | 0.49 | 431 | 6.4 | 6% | 0.40 | 0.26 | 0.29 | 0.45 | 1.3 |
 | 9v9, strong sway and a knock, estimated motion | 0.91 | 0.90 | 43 | 1.2 | 4% | 0.94 | 0.56 | 0.55 | 0.96 | 2.0 |
 
+The table was measured before gap filling ("Ball"); filling (0.5 s, the default) only
+adds ball positions. Measured on its own (9v9, pitch area, 3 seeds of 60 s, without and
+with filling), and with `NoiseSpec.ball_dropout` 0.3, an extra 30% chance per frame of
+missing the ball whatever its size, like the motion blur on real footage:
+
+| scenario | precision without | with | recall without | with |
+|---|---|---|---|---|
+| every frame | 0.93 | 0.93 | 0.56 | 0.91 |
+| every 2nd frame | 0.93 | 0.92 | 0.56 | 0.88 |
+| every frame, dropout 0.3 | 0.89 | 0.89 | 0.39 | 0.84 |
+| every 2nd frame, dropout 0.3 | 0.85 | 0.84 | 0.36 | 0.69 |
+
+The simulated ball moves smoothly between detections, so a straight line is close to
+it; with a stride and dropouts more gaps are longer than a segment bridges.
+
 Before tuning, 9v9 with the pitch area scored MOTA 0.81, IDF1 0.82, 49 id switches a
 minute, ball recall 0.46 and 79% of the detected ball frames kept; every 2nd frame broke
 the ball path into 13 segments a minute. What changed, each measured on its own:

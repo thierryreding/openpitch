@@ -124,3 +124,20 @@ def test_sway_moves_the_picture_and_truth_maps_it_back(tmp_path):
         moved.append(np.abs(a - b).max())
         back.append(np.abs(map_boxes(b, swayed.motion[k]) - a).max())
     assert np.median(moved) > 5 and max(back) < 1.0
+
+
+def test_filling_ball_gaps_raises_recall_and_keeps_precision(tmp_path):
+    from openpitch.core.track.ball import BallSpec
+
+    scene = simulate(SMALL)
+    camera = Camera.for_pitch(SMALL.length, SMALL.width)
+    det = tmp_path / "s.analysis.jsonl"
+    truth = synthesize(scene, camera, det, noise=NoiseSpec(ball_dropout=0.3), stride=2)
+    off = track_analysis(det, tmp_path / "off.jsonl", area=truth.area, ball=BallSpec(fill_gap=0))
+    on = track_analysis(det, tmp_path / "on.jsonl", area=truth.area)
+    assert off.ball_interpolated == 0 and on.ball_interpolated > 0
+    b_off = ball_metrics(Analysis.load(off.output), truth)
+    b_on = ball_metrics(Analysis.load(on.output), truth)
+    assert b_on.chosen == b_off.chosen + on.ball_interpolated
+    assert b_on.recall > b_off.recall + 0.05
+    assert b_on.precision > b_off.precision - 0.03
