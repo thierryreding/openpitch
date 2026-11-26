@@ -80,9 +80,15 @@ command line: each `-p NAME=X,Y` is a landmark and its pixel in the first frame
 `--dry-run` only prints. The sizes default to a full-size pitch; enter those of the
 pitch you play on.
 
-The lens is found by itself: the cylinder of a stitched panorama, a known camera (DJI
-Osmo Action 6 in Standard FOV), or else an unknown rectilinear lens whose focal length
-is fitted too (`--profile` or `--focal` to give it). The output shows where the camera
+The lens is found by itself:
+- the cylinder of a stitched panorama;
+- a known camera (DJI Osmo Action 6 in Standard FOV);
+- a fisheye whose focal length and distortion are fitted too, for a DJI camera in a
+  wide FOV setting (Wide, Ultra Wide), or with `--fisheye`;
+- otherwise an unknown rectilinear lens whose focal length is fitted.
+
+`--profile` or `--focal` give the lens instead. Fitting the distortion needs points all
+over the picture, edges and corners included. The output shows where the camera
 is (its height is a good plausibility check) and, per point, how far off it is in
 meters on the ground and in pixels: a point far off the others is usually a wrong
 landmark or a wrong pixel. `check` shows the saved calibration again, fits it afresh

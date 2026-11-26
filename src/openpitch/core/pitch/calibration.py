@@ -27,7 +27,7 @@ import math
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from openpitch.core.pitch.lens import CylinderLens, Lens, PinholeLens
+from openpitch.core.pitch.lens import CylinderLens, FisheyeLens, Lens, PinholeLens
 from openpitch.core.pitch.model import LANDMARK_NAMES, PitchDims, landmarks
 
 #: Fewest points a fit takes: 4 points give 8 equations for the 6 unknowns of a pose.
@@ -215,7 +215,7 @@ def _kabsch_batch(a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, np.ndarray]
 class Camera:
     """A lens and a pose: pixels to the pitch and back."""
 
-    def __init__(self, lens: PinholeLens | CylinderLens, pose: CameraPose) -> None:
+    def __init__(self, lens: PinholeLens | FisheyeLens | CylinderLens, pose: CameraPose) -> None:
         self.lens = lens
         self.pose = pose
         self.r = pose.r
@@ -260,8 +260,8 @@ def _check_points(world: np.ndarray, minimum: int) -> None:
 
 
 def _search(
-    world: np.ndarray, rays_for, focals: list[float | None], pixels_per_radian, top: int = 6
-) -> list[tuple[float, np.ndarray, float | None]]:
+    world: np.ndarray, rays_for, starts: list[tuple], top: int = 6
+) -> list[tuple[float, np.ndarray, tuple]]:
     """The best grid candidates ``(cost, params, focal)``: positions around the points,
     the rotation of each by Kabsch."""
     lo, hi = world.min(axis=0), world.max(axis=0)
@@ -275,30 +275,30 @@ def _search(
     a = p3[None, :, :] - grid[:, None, :]
     a /= np.linalg.norm(a, axis=2, keepdims=True)
     found = []
-    for focal in focals:
-        b = rays_for(focal)
+    for extra in starts:
+        b, scale = rays_for(extra)
         rot, cost = _kabsch_batch(a, b)  # rot: R^T (camera -> pitch)
-        cost = cost * (pixels_per_radian(focal) ** 2)
+        cost = cost * scale**2
         for i in np.argsort(cost)[:top]:
             params = np.concatenate([rotation_vector(rot[i].T), grid[i]])
-            found.append((float(cost[i]), params, focal))
+            found.append((float(cost[i]), params, extra))
     found.sort(key=lambda f: f[0])
     return found[:top]
 
 
-def _residuals(
-    params: np.ndarray, world3: np.ndarray, rays_for, fit_focal: bool, scale: float
-) -> np.ndarray:
+def _residuals(params: np.ndarray, world3: np.ndarray, rays_for, n_extra: int) -> np.ndarray:
     """Angular residuals times the lens's pixels per radian: about pixels, and not
     smaller for a camera that is far away with a long lens (with the focal length
-    fitted, plain angles would pull the camera off to infinity)."""
+    fitted, plain angles would pull the camera off to infinity). ``rays_for(extra)``
+    gives the clicked rays and the pixels per radian for the lens parameters
+    ``params[6:]``."""
     r = rotation_matrix(params[:3])
     c = params[3:6]
-    focal = math.exp(params[6]) if fit_focal else None
-    d = rays_for(focal) @ r
+    rays, scale = rays_for(tuple(params[6 : 6 + n_extra]))
+    d = rays @ r
     to = world3 - c
     to /= np.linalg.norm(to, axis=1, keepdims=True)
-    return ((d - to) * (focal if focal is not None else scale)).ravel()
+    return ((d - to) * scale).ravel()
 
 
 def _levenberg_marquardt(f, x0: np.ndarray, iterations: int = 100) -> tuple[np.ndarray, float]:
@@ -338,60 +338,77 @@ def _levenberg_marquardt(f, x0: np.ndarray, iterations: int = 100) -> tuple[np.n
     return x, cost
 
 
+def _fits_lens(lens) -> bool:
+    return isinstance(lens, PinholeLens | FisheyeLens) and lens.source == "fitted"
+
+
 def fit_camera(
     points: list[CalibrationPoint],
-    lens: PinholeLens | CylinderLens,
+    lens: PinholeLens | FisheyeLens | CylinderLens,
     dims: PitchDims,
     *,
     fit_focal: bool | None = None,
-) -> tuple[PinholeLens | CylinderLens, CameraPose, FitResult]:
-    """The pose (and, for an unknown lens, the focal length) that fits ``points`` best.
+) -> tuple[PinholeLens | FisheyeLens | CylinderLens, CameraPose, FitResult]:
+    """The pose (and, for an unknown lens, its focal length, and for an unknown fisheye
+    its distortion) that fits ``points`` best.
 
     ``fit_focal`` defaults to whether the lens is ``source: "fitted"``. Raises
     ``CalibrationError`` with too few points, or points on one line.
     """
     if fit_focal is None:
-        fit_focal = isinstance(lens, PinholeLens) and lens.source == "fitted"
-    if fit_focal and not isinstance(lens, PinholeLens):
-        raise CalibrationError("only a pinhole lens can have its focal length fitted")
+        fit_focal = _fits_lens(lens)
+    if fit_focal and not isinstance(lens, PinholeLens | FisheyeLens):
+        raise CalibrationError("only a pinhole or fisheye lens can have its focal length fitted")
     world = np.array([p.position(dims) for p in points], np.float64).reshape(-1, 2)
+    fisheye = fit_focal and isinstance(lens, FisheyeLens)
+    # A fisheye's distortion: k1 from 5 points, k2 too from 8 (fewer would follow the
+    # clicking errors).
+    n_extra = 0 if not fit_focal else 1 if not fisheye else (3 if len(world) >= 8 else 2)
     minimum = MIN_POINTS + (1 if fit_focal else 0)
     _check_points(world, minimum)
     pixels = np.array([p.image for p in points], np.float64)
     world3 = np.column_stack([world, np.zeros(len(world))])
 
-    def lens_at(focal: float | None):
-        if focal is None or not isinstance(lens, PinholeLens):
+    def lens_at(extra: tuple):
+        if not extra:
             return lens
+        focal = math.exp(extra[0])
+        if isinstance(lens, FisheyeLens):
+            k1 = extra[1] if len(extra) > 1 else 0.0
+            k2 = extra[2] if len(extra) > 2 else 0.0
+            return lens.with_params(focal, k1, k2)
+        assert isinstance(lens, PinholeLens)
         return lens.with_focal(focal)
 
     cache: dict = {}
 
-    def rays_for(focal: float | None) -> np.ndarray:
-        if focal not in cache:
+    def rays_for(extra: tuple) -> tuple[np.ndarray, float]:
+        key = tuple(round(float(v), 12) for v in extra)
+        if key not in cache:
             if len(cache) > 64:
                 cache.clear()
-            cache[focal] = lens_at(focal).rays(pixels)
-        return cache[focal]
-
-    scale = lens.fx if isinstance(lens, PinholeLens) else lens.focal
-
-    def pixels_per_radian(focal: float | None) -> float:
-        return focal if focal is not None else scale
+            at = lens_at(extra)
+            cache[key] = (at.rays(pixels), _pixels_per_radian(at))
+        return cache[key]
 
     if fit_focal:
-        assert isinstance(lens, PinholeLens)
-        focals: list[float | None] = [
-            lens.width / 2 / math.tan(math.radians(fov) / 2) for fov in (40, 60, 80, 100, 120, 140)
-        ]
+        assert isinstance(lens, PinholeLens | FisheyeLens)
+        if fisheye:
+            starts = [
+                (math.log(lens.width / 2 / math.radians(fov / 2)), 0.0, 0.0)[:n_extra]
+                for fov in (60, 90, 120, 150, 180)
+            ]
+        else:
+            starts = [
+                (math.log(lens.width / 2 / math.tan(math.radians(fov) / 2)),)
+                for fov in (40, 60, 80, 100, 120, 140)
+            ]
     else:
-        focals = [None]
+        starts = [()]
     best = None
-    for _, params, focal in _search(world, rays_for, focals, pixels_per_radian):
-        x0 = np.concatenate([params, [math.log(focal)]]) if fit_focal else params
-        x, cost = _levenberg_marquardt(
-            lambda p: _residuals(p, world3, rays_for, fit_focal, scale), x0
-        )
+    for _, params, extra in _search(world, rays_for, starts):
+        x0 = np.concatenate([params, np.array(extra, np.float64)])
+        x, cost = _levenberg_marquardt(lambda p: _residuals(p, world3, rays_for, n_extra), x0)
         if x[5] <= 0:  # under the ground: the mirror image of a real pose
             continue
         if best is None or cost < best[1]:
@@ -399,18 +416,22 @@ def fit_camera(
     if best is None:
         raise CalibrationError("no camera pose above the ground fits these points")
     x, _ = best
-    fitted = lens_at(math.exp(x[6])) if fit_focal else lens
+    fitted = lens_at(tuple(x[6 : 6 + n_extra]))
     pose = CameraPose(
         position=tuple(round(float(v), 4) for v in x[3:6]),  # type: ignore[arg-type]
         rotation=tuple(float(v) for v in x[:3]),  # type: ignore[arg-type]
     )
-    result = evaluate(points, fitted, pose, dims, unknowns=6 + (1 if fit_focal else 0))
+    result = evaluate(points, fitted, pose, dims, unknowns=6 + n_extra)
     return fitted, pose, result
+
+
+def _pixels_per_radian(lens) -> float:
+    return lens.focal if isinstance(lens, FisheyeLens | CylinderLens) else lens.fx
 
 
 def evaluate(
     points: list[CalibrationPoint],
-    lens: PinholeLens | CylinderLens,
+    lens: PinholeLens | FisheyeLens | CylinderLens,
     pose: CameraPose,
     dims: PitchDims,
     unknowns: int = 6,
@@ -452,7 +473,7 @@ def evaluate(
 
 def calibrate(
     points: list[CalibrationPoint],
-    lens: PinholeLens | CylinderLens,
+    lens: PinholeLens | FisheyeLens | CylinderLens,
     dims: PitchDims,
     *,
     author: str | None = None,
@@ -460,7 +481,7 @@ def calibrate(
     """A calibration of ``points``: fitted when there are enough of them, else only the
     points and the lens (so a calibration in progress can be saved). Raises
     ``CalibrationError`` for points that cannot be fitted (on one line)."""
-    fit_focal = isinstance(lens, PinholeLens) and lens.source == "fitted"
+    fit_focal = _fits_lens(lens)
     if len(points) < MIN_POINTS + (1 if fit_focal else 0):
         return PitchCalibration(points=points, lens=lens, author=author)
     fitted, pose, result = fit_camera(points, lens, dims)
@@ -499,7 +520,7 @@ def fit_homography(src: np.ndarray, dst: np.ndarray) -> np.ndarray:
 
 
 def homography_check(
-    points: list[CalibrationPoint], lens: PinholeLens | CylinderLens, dims: PitchDims
+    points: list[CalibrationPoint], lens: PinholeLens | FisheyeLens | CylinderLens, dims: PitchDims
 ) -> tuple[np.ndarray, float] | None:
     """A plain homography from the undistorted picture to the pitch, and its RMS error
     on the ground (meters): a check of a pinhole calibration. None for a panorama (no

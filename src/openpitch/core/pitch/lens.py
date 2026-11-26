@@ -8,6 +8,12 @@ pixels (pixel ``i`` covers ``[i, i + 1)``), as everywhere in OpenPitch's geometr
 - ``PinholeLens``: a rectilinear camera, with OpenCV's distortion terms when a camera
   profile gives them (``k1 k2 p1 p2 k3``). Without a profile, the focal length is fitted
   with the pose (``source: "fitted"``).
+- ``FisheyeLens``: a wide lens that is not rectilinear (an action camera's Wide or
+  Ultra Wide FOV): the distance from the centre grows with the angle off the axis,
+  ``r = f * theta * (1 + k1 theta^2 + k2 theta^4)`` (equidistant with polynomial terms,
+  like OpenCV's fisheye model). It also describes a rectilinear lens closely
+  (``tan theta``: k1 about 1/3), so it is the default for unknown wide lenses. Without a
+  profile, ``f``, ``k1`` and ``k2`` are fitted with the pose (``source: "fitted"``).
 - ``CylinderLens``: a cylindrical panorama of the rig (``openpitch.core.stitch.panorama``):
   column ``(theta - theta0) * focal``, row ``(h - h0) * focal``, the ray
   ``(sin theta, h, cos theta)``. A picture of another size than the layout (a proxy, a
@@ -101,6 +107,80 @@ class PinholeLens(BaseModel):
         return out, front
 
 
+class FisheyeLens(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    kind: Literal["fisheye"] = "fisheye"
+    width: int
+    height: int
+    #: Pixels per radian at the centre.
+    focal: float = Field(gt=0)
+    cx: float
+    cy: float
+    k1: float = 0.0
+    k2: float = 0.0
+    source: Literal["profile", "fitted", "given"] = "fitted"
+    note: str | None = None
+
+    @property
+    def fx(self) -> float:
+        return self.focal
+
+    @property
+    def hfov(self) -> float:
+        """Degrees across the picture's width (through the centre)."""
+        theta = self._theta(np.array([self.width / 2 / self.focal]))[0]
+        return math.degrees(2 * theta)
+
+    def with_params(self, focal: float, k1: float, k2: float) -> FisheyeLens:
+        return self.model_copy(update={"focal": focal, "k1": k1, "k2": k2})
+
+    def _rd(self, theta: np.ndarray) -> np.ndarray:
+        t2 = theta * theta
+        return theta * (1 + t2 * (self.k1 + t2 * self.k2))
+
+    def _theta(self, rd: np.ndarray) -> np.ndarray:
+        """The angle off the axis of a normalized distance ``rd`` (Newton's method)."""
+        theta = rd.copy()
+        for _ in range(UNDISTORT_ITERATIONS):
+            t2 = theta * theta
+            f = theta * (1 + t2 * (self.k1 + t2 * self.k2)) - rd
+            df = 1 + t2 * (3 * self.k1 + 5 * self.k2 * t2)
+            theta = theta - f / np.where(np.abs(df) < 1e-9, 1e-9, df)
+        return theta
+
+    def _max_theta(self) -> float:
+        """Where the polynomial stops growing (it folds back beyond), up to 180 degrees."""
+        t = np.linspace(0, math.pi, 721)
+        t2 = t * t
+        grows = 1 + t2 * (3 * self.k1 + 5 * self.k2 * t2) > 0
+        return float(t[np.argmin(grows)] if not grows.all() else math.pi)
+
+    def rays(self, points: np.ndarray) -> np.ndarray:
+        p = np.asarray(points, np.float64).reshape(-1, 2)
+        x = (p[:, 0] - self.cx) / self.focal
+        y = (p[:, 1] - self.cy) / self.focal
+        rd = np.hypot(x, y)
+        theta = self._theta(rd)
+        s = np.where(rd > 1e-12, np.sin(theta) / np.maximum(rd, 1e-12), 1.0)
+        d = np.column_stack([x * s, y * s, np.cos(theta)])
+        return d / np.linalg.norm(d, axis=1, keepdims=True)
+
+    def project(self, rays: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        d = np.asarray(rays, np.float64).reshape(-1, 3)
+        d = d / np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-12)
+        side = np.hypot(d[:, 0], d[:, 1])
+        theta = np.arctan2(side, d[:, 2])
+        ok = theta < self._max_theta()
+        rd = self._rd(theta)
+        s = np.where(side > 1e-12, rd / np.maximum(side, 1e-12), 0.0)
+        out = np.column_stack(
+            [self.cx + self.focal * d[:, 0] * s, self.cy + self.focal * d[:, 1] * s]
+        )
+        out[~ok] = np.nan
+        return out, ok
+
+
 class CylinderLens(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -150,7 +230,7 @@ class CylinderLens(BaseModel):
         return out, ok
 
 
-Lens = Annotated[PinholeLens | CylinderLens, Field(discriminator="kind")]
+Lens = Annotated[PinholeLens | FisheyeLens | CylinderLens, Field(discriminator="kind")]
 
 
 def unknown_lens(width: int, height: int, hfov: float = 90.0) -> PinholeLens:
@@ -159,6 +239,14 @@ def unknown_lens(width: int, height: int, hfov: float = 90.0) -> PinholeLens:
     return PinholeLens(
         width=width, height=height, fx=focal, fy=focal, cx=width / 2, cy=height / 2,
         source="fitted",
+    )  # fmt: skip
+
+
+def unknown_fisheye(width: int, height: int, hfov: float = 120.0) -> FisheyeLens:
+    """A fisheye of unknown focal length and distortion (fitted with the pose), centred."""
+    return FisheyeLens(
+        width=width, height=height, focal=width / 2 / math.radians(hfov / 2),
+        cx=width / 2, cy=height / 2, source="fitted",
     )  # fmt: skip
 
 
@@ -202,10 +290,12 @@ def lens_for_video(
     *,
     profile: str | os.PathLike[str] | None = None,
     focal: float | None = None,
-) -> PinholeLens | CylinderLens:
+    fisheye: bool | None = None,
+) -> PinholeLens | FisheyeLens | CylinderLens:
     """The lens model of a video: a ``profile`` file or a ``focal`` length if given, else
     the panorama layout of a panorama, else a camera OpenPitch knows (a DJI Osmo Action 6
-    in Standard FOV, stabilization off), else an unknown pinhole (focal fitted)."""
+    in Standard FOV, stabilization off), else an unknown lens, fitted with the pose: a
+    fisheye for a DJI camera's wide FOV settings (or ``fisheye=True``), else a pinhole."""
     from pathlib import Path
 
     if profile is not None:
@@ -217,6 +307,8 @@ def lens_for_video(
             width=width, height=height, fx=focal, fy=focal, cx=width / 2, cy=height / 2,
             source="given",
         )  # fmt: skip
+    if fisheye:
+        return unknown_fisheye(width, height)
     from openpitch.core.stitch.view import find_layout
 
     layout = find_layout(video)
@@ -227,8 +319,10 @@ def lens_for_video(
     try:
         known, warning = lens_for(video, width, height)
     except LensError:
-        return unknown_lens(width, height)
-    if warning is not None:
+        known, warning = None, None
+    if known is None or warning is not None:
+        if fisheye is None and _wide_fov(video):
+            return unknown_fisheye(width, height)
         return unknown_lens(width, height)
     return PinholeLens(
         width=width,
@@ -240,3 +334,14 @@ def lens_for_video(
         source="known",
         note="DJI Osmo Action 6, Standard FOV",
     )
+
+
+def _wide_fov(video: str | os.PathLike[str]) -> bool:
+    """Whether a DJI recording's FOV setting is one of the wide, non-rectilinear ones."""
+    from openpitch.core.video.dji import read_header
+
+    try:
+        header = read_header(video)
+    except Exception:  # unreadable metadata is no metadata
+        return False
+    return header is not None and (header.fov or "") not in ("", "standard")

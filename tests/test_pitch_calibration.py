@@ -322,3 +322,57 @@ def test_files_written_without_none_read_back():
             if optional and f.is_required():
                 bad.append(f"{model.__name__}.{name}")
     assert bad == []
+
+
+def _ultra():
+    """An action camera's Ultra Wide FOV: about 115 degrees across, barrel distortion."""
+    from openpitch.core.pitch.lens import FisheyeLens
+
+    return FisheyeLens(
+        width=3840, height=2880, focal=1500.0, cx=1920.0, cy=1440.0, k1=0.05, k2=0.01,
+        source="given",
+    )  # fmt: skip
+
+
+def test_fisheye_rays_and_project_round_trip():
+    lens = _ultra()
+    pixels = np.array([[1920.5, 1440.5], [10, 10], [3830, 2870], [100, 1500], [2500, 300]])
+    back, ok = lens.project(lens.rays(pixels))
+    assert ok.all()
+    np.testing.assert_allclose(back, pixels, atol=1e-6)
+    # Wider than a pinhole of the same focal length could be.
+    assert lens.hfov > 110
+    # A ray behind the camera has no pixel.
+    _, ok = lens.project(np.array([[0.0, 0.0, -1.0]]))
+    assert not ok[0]
+
+
+def test_fitted_fisheye_finds_pose_focal_and_distortion():
+    from openpitch.core.pitch.lens import FisheyeLens, unknown_fisheye
+
+    true = _ultra()
+    pose = look_at((-3.0, -37.0, 4.7), (0.0, 0.0, 0.0))
+    points = clicked(true, pose, PitchDims(length=100, width=64), noise=1.0)
+    assert len(points) >= 12
+    lens, fitted, result = fit_camera(
+        points, unknown_fisheye(3840, 2880), PitchDims(length=100, width=64)
+    )
+    assert isinstance(lens, FisheyeLens)
+    assert np.linalg.norm(np.array(fitted.position) - np.array(pose.position)) < 0.5
+    assert lens.focal == pytest.approx(1500, rel=0.03)
+    assert result.rms_px < 2.5
+    # A rectilinear lens cannot follow it.
+    _, _, flat = fit_camera(points, unknown_lens(3840, 2880), PitchDims(length=100, width=64))
+    assert flat.rms_px > 5 * result.rms_px
+
+
+def test_calibration_with_a_fisheye_round_trips():
+    from openpitch.core.pitch.calibration import PitchCalibration
+    from openpitch.core.pitch.lens import unknown_fisheye
+
+    pose = look_at((-3.0, -37.0, 4.7), (0.0, 0.0, 0.0))
+    points = clicked(_ultra(), pose, PitchDims(length=100, width=64))
+    calibration = calibrate(points, unknown_fisheye(3840, 2880), PitchDims(length=100, width=64))
+    assert calibration.lens.kind == "fisheye" and calibration.lens.source == "fitted"
+    again = PitchCalibration.model_validate_json(calibration.model_dump_json(exclude_none=True))
+    assert again == calibration

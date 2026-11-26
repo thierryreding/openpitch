@@ -162,6 +162,12 @@ def _describe(calibration, dims) -> list[str]:
     ]
     if lens.kind == "cylinder":
         lines.append(f"lens: panorama cylinder, {lens.hfov:.0f} degrees wide")
+    elif lens.kind == "fisheye":
+        what = "fitted" if lens.source == "fitted" else lens.source
+        lines.append(
+            f"lens: fisheye ({what}), {lens.focal:.0f} px per radian, k1 {lens.k1:+.3f},"
+            f" k2 {lens.k2:+.3f}, {lens.hfov:.0f} degrees wide"
+        )
     else:
         what = {
             "profile": "camera profile",
@@ -227,6 +233,12 @@ def _describe(calibration, dims) -> list[str]:
 )
 @click.option("--focal", type=float, help="Focal length (px) of a rectilinear lens.")
 @click.option(
+    "--fisheye/--no-fisheye",
+    default=None,
+    help="Fit a fisheye lens (focal length and distortion): action cameras in a wide FOV"
+    " setting (the default for DJI cameras in those), or --no-fisheye for a rectilinear one.",
+)
+@click.option(
     "--unknown-lens",
     is_flag=True,
     help="Fit the focal length too (a rectilinear lens of unknown focal length).",
@@ -241,6 +253,7 @@ def calibrate_cmd(
     profile: Path | None,
     focal: float | None,
     unknown_lens: bool,
+    fisheye: bool | None,
     dry_run: bool,
     **size,
 ) -> None:
@@ -285,10 +298,12 @@ def calibrate_cmd(
         new = merge_points(view.calibration.points, new)
     if not new:
         raise click.ClickException("no points: give them with --point NAME=X,Y")
-    if unknown_lens:
+    if unknown_lens and not fisheye:
         lens = lenses.unknown_lens(info.width, info.height)
     else:
-        lens = lenses.lens_for_video(video, info.width, info.height, profile=profile, focal=focal)
+        lens = lenses.lens_for_video(
+            video, info.width, info.height, profile=profile, focal=focal, fisheye=fisheye
+        )
     try:
         if dry_run:
             calibration = calibrate(new, lens, dims)

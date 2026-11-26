@@ -31,7 +31,7 @@ from openpitch.core.pitch.calibration import (
     PitchCalibration,
     calibrate,
 )
-from openpitch.core.pitch.lens import CylinderLens, PinholeLens
+from openpitch.core.pitch.lens import CylinderLens, FisheyeLens, PinholeLens
 from openpitch.core.pitch.model import PitchDims, outside_distance
 
 #: Positions further than this (meters) outside the pitch rectangle are flagged.
@@ -315,7 +315,7 @@ def to_reference(motion, frame: int, points: np.ndarray) -> np.ndarray:
 def save_calibration(
     video: str | os.PathLike[str],
     points: list[CalibrationPoint],
-    lens: PinholeLens | CylinderLens,
+    lens: PinholeLens | FisheyeLens | CylinderLens,
     dims: PitchDims | None = None,
     *,
     author: str | None = None,

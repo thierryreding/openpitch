@@ -63,6 +63,20 @@ covers `[i, i + 1)`).
 - `pinhole` with `source: fitted`: an unknown lens, rectilinear and centred, its focal
   length fitted with the pose (one more unknown, so 5 points at least).
 - `pinhole` with `source: given`: a focal length given by the user (`--focal`).
+- `fisheye`: a wide lens that is not rectilinear, such as an action camera's Wide or
+  Ultra Wide FOV. The distance from the centre grows with the angle off the axis:
+  `r = f * theta * (1 + k1 theta^2 + k2 theta^4)`, which is OpenCV's fisheye model
+  with two terms. A ray is `(sin theta * x / r, sin theta * y / r, cos theta)`.
+  - With `source: fitted`, `f`, `k1` and `k2` are fitted with the pose. `k2` is
+    fitted only from 8 points on, since fewer points let it follow the click errors.
+  - It is the default for a DJI recording in a FOV setting other than Standard, and
+    `--fisheye` asks for it. It approximates a rectilinear lens too (`tan theta` is
+    about k1 = 1/3).
+
+  On a real match half in Ultra Wide with stabilization on (3840x2880, 23 landmarks
+  over the whole pitch), a rectilinear lens of fitted focal length had an error of
+  95 px and 4.4 m RMS. The fitted fisheye had 7 px and 0.8 m (largest 1.8 m, at the
+  far end of the halfway line). It put the camera 4.7 m up, 115 degrees across.
 
 The lens is stored with the calibration, parameters included, so the positions of a
 video do not move when a profile is replaced; calibrating again picks the new one.
@@ -72,12 +86,13 @@ The calibration is the camera's pose: its position `C` (meters; z is the height 
 lens above the ground) and the rotation `R` from pitch to camera directions (a pitch
 point `X` is seen along `R (X - C)`). Given at least 4 points, not on one line:
 1. Search: positions on a grid around the points (25 x 25 across, at heights from 1.5 to
-   40 m; with an unknown lens also fields of view from 40 to 140 degrees). For each,
+   40 m; with an unknown lens also fields of view from 40 to 140 degrees, for an
+   unknown fisheye from 60 to 180 degrees with no distortion). For each,
    the best rotation follows in closed form (Kabsch: the clicked rays onto the
    directions from the position to the landmarks), and the misfit is scored. The grid
    is scored at once in NumPy, about 5000 positions per field of view.
 2. Refine the best 6 by Levenberg-Marquardt on all unknowns (rotation vector, position,
-   and the log of the focal length if it is fitted), minimizing the difference between
+   the log of the focal length if it is fitted, and a fisheye's k1 and k2), minimizing the difference between
    each clicked ray turned into the pitch frame and the unit direction to its landmark,
    times the lens's pixels per radian: about the error in pixels. Angles rather than
    meters on the ground, because a point near the horizon has a huge error in meters

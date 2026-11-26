@@ -366,6 +366,11 @@ Use points spread over the part of the pitch you see, near and far, left and rig
 points on one line are not enough. For a training on part of a pitch, that part's
 landmarks are enough.
 
+A camera in a wide FOV setting (Wide, Ultra Wide) bends straight lines, more towards
+the edges of the picture. Studio fits that bending too, from the same points. It needs
+about 8 points or more, spread right into the corners and along the edges of the
+picture. The pitch lines then follow the curved lines in the video.
+
 View > Pitch view (Shift+P) shows the pitch from above with the players (in their
 team's color once teams are assigned, see Teams below, with their track number) and the ball at the
 playhead; people outside the pitch are faint. The ball's position is approximate: it is
