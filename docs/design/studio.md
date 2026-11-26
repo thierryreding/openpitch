@@ -39,8 +39,10 @@ and the seam view.
   keys about the middle (1.5x), from fit up to 8 screen pixels per source pixel (a 10
   pixel ball 80 pixels wide), at least 4x for small videos. A corner of the picture
   shows the factor over fit ("4x").
-- **Pan.** Middle-drag or right-drag, and left-drag when no tool is on (labeling,
-  drawing or editing the area use left clicks). While editing the area, a right-click
+- **Pan.** Middle-drag or right-drag, and left-drag when no tool is on or while
+  labeling: there a left press labels on release, unless the pointer moved past the
+  drag distance first, which makes it a pan and labels nothing. Drawing or editing the
+  area use left drags. While editing the area, a right-click
   on a point still deletes it; right-drag elsewhere pans. Space is play/pause, so it
   does not pan.
 - The zoom and the source pixel in the middle stay across steps, seeks and playback,

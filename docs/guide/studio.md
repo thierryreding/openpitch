@@ -58,7 +58,7 @@ Clips are always exported from the original, at full quality.
 | V / Shift+V | virtual camera / overview of a panorama (see "Watch a panorama") |
 | mouse wheel over the picture | zoom the picture in and out around the pointer |
 | Ctrl+= / Ctrl+- / Ctrl+0 | zoom the picture in / out / fit it to the window |
-| middle- or right-drag on the picture | move the zoomed picture (also left-drag) |
+| middle- or right-drag on the picture | move the zoomed picture (also left-drag, even while labeling: only a click labels) |
 
 Zoomed in, the picture is sharp once you stop for a moment: Studio then shows that frame
 from the full-resolution video (while playing it is the softer preview). The zoom stays

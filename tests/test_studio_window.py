@@ -1026,6 +1026,30 @@ def test_label_the_ball_zoomed_in(app, window):
     view.grab()  # paints the label caption in the visible corner
 
 
+def test_drag_pans_while_labeling_zoomed_in(app, window):
+    from PySide6.QtCore import Qt
+
+    window.label_action.trigger()
+    _until(app, lambda: window.shown == 0)
+    view = window.view
+    view.grab()
+    view.zoom_by(4, view.to_widget(40, 30))
+    view.grab()
+    center = view.zoom.center
+    # A left-drag pans the picture and labels nothing.
+    _mouse(view, "press", 40, 30)
+    _mouse(view, "move", 39, 30)  # within the drag distance: still a click
+    _mouse(view, "move", 34, 27)
+    _mouse(view, "release", 34, 27)
+    assert view.zoom.center != center
+    assert window.labeler.ball(0) is None and window.current == 0
+    assert view.cursor().shape() == Qt.CursorShape.CrossCursor
+    # A click without moving still labels.
+    _mouse(view, "press", 41, 31)
+    _mouse(view, "release", 41, 31)
+    assert window.labeler.ball(0) is not None
+
+
 def test_edit_pitch_area_zoomed_in(app, window):
     from PySide6.QtCore import Qt
 

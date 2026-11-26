@@ -32,6 +32,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
@@ -192,6 +193,9 @@ class VideoView(QWidget):
         self.zoom = Zoom()
         self.detail: QImage | None = None
         self._zoom_pan: tuple[Qt.MouseButton, QPointF] | None = None
+        #: Labeling zoomed in: where the left button went down. Released there it labels
+        #: the ball, dragged away it pans.
+        self._label_press: QPointF | None = None
         self._cursor_before = None
         self._fit: QRectF | None = None
         self.setMouseTracking(True)
@@ -412,12 +416,15 @@ class VideoView(QWidget):
                 return False
         elif button != Qt.MouseButton.MiddleButton:
             return False
+        self._begin_zoom_pan(button, pos)
+        return True
+
+    def _begin_zoom_pan(self, button: Qt.MouseButton, pos: QPointF) -> None:
         self._zoom_pan = (button, pos)
         self._cursor_before = (
             self.cursor() if self.testAttribute(Qt.WidgetAttribute.WA_SetCursor) else None
         )
         self.setCursor(Qt.CursorShape.ClosedHandCursor)
-        return True
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
         if self.editing_area and event.button() == Qt.MouseButton.LeftButton:
@@ -433,6 +440,12 @@ class VideoView(QWidget):
         super().mouseDoubleClickEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if self._label_press is not None and event.button() == Qt.MouseButton.LeftButton:
+            point = self.to_source(self._label_press)
+            self._label_press = None
+            if point is not None:
+                self.labelClicked.emit(*point)
+            return
         if self._zoom_pan is not None and event.button() == self._zoom_pan[0]:
             self._zoom_pan = None
             if self._cursor_before is not None:
@@ -480,6 +493,9 @@ class VideoView(QWidget):
                 self.delete_hovered_point()
             return
         if self.labeling and event.button() == Qt.MouseButton.LeftButton:
+            if self.zooms and self.zoom.zoomed:
+                self._label_press = event.position()  # a click labels, a drag pans
+                return
             point = self.to_source(event.position())
             if point is not None:
                 self.labelClicked.emit(*point)
@@ -506,6 +522,14 @@ class VideoView(QWidget):
                 scale = image.width() / t.width()  # picture pixels per widget pixel
                 self.viewDragged.emit(delta.x() * scale, delta.y() * scale)
             return
+        if self._label_press is not None:
+            start = self._label_press
+            if (event.position() - start).manhattanLength() < QApplication.startDragDistance():
+                return
+            # Dragged: a pan from where the button went down, and no label.
+            self._label_press = None
+            if self.labeling:
+                self._begin_zoom_pan(Qt.MouseButton.LeftButton, start)
         if self._zoom_pan is not None:
             button, last = self._zoom_pan
             pos = event.position()
