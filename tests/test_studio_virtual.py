@@ -302,3 +302,56 @@ def test_camera_keyframes_on_a_clip(app, window):
     window.confirm_action.trigger()
     assert window.annotations.get(clip.id).camera_path.status == "confirmed"
     assert not window.timeline.clips[0].path_suggested
+
+
+def test_follow_the_action_job(app, window, tmp_path, monkeypatch):
+    """Analysis > Follow the action runs as a job and suggests a path on the clip at the
+    playhead, which the view then follows."""
+    from openpitch.core.schema.analysis import (
+        AnalysisVideo,
+        AnalysisWriter,
+        Detection,
+        Frame,
+        Header,
+    )
+    from openpitch.core.schema.annotations import Event
+
+    index = window.index
+    header = Header(
+        video=AnalysisVideo(
+            content_hash=window.annotations.header.video.content_hash,
+            width=LAYOUT.width,
+            height=LAYOUT.height,
+            time_base=str(index.time_base),
+            frame_count=len(index),
+        ),
+        params={"stage": "track", "ball": {}},
+    )
+    tracking = tmp_path / "tracks.analysis.jsonl"
+    with AnalysisWriter.open(tracking, header) as writer:
+        for i in range(len(index)):
+            yaw = np.radians(-30 + 3 * i)
+            x = (yaw - LAYOUT.theta0) * LAYOUT.focal
+            y = (np.tan(np.radians(10)) - LAYOUT.h0) * LAYOUT.focal
+            ball = Detection(track_id=1, cls="ball", conf=0.6, bbox=(x - 2, y - 2, x + 2, y + 2))
+            writer.write(Frame(frame=i, pts=index.pts_of(i), detections=[ball]))
+    monkeypatch.setattr(window, "_tracking_file", lambda: tracking)
+    errors = []
+    monkeypatch.setattr(
+        "openpitch.studio.window.QMessageBox.critical", lambda *a: errors.append(a[-1])
+    )
+    clip = window.annotations.put(Event(pts_start=index.pts_of(0), pts_end=index.pts_of(19)))
+    window.selected = clip.id  # the clip of the earlier test is in the same file
+    window._refresh_clips()
+    window.virtual_action.trigger()
+    _show(app, window, 15)
+    assert window.follow_action.isEnabled()
+    job = window.follow_action_job()
+    assert job is not None
+    _until(app, lambda: window.job is None, timeout=60)
+    assert not errors, errors[0]
+    path = window.annotations.get(clip.id).camera_path
+    assert path is not None and path.suggested
+    assert "suggested" in window.statusBar().currentMessage()
+    assert next(c for c in window.timeline.clips if c.id == clip.id).path_suggested
+    assert window.virtual.camera.yaw > -10  # following the ball to the right

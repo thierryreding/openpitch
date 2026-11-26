@@ -265,6 +265,12 @@ paths"; `camera_path` in [schema.md](schema.md)).
 - **Review.** A followed path is a suggestion (0005): Confirm suggestion (C) confirms
   the selected clips' suggested events and paths (all of them if none is selected); K
   or Shift+K on it confirms it too (an adjustment reviews a suggestion).
+- **Following.** Analysis > Follow the action in the clip (enabled for a panorama with
+  an annotations file) runs `openpitch.core.stitch.follow.follow_clips` as a job for
+  the selected clips, else the clip at the playhead, on the tracked analysis on screen,
+  else the video's newest tracked file. The job only computes; Studio puts the paths
+  into the annotations it holds (`apply_paths`: a reviewed or hand-made path stays),
+  then follows the new path at the playhead.
 
 ## Jobs
 Export, proxy generation, the second camera's audio sync, detection, tracking, camera

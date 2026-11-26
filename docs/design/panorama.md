@@ -233,8 +233,8 @@ through a virtual camera instead
 panorama stays the master for clipping and analysis.
 
 **Built: viewing** (`openpitch.core.stitch.view`, `openpitch view`, Studio's View >
-Virtual camera, [studio.md](studio.md)) and camera paths on clips (below). Following
-the action from tracking and rendering clips through the view are later steps.
+Virtual camera, [studio.md](studio.md)), camera paths on clips and following the action
+(below). Rendering clips through the view is a later step.
 - **Layout.** A view needs the panorama's layout (`PanoramaLayout`: `focal` px per
   radian, `theta0` and `h0` of the top-left corner), from `<panorama>.stitch.json`, else
   from the `stitch` step of the file's lineage, which holds the whole stitch file and
@@ -307,6 +307,38 @@ soften the edges.
 - **Editing** (`with_key`, `without_key`): a keyframe set within a tolerance (a frame)
   of an existing one replaces it at that keyframe's time; editing a followed path
   makes it `confirmed`, as adjusting any suggestion does (0005).
+
+### Following the action
+`openpitch.core.stitch.follow`, `openpitch follow`, Studio's Analysis > Follow the
+action in the clip. Settings are a `FollowSpec`, whose digest is the path's
+`generator.params`.
+- **Target** per analyzed frame of a tracked analysis, in yaw and pitch (degrees,
+  `panorama_to_angles`, the inverse of the view's centre ray): the chosen ball (a
+  candidate with a track id from the ball selection, score at least 0.1); else, for
+  2 s after the ball was last seen, the players within 15° of where it was (their
+  centre weighted by score); else all players, only the tracked ones when the tracking
+  had a pitch area (it leaves people outside it without an id). Ball candidates of an
+  analysis without a ball selection are ignored. Frames with nobody keep the last
+  target. Box centres are aimed at, players are `player`, `goalkeeper` and `person`
+  (not referees).
+- **Zoom** from the spread of those players: their yaw between the 10% and 90%
+  quantiles times 1.4, clamped to 50° to 90° (50° when only one player is there).
+- **Smoothing** on a 0.1 s grid: the targets binned to it, then a Gaussian-weighted
+  mean (sigma 0.5 s, so about 1 s of targets counts), which also bridges gaps. Binning
+  keeps a whole half linear in its length.
+- **Dead zone**: the camera stays still while the smoothed target is in the middle 30%
+  of half the view's width (and of half its height for the pitch), and otherwise moves
+  just enough to keep it at that edge; the fov moves only by more than 6°. A 0.15 s
+  Gaussian then rounds off the starts and stops.
+- **Keyframes** every 0.5 s from the clip's In to its last frame, each clamped to the
+  panorama for a 16:9 picture, stored as a suggested path (`Annotations.suggest_path`:
+  a confirmed or hand-made path is kept).
+- The job (`follow_clips`) returns the paths and the caller puts them in (`apply_paths`),
+  so Studio, which holds the annotations open, stays the only writer.
+
+Measured on synthetic tracks (22 players and a ball, development laptop): 90 µs per
+analyzed frame for the targets and 25 ms for the path of 10 minutes, so a whole half
+takes a few seconds besides reading its analysis file.
 
 ## Open
 - Whether audio sync works in a real match (wind, distance to the action, a whole half).

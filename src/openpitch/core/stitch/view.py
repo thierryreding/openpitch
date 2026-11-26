@@ -278,6 +278,21 @@ def view_to_panorama(
     return (theta - layout.theta0) * layout.focal * sx, (h - layout.h0) * layout.focal * sy
 
 
+def panorama_to_angles(
+    layout: PanoramaLayout,
+    x: np.ndarray,
+    y: np.ndarray,
+    size: tuple[int, int] | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """The (yaw, pitch) in degrees a view needs to look at continuous panorama positions
+    (x, y) in an image of ``size`` (default: the layout's): the centre of a rectilinear
+    view with that yaw and pitch sees them."""
+    sx, sy = _scale(layout, size)
+    theta = layout.theta0 + np.asarray(x, np.float64) / (layout.focal * sx)
+    h = layout.h0 + np.asarray(y, np.float64) / (layout.focal * sy)
+    return np.degrees(theta), -np.degrees(np.arctan(h))
+
+
 def panorama_to_view(
     layout: PanoramaLayout,
     view: View,

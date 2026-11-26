@@ -11,6 +11,7 @@ from openpitch.cli.clip import clip_cmd
 from openpitch.cli.compare import compare_cmd
 from openpitch.cli.detect import detect_cmd
 from openpitch.cli.evaluate import eval_cmd
+from openpitch.cli.follow import follow_cmd
 from openpitch.cli.footage import footage_cmd
 from openpitch.cli.join import join_cmd
 from openpitch.cli.motion import motion_cmd
@@ -50,3 +51,4 @@ main.add_command(footage_cmd)
 main.add_command(compare_cmd)
 main.add_command(join_cmd)
 main.add_command(view_cmd)
+main.add_command(follow_cmd)

@@ -97,3 +97,21 @@ inside it; the still's line says the view used. Studio shows the same views whil
 playing: View > Virtual camera ([studio.md](studio.md), "Watch a panorama").
 
 See [design/panorama.md](../design/panorama.md), "Virtual camera".
+
+## Let the camera follow the action in clips of a panorama
+```sh
+uv run openpitch follow pano.mp4 --all                 # every clip (not playing time)
+uv run openpitch follow pano.mp4 --clip "Goal" --clip 3
+```
+Gives clips of a panorama a camera path that follows the ball, from the panorama's
+tracking (`openpitch detect` then `openpitch track`; `--analysis` picks another tracked
+file). Where the ball is lost, the camera follows the players near where it was last
+seen, and after 2 s all players on the pitch. It zooms from 50 to 90 degrees with how
+spread out those players are, and only moves when the action leaves the middle of the
+picture, so it does not wobble. `--clip` takes a clip's title, its number in time order
+or the start of its id. `--dead-zone` (default 0.3 of half the picture) and `--smooth`
+(default 1 s) change how calm the camera is.
+
+The paths are saved in the panorama's annotations file as suggestions: review them in
+Studio ([studio.md](studio.md), "Camera paths on clips"). Running it again replaces only
+paths nobody reviewed; a confirmed or hand-made path stays.

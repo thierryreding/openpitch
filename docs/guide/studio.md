@@ -204,11 +204,18 @@ stops following until you move the playhead, press Play or set a keyframe, so yo
 look around and then press K. K on a keyframe (within a frame) moves it; Shift+K
 deletes the keyframe at the playhead.
 
-A path made automatically (following the action, later) is a suggestion: hollow triangles,
-"suggested" in the clip list. Clips > Confirm suggestion (C) keeps it; setting or
-deleting a keyframe confirms it too. A path made for an earlier stitch of the
-panorama (stitched again with other settings) is marked "made for another stitch" and
-may look elsewhere than intended; it still plays.
+To let Studio make the path: select the clips (or move the playhead into one) and choose
+Analysis > Follow the action in the clip. It needs the panorama's tracking (Detect
+players, then Track players). The camera follows the ball, else the players near where
+it was last seen, else all players, zooms with how spread out they are, and only moves
+when the action leaves the middle of the picture. The same is `openpitch follow`
+([commands.md](commands.md)).
+
+Such a path is a suggestion: hollow triangles, "suggested" in the clip list. Clips >
+Confirm suggestion (C) keeps it; setting or deleting a keyframe confirms it too.
+Following again replaces only a path that is still a suggestion. A path made for an
+earlier stitch of the panorama (stitched again with other settings) is marked "made for
+another stitch" and may look elsewhere than intended; it still plays.
 
 Studio offers it for a panorama with its `.stitch.json` next to it, and for clips and
 recodes of one. It needs OpenCV (`uv sync --extra cv`). `openpitch view` writes the same

@@ -825,6 +825,14 @@ class MainWindow(QMainWindow):
             "Find the referee's whistles in the audio of this match's recordings and suggest"
             " the playing time, to confirm or adjust"
         )
+        self.follow_action = self._action(
+            analysis, "&Follow the action in the clip", None, self.follow_action_job
+        )
+        self.follow_action.setToolTip(
+            "A panorama's virtual camera follows the ball (else the players near it) through"
+            " the selected clips, or the clip at the playhead, from the tracking: a"
+            " suggested camera path to review"
+        )
         analysis.addSeparator()
         self.area_action = self._action(analysis, "Draw &pitch area", None, self.start_area)
         self.area_action.setToolTip(
@@ -970,6 +978,9 @@ class MainWindow(QMainWindow):
         self.track_action.setEnabled(has_video and not busy and self._detections_file() is not None)
         self.motion_action.setEnabled(has_video and not busy and not self.motion_reason)
         self.whistles_action.setEnabled(has_video and not busy and self.annotations is not None)
+        self.follow_action.setEnabled(
+            has_video and not busy and self.annotations is not None and self.virtual is not None
+        )
         drawing = self.drawing_area
         labeling = self.labeler is not None
         self.label_action.setEnabled(has_video and not drawing)
@@ -2336,6 +2347,74 @@ class MainWindow(QMainWindow):
             motion=self.motion_path,
         )
         return self._run_job(job, label, "Tracking", done)
+
+    def _tracking_file(self) -> Path | None:
+        """The tracked analysis to follow: the one on screen if it is tracked, else the
+        newest tracked file of the video."""
+        if self.video is None or self.annotations is None:
+            return None
+        overlay = self.overlay
+        if (
+            overlay is not None
+            and self.overlay_path is not None
+            and overlay.analysis.header.params.get("stage") == "track"
+        ):
+            return self.overlay_path
+        from openpitch.core.stitch.follow import find_tracking
+
+        return find_tracking(self.video.path, self.annotations.header.video.content_hash)
+
+    def follow_action_job(self) -> Job | None:
+        """Suggest camera paths that follow the action for the selected clips (else the
+        clip at the playhead), as a job; they are put into the annotations Studio holds."""
+        if self.video is None or self.job is not None or self.annotations is None:
+            return None
+        if self.virtual is None:
+            self.statusBar().showMessage("Following the action needs a panorama")
+            return None
+        from openpitch.core.stitch.follow import ClipSpan, apply_paths, follow_clips
+
+        ids = self.clip_list.selected_ids()
+        events = [e for e in (self.annotations.get(i) for i in ids) if e is not None]
+        events = [e for e in events if e.is_span]
+        if not events:
+            here = self._clip_at(self.current)
+            events = [here] if here is not None else []
+        if not events:
+            self.statusBar().showMessage("Select a clip to follow, or move the playhead into one")
+            return None
+        tracking = self._tracking_file()
+        if tracking is None:
+            self.statusBar().showMessage(
+                "Following the action needs tracking: Analysis > Detect players, then Track"
+            )
+            return None
+        spans = [ClipSpan(id=e.id, pts_start=e.pts_start, pts_end=e.pts_end) for e in events]
+        path = self.video.path
+
+        def done(result) -> None:
+            if self.video is None or self.video.path != path or self.annotations is None:
+                return
+            try:
+                applied = apply_paths(self.annotations, result.paths)
+            except OSError as exc:
+                QMessageBox.critical(self, "Could not save the camera paths", str(exc))
+                return
+            self._refresh_clips()
+            self._path_paused = False
+            self._follow_path(self.shown if self.shown is not None else self.current)
+            if self._raw_image is not None:
+                self._show_image(self._raw_image)
+                self._update_overlay()
+            kept = f", {applied.kept} kept (reviewed or made by hand)" if applied.kept else ""
+            nobody = len(spans) - len(result.paths)
+            none = f", {nobody} with nobody to follow" if nobody else ""
+            self.statusBar().showMessage(
+                f"Camera path suggested for {applied.applied} clips{kept}{none}; C confirms"
+            )
+
+        job = Job(follow_clips, path, tracking, spans, layout=self.virtual.layout)
+        return self._run_job(job, f"Following the action in {len(spans)} clip(s)…", "Follow", done)
 
     # -- virtual camera ---------------------------------------------------------------
 
