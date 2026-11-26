@@ -379,6 +379,20 @@ def _joined(videos: list[Path]) -> dict[Path, Path]:
 PART_CLEANABLE = {"analysis", "motion", "whistles", "frame-index", "proxy"}
 
 
+def video_status(video: str | os.PathLike[str], content_hash: str) -> DataStatus:
+    """The files of one video whose fingerprint is known (for Studio: no scan of the
+    folder, no fingerprinting, no joined files)."""
+    from openpitch.core.cache import cache_dir
+    from openpitch.core.datadir import data_dir
+
+    video = Path(video)
+    data, cache = data_dir(), cache_dir()
+    entries = [e for e in _scan_data(data) + _scan_cache(cache) if e.stem == stem(content_hash)]
+    v = VideoData(video=str(video), content_hash=content_hash, writable=_writable(video.parent))
+    v.files = _video_files(video, content_hash, entries, v.writable)
+    return DataStatus(data_dir=str(data), cache_dir=str(cache), videos=[v])
+
+
 def status(paths, progress=None) -> DataStatus:
     """The files of the videos among ``paths`` (files or folders, recursively)."""
     from openpitch.core.cache import cache_dir

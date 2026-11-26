@@ -101,6 +101,8 @@ See [design/panorama.md](../design/panorama.md), "Virtual camera".
 ## Tidy up the files of a video
 ```sh
 uv run openpitch data status "path/to/session"                  # what there is; writes nothing
+uv run openpitch data move-back "path/to/session"               # data directory -> next to the videos
+uv run openpitch data clean "path/to/session"                   # delete what is no longer needed
 uv run openpitch data compact "path/game.mp4"                    # its annotations and labels
 uv run openpitch data compact "path/game.mp4.annotations.jsonl"  # one file
 ```
@@ -110,6 +112,17 @@ in the data directory or differ from it, how many lines of the annotations and l
 are history, and what can be cleaned (for example the analyses of the parts of a joined
 file). Files in the data directory whose video is not in the folder are listed as
 "video not found here": the video may be on another disk, so they are never cleaned.
+
+When a video's folder could not be written (a camera card, a disk mounted read-only),
+its clips and labels went to the data directory, and they stay there after the folder
+can be written. `data move-back` moves them next to their videos, where they travel
+with the footage; a file already there is replaced only if it is an older version of
+the one moved (`--force` replaces it anyway and keeps it as `.bak`). `--dry-run` lists
+what it would move.
+
+`data clean` deletes machine output that can be made again and is no longer needed,
+such as the analyses and caches of the parts of a joined recording. It lists the files
+with their sizes and asks first. It never deletes clips, labels or videos.
 
 Annotations and labels files keep every change: each move of a clip, each pitch area,
 each suggestion a later run replaced. `data compact` rewrites them to what they say now

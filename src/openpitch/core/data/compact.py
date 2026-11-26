@@ -189,7 +189,8 @@ def backup_path(path: Path) -> Path:
     return bak
 
 
-def _fsync_dir(folder: Path) -> None:
+def fsync_dir(folder: Path) -> None:
+    """Make a rename in ``folder`` durable (POSIX; elsewhere a no-op)."""
     if os.name != "posix":
         return
     fd = os.open(folder, os.O_RDONLY)
@@ -232,7 +233,7 @@ def compact(path: str | os.PathLike[str], *, backup: bool = True) -> Result:
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
-    _fsync_dir(path.parent)
+    fsync_dir(path.parent)
     return Result(path, p.kind, p.lines, len(p.keep), kept)
 
 

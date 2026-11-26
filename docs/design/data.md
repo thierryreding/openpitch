@@ -50,6 +50,29 @@ It writes nothing. Per file:
   found here", never as orphans: the video may be on a disk that is not mounted. Cache
   entries of other videos are only counted.
 
+## Moving back
+`openpitch data move-back PATHS` (`openpitch.core.data.tidy.move_back`) moves the data
+directory files of the videos among PATHS next to them where the folder can be written:
+`<scheme>-<digest><rest>` becomes `<video file name><rest>`. Each file is copied to
+`.<name>.partial` next to the video, synced, compared with the data directory copy, put
+in place with `os.replace`, and only then is the data directory copy deleted. If that
+copy changed meanwhile (Studio appended to it), it is kept: it still wins, so nothing is
+lost, and moving again finishes the job. It acts by default and prints what it did;
+`--dry-run` only lists.
+
+A file already next to the video must be a prefix of the one moved (an older version of
+it: the copy in the data directory started as a copy of it, 0011), and writable; else
+that file is refused with the reason, unless `--force`, which keeps the file next to the
+video as `<name>.bak`. A motion file is not moved when one is next to the video (that
+one wins: the data copy is cleanable), nor an analysis identical to the one of its name.
+
+## Cleaning
+`openpitch data clean PATHS` deletes what `data status` marks "can be cleaned", after
+listing it with sizes and asking (`--yes`: no question). It never deletes annotations,
+labels, backups, leftovers of interrupted writes, videos, files of videos not among
+PATHS, or anything it cannot classify: `tidy.clean` refuses such a file even when told
+to delete it.
+
 ## Compacting
 `openpitch data compact FILE|VIDEO` rewrites an annotations or labels file to its
 current state; nothing does it automatically. It keeps, byte for byte:

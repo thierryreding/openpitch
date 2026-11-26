@@ -169,3 +169,75 @@ def status_cmd(paths: tuple[Path, ...], as_json: bool) -> None:
     count, size = result.other_cache
     if count:
         click.echo(f"cache entries of videos not found here: {count}, {_size(size)}")
+
+
+@data_cmd.command("move-back")
+@_paths_argument()
+@click.option("-n", "--dry-run", is_flag=True, help="List what would be moved, move nothing.")
+@click.option(
+    "--force",
+    is_flag=True,
+    help="Also move files whose copy next to the video differs; that one is kept as .bak.",
+)
+def move_back_cmd(paths: tuple[Path, ...], dry_run: bool, force: bool) -> None:
+    """Move the files of the videos in PATHS from the data directory next to them.
+
+    Files go to the data directory when a video's folder cannot be written, and keep
+    being used from there after it can. This moves them next to their videos where the
+    folder can be written now: each is written there, read back and compared, and only
+    then deleted from the data directory. A file already next to the video must be an
+    older version of the one moved (a prefix of it); otherwise it is left alone and
+    named, unless --force, which keeps the file next to the video as .bak.
+    """
+    from openpitch.core.data.status import status
+    from openpitch.core.data.tidy import move_back
+
+    results = move_back(status(paths), force=force, dry_run=dry_run)
+    if not results:
+        click.echo("nothing in the data directory for these videos")
+    refused = False
+    for m in results:
+        line = f"{m.action}: {m.source} -> {m.target} ({_size(m.size)})"
+        if m.backup:
+            line += f", kept the old file as {Path(m.backup).name}"
+        if m.reason:
+            line += f": {m.reason}"
+        click.echo(line)
+        refused |= m.action == "refused"
+    if refused:
+        raise SystemExit(1)
+
+
+@data_cmd.command("clean")
+@_paths_argument()
+@click.option("-y", "--yes", is_flag=True, help="Do not ask before deleting.")
+def clean_cmd(paths: tuple[Path, ...], yes: bool) -> None:
+    """Delete machine output of the videos in PATHS that is no longer needed.
+
+    What `data status` marks "can be cleaned": the analyses, motion, whistles and
+    caches of the parts of a joined file in PATHS, copies OpenPitch does not read, and
+    frame indexes of older versions. They can all be made again. Lists them with
+    sizes and asks first. Annotations, labels, backups and the videos themselves are
+    never deleted, nor anything of a video that is not in PATHS.
+    """
+    from openpitch.core.data.status import status
+    from openpitch.core.data.tidy import clean
+
+    result = status(paths)
+    files = result.cleanable()
+    if not files:
+        click.echo("nothing to clean")
+        return
+    for line in _table([[_size(f.size), f.kind, f.path, "; ".join(f.notes)] for f in files]):
+        click.echo(line)
+    total = _size(sum(f.size for f in files))
+    if not yes:
+        click.confirm(f"Delete these {len(files)} files ({total})?", abort=True)
+    results = clean(files)
+    for f, error in results:
+        if error:
+            click.echo(f"{f.path}: {error}", err=True)
+    deleted = [f for f, error in results if error is None]
+    click.echo(f"deleted {len(deleted)} files, {_size(sum(f.size for f in deleted))}")
+    if len(deleted) < len(results):
+        raise SystemExit(1)
