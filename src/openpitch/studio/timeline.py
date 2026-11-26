@@ -66,6 +66,29 @@ def format_time(seconds: float, millis: bool = True) -> str:
     return sign + (f"{text}.{ms:03d}" if millis else text)
 
 
+def parse_position(text: str) -> tuple[str, float] | None:
+    """A time or frame typed by a person: ``("time", seconds)`` for ``1:02:03.5``,
+    ``10:00.90`` or ``95.5``; ``("frame", n)`` for ``f36018`` or ``#36018``; None if it
+    is neither."""
+    text = text.strip().replace(",", ".")
+    if text[:1].lower() in ("f", "#"):
+        digits = text[1:].strip()
+        return ("frame", float(int(digits))) if digits.isdigit() else None
+    parts = text.split(":")
+    if not 1 <= len(parts) <= 3:
+        return None
+    try:
+        values = [float(v) for v in parts]
+    except ValueError:
+        return None
+    if any(v < 0 for v in values) or any(v >= 60 for v in values[1:]):
+        return None
+    seconds = 0.0
+    for v in values:
+        seconds = seconds * 60 + v
+    return ("time", seconds)
+
+
 def tick_step(span: float, width: float, min_px: float = 70.0) -> float:
     """The smallest step in ``_STEPS`` that keeps labels ``min_px`` apart."""
     for step in _STEPS:

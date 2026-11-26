@@ -78,7 +78,13 @@ from openpitch.studio.overlay import AnalysisLoader, Overlay
 from openpitch.studio.pitchcal import PitchTools
 from openpitch.studio.recent import Recent
 from openpitch.studio.second import SecondCamera, camera_name, describe_sync
-from openpitch.studio.timeline import ClipMark, Timeline, WhistleMark, format_time
+from openpitch.studio.timeline import (
+    ClipMark,
+    Timeline,
+    WhistleMark,
+    format_time,
+    parse_position,
+)
 from openpitch.studio.virtual import VirtualCamera
 from openpitch.studio.watch import DiskWatch
 from openpitch.studio.zoom import KEY_STEP, WHEEL_STEP, Zoom
@@ -1054,6 +1060,7 @@ class MainWindow(PitchTools, QMainWindow):
         self._action(play, "Back 10 s", "Ctrl+Left", lambda: self.skip(-10.0))
         self._action(play, "Start", "Home", lambda: self.seek(0))
         self._action(play, "End", "End", lambda: self.seek(self._frames() - 1))
+        self._action(play, "&Go to time…", "Ctrl+G", self.go_to_dialog)
         play.addSeparator()
         self._action(play, "Next whistle", "W", lambda: self.jump_whistle(1))
         self._action(play, "Previous whistle", "Shift+W", lambda: self.jump_whistle(-1))
@@ -1877,6 +1884,31 @@ class MainWindow(PitchTools, QMainWindow):
 
     def _frames(self) -> int:
         return len(self.index) if self.index is not None else 0
+
+    def go_to_dialog(self) -> None:
+        """Ask for a time (as the timeline shows it) or a frame (f36018) and go there."""
+        if self.video is None:
+            return
+        text, ok = QInputDialog.getText(
+            self,
+            "Go to time",
+            "Time (10:00.90, 1:02:03) or frame (f36018):",
+            text=format_time(self.timeline.time_of(self.current)),
+        )
+        if ok and not self.go_to(text):
+            self.statusBar().showMessage(f"Not a time or a frame: {text}", 5000)
+
+    def go_to(self, text: str) -> bool:
+        """Go to a time or frame typed as ``parse_position`` reads it."""
+        position = parse_position(text)
+        if position is None or self.video is None:
+            return False
+        kind, value = position
+        if kind == "frame":
+            self.seek(min(int(value), self._frames() - 1))
+        else:
+            self.seek(self.timeline.frame_at_time(value))  # seconds from the first frame
+        return True
 
     def seek(self, frame: int, mode: str = "exact") -> None:
         if self.index is None:
