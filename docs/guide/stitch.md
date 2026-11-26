@@ -75,3 +75,8 @@ shorter piece, e.g. to check a minute first.
   frame apart), so a fast kick can tear slightly across the seam.
 - A camera split into several files (every 16 GiB) is stitched one file pair at a time
   for now.
+
+## Watch it
+The whole panorama bends the near touchline into a V. Look at it through a virtual
+camera instead: `openpitch view` writes stills of a normal view or of the whole width
+([commands.md](commands.md), "Look at a panorama through a virtual camera").

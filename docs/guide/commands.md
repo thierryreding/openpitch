@@ -76,3 +76,24 @@ still spot is often a leaf or a light taken for a resting ball. "had a candidate
 there" means both runs detected the thing and only chose differently.
 
 See [design/pipeline.md](../design/pipeline.md), "Comparing two analyses".
+
+## Look at a panorama through a virtual camera
+```sh
+uv run openpitch view pano.mp4 --at 12:30 -o view.jpg                  # straight ahead
+uv run openpitch view pano.mp4 --at 12:30 --yaw -50 --yaw 0 --yaw 50 --pitch -8 -o view.jpg
+uv run openpitch view pano.mp4 --at 12:30 --panini -o overview.jpg     # the whole width
+```
+A panorama watched whole bends the near touchline into a V. `openpitch view` writes a
+still of it as a normal camera would show it: `--yaw` degrees to the right of straight
+ahead (negative: left; 0 is halfway between the two cameras), `--pitch` degrees up
+(about −8 frames the pitch from a mast), `--fov` the width of the view in degrees
+(default 80), `--size` the picture size (default 1920x1080). Several `--yaw` write one
+still each, named `view_yaw-50.jpg` and so on. `--panini` shows the whole width at
+once in a projection that keeps the touchlines and people natural.
+
+It works on the stitched video, on clips and recodes of it, and on a stitch still
+(`.jpg` with its `.stitch.json`). A view that would leave the panorama is turned back
+inside it; the still's line says the view used. Studio shows the same views while
+playing: View > Virtual camera ([studio.md](studio.md)).
+
+See [design/panorama.md](../design/panorama.md), "Virtual camera".
