@@ -50,6 +50,7 @@ Clips are always exported from the original, at full quality.
 | Shift+Left / Shift+Right | previous / next keyframe |
 | Ctrl+Left / Ctrl+Right | 10 s back / forward |
 | Home / End | start / end of the video |
+| Ctrl+G | go to a time (10:00.90, as the timeline shows it, or as `openpitch eval --frames` lists it) or a frame (f36018) |
 | W / Shift+W | next / previous referee whistle (once whistles were found) |
 | click or drag in the timeline | go there |
 | mouse wheel over the timeline | zoom in and out around the pointer |

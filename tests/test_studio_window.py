@@ -1155,3 +1155,26 @@ def test_an_interpolated_ball_is_a_dashed_ring(app):
 
     assert yellow_share(100, 100) > 0.95  # solid
     assert 0.4 < yellow_share(300, 100) < 0.9  # dashed
+
+
+def test_parse_position():
+    from openpitch.studio.timeline import parse_position
+
+    assert parse_position("10:00.90") == ("time", 600.9)
+    assert parse_position(" 1:02:03,5 ") == ("time", 3723.5)
+    assert parse_position("95.5") == ("time", 95.5)
+    assert parse_position("f36018") == ("frame", 36018)
+    assert parse_position("#12") == ("frame", 12)
+    for bad in ("", "abc", "1:75", "f", "f1.5", "-3", "1:2:3:4"):
+        assert parse_position(bad) is None, bad
+
+
+def test_go_to_time_or_frame(app, window):
+    fps = len(window.timeline._times) / window.timeline.duration
+    assert window.go_to("0:01.5")
+    _until(app, lambda: window.shown == window.current)
+    assert abs(window.current - round(1.5 * fps)) <= 1
+    assert window.go_to("f42")
+    _until(app, lambda: window.shown == 42)
+    assert window.go_to("f100000") and window.current == 89  # clamped to the last frame
+    assert not window.go_to("soon")
