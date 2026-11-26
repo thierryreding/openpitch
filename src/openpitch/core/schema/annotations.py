@@ -338,12 +338,13 @@ def clips(annotations: Annotations) -> list[Event]:
 
 def find_clip(events: list[Event], name: str) -> Event | None:
     """A clip of ``events`` by its title, its number in that order (1, 2, ...) or the
-    start of its id (when only one id starts so)."""
+    start of its id (when only one id starts so). A number is always a clip number, also
+    when it is out of range, so that "2" never matches an id that starts with 2."""
     for event in events:
         if event.title == name:
             return event
-    if name.isdigit() and 1 <= int(name) <= len(events):
-        return events[int(name) - 1]
+    if name.isdigit():
+        return events[int(name) - 1] if 1 <= int(name) <= len(events) else None
     hits = [e for e in events if e.id.startswith(name)]
     return hits[0] if len(hits) == 1 else None
 
