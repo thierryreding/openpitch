@@ -921,3 +921,168 @@ def test_recent_videos_and_the_open_dialogs_folder(app, window, tmp_path):
     assert Recent().files == []
     again.path.write_text("{not json")
     assert Recent().files == []  # a damaged history is an empty one
+
+
+def _wheel(view, pos, notches=1):
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+
+    event = QWheelEvent(
+        QPointF(pos),
+        QPointF(pos),
+        QPoint(0, 0),
+        QPoint(0, 120 * notches),
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.NoScrollPhase,
+        False,
+    )
+    view.wheelEvent(event)
+
+
+def test_zoom_and_pan_the_picture(app, window):
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtTest import QTest
+
+    view = window.view
+    view.grab()
+    pos = view.to_widget(20, 15)
+    _wheel(view, pos, 3)  # zooms about the pointer
+    assert view.zoom.zoomed
+    x, y = view.to_source(pos)
+    assert abs(x - 20) < 1e-6 and abs(y - 15) < 1e-6
+    # The keys: Ctrl+= in, Ctrl+- out, Ctrl+0 fits.
+    factor = view.zoom.factor
+    QTest.keyClick(window, Qt.Key.Key_Equal, Qt.KeyboardModifier.ControlModifier)
+    assert view.zoom.factor > factor
+    QTest.keyClick(window, Qt.Key.Key_Minus, Qt.KeyboardModifier.ControlModifier)
+    assert abs(view.zoom.factor - factor) < 1e-6
+
+    # Middle-drag pans: the picture follows the pointer.
+    before = view.to_source(pos)
+    _mouse(view, "press", *before, Qt.MouseButton.MiddleButton)
+    _mouse(view, "move", before[0] - 2, before[1] - 1, Qt.MouseButton.MiddleButton)
+    _mouse(view, "release", before[0] - 2, before[1] - 1, Qt.MouseButton.MiddleButton)
+    after = view.to_source(pos)
+    assert abs(after[0] - (before[0] + 2)) < 1e-6 and abs(after[1] - (before[1] + 1)) < 1e-6
+    view.grab()  # paints the zoomed picture and the indicator
+
+    # Kept across steps and seeks.
+    center = view.zoom.center
+    window.step(1)
+    _until(app, lambda: window.shown == 1)
+    window.seek(60)
+    _until(app, lambda: window.shown == 60)
+    view.grab()
+    assert view.zoom.factor == factor and view.zoom.center == center
+    QTest.keyClick(window, Qt.Key.Key_0, Qt.KeyboardModifier.ControlModifier)
+    assert not view.zoom.zoomed and view._target == view._fit
+
+    # Opening a video fits it again.
+    view.zoom_by(4)
+    window.open(window.video.path)
+    _until(app, lambda: window.video is not None and window.view.image is not None)
+    assert not view.zoom.zoomed
+    # The plain wheel is unchanged in the second camera's view.
+    assert not window.second_view.zoomable
+    assert view.to_source(QPointF(-5, -5)) is None
+
+
+def test_label_the_ball_zoomed_in(app, window):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    window.label_action.trigger()
+    _until(app, lambda: window.shown == 0)
+    view = window.view
+    view.grab()
+    view.zoom_by(4, view.to_widget(40, 30))
+    view.pan_by(30, 20)
+    view.grab()
+    pos = view.to_widget(37.5, 26.5)
+    QTest.mouseClick(view, Qt.MouseButton.LeftButton, pos=pos.toPoint())
+    app.processEvents()
+    label = window.labeler.ball(0)
+    x1, y1, x2, y2 = label.bbox
+    # The click lands on the source pixel under it (to the screen pixel: 1/4 pixel).
+    assert abs((x1 + x2) / 2 - 37.5) < 0.3 and abs((y1 + y2) / 2 - 26.5) < 0.3
+    # The view is centred on the ball as labeling moves on; N keeps it where it is.
+    cx, cy = view.zoom.center
+    assert abs(cx - (x1 + x2) / 2) < 1e-6 and abs(cy - (y1 + y2) / 2) < 1e-6
+    step = window.labeler.step
+    assert window.current == step and view.zoom.factor == 4
+    view.pan_by(-8, 0)
+    center = view.zoom.center
+    QTest.keyClick(window, Qt.Key.Key_N)
+    assert window.current == 2 * step and view.zoom.center == center
+    view.grab()  # paints the label caption in the visible corner
+
+
+def test_edit_pitch_area_zoomed_in(app, window):
+    from PySide6.QtCore import Qt
+
+    window._save_area([(10, 10), (40, 10), (40, 30), (10, 30)])
+    window.edit_area_action.trigger()
+    view = window.view
+    view.grab()
+    view.zoom_by(3, view.to_widget(12, 12))
+    view.grab()
+    _mouse(view, "move", 10, 10)
+    assert view.hover_point == 0
+    _mouse(view, "press", 10, 10)
+    _mouse(view, "move", 13, 11.5)
+    view.grab()  # paints the drag
+    _mouse(view, "release", 13, 11.5)
+    x, y = view.area[0]
+    assert abs(x - 13) < 0.2 and abs(y - 11.5) < 0.2
+    # Right-drag off the points pans; a right-click on a point still deletes it.
+    center = view.zoom.center
+    _mouse(view, "press", 16, 16, Qt.MouseButton.RightButton)
+    _mouse(view, "move", 17, 16, Qt.MouseButton.RightButton)
+    _mouse(view, "release", 17, 16, Qt.MouseButton.RightButton)
+    assert view.zoom.center != center and len(view.area) == 4
+    _mouse(view, "press", *view.area[0], Qt.MouseButton.RightButton)
+    assert len(view.area) == 3
+
+
+def test_zoomed_in_shows_the_full_resolution_frame(app, videos, tmp_path):
+    import numpy as np
+
+    from openpitch.studio.window import MainWindow
+
+    src = tmp_path / "game.mp4"
+    src.write_bytes(videos["regular"].read_bytes())
+    w = MainWindow(hwaccel=None)
+    w.server.box = (32, 24)  # a preview smaller than the 64x48 video
+    w.show()
+    try:
+        w.open(src)
+        _until(app, lambda: w.video is not None and w.view.image is not None)
+        view = w.view
+        w.seek(40)
+        _until(app, lambda: w.shown == 40)
+        view.grab()
+        assert view.image.width() == 32 and not view.wants_detail()
+        image, part = view.paint_source()
+        assert image is view.image and part.width() == 32
+        view.zoom_by(4, view.to_widget(20, 20))
+        assert view.wants_detail()
+        _until(app, lambda: view.detail is not None)
+        image, part = view.paint_source()
+        assert image is view.detail and image.width() == 64
+        # Only the visible quarter of the picture is drawn, in full-resolution pixels.
+        assert abs(part.width() - 16) < 1e-6 and abs(part.height() - 12) < 1e-6
+        x, y = view.to_source(view._visible.topLeft())
+        assert abs(part.left() - x) < 1e-6 and abs(part.top() - y) < 1e-6
+        rgb = image.convertToFormat(image.Format.Format_RGB888)
+        rows = np.frombuffer(rgb.constBits(), np.uint8).reshape(48, rgb.bytesPerLine())
+        assert frame_id(rows[:, : 64 * 3].reshape(48, 64, 3)) == 40
+
+        # Another frame: the preview until its own full-resolution frame arrives.
+        w.step(1)
+        assert view.detail is None and view.paint_source()[0] is view.image
+        _until(app, lambda: view.detail is not None and w._detail_for == 41)
+        view.zoom_fit()
+        assert view.paint_source()[0] is view.image
+    finally:
+        w.close()

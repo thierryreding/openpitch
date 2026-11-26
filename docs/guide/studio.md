@@ -56,6 +56,13 @@ Clips are always exported from the original, at full quality.
 | Shift+wheel | scroll the timeline sideways |
 | + / - / 0 | zoom in / out / whole video |
 | V / Shift+V | virtual camera / overview of a panorama (see "Watch a panorama") |
+| mouse wheel over the picture | zoom the picture in and out around the pointer |
+| Ctrl+= / Ctrl+- / Ctrl+0 | zoom the picture in / out / fit it to the window |
+| middle- or right-drag on the picture | move the zoomed picture (also left-drag) |
+
+Zoomed in, the picture is sharp once you stop for a moment: Studio then shows that frame
+from the full-resolution video (while playing it is the softer preview). The zoom stays
+while you step and play, and the corner of the picture shows how far you zoomed in.
 
 When the decoder cannot keep up, playback slows down instead of skipping, and the
 frame label says when the picture shows the proxy.
@@ -327,6 +334,10 @@ uv run openpitch track game.mp4.analysis.jsonl
 ### Label the ball
 Labels are the ground truth that tell how well detection and ball selection work on
 your footage (and, later, what a model trains on). Analysis > Label the ball (**B**):
+- **Zoom in on the far side first** when the ball is small (mouse wheel over it, or
+  Ctrl+=), then click: a far ball is only a few pixels of the whole picture. While you
+  label, the view follows the ball you clicked; drag with the middle or right mouse
+  button to look elsewhere, Ctrl+0 shows the whole picture again.
 - **Click the ball.** Studio saves it and moves on half a second. A click near one of
   the detector's ball boxes takes that box exactly.
 - **N** if there is no ball in the picture (out of play, hidden).
