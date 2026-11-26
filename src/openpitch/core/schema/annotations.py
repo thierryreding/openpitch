@@ -377,6 +377,7 @@ class Annotations:
 
     def put(self, event: Event) -> Event:
         """Add an event, or supersede the one with the same ``id``."""
+        self.refresh()
         self._append(event)
         self._events.pop(event.id, None)  # an edit moves to the end, like on reload
         self._events[event.id] = event
@@ -385,6 +386,7 @@ class Annotations:
     def delete(
         self, event_id: str, author: str | None = None, reason: Literal["replaced"] | None = None
     ) -> None:
+        self.refresh()
         if event_id not in self._events:
             raise KeyError(event_id)
         self._append(Delete(id=event_id, author=author, reason=reason))
@@ -394,6 +396,7 @@ class Annotations:
 
     def confirm(self, event_id: str, author: str | None = None) -> Event:
         """Mark a suggestion as reviewed and right."""
+        self.refresh()
         event = self._events[event_id]
         if not event.suggested:
             return event
@@ -408,6 +411,7 @@ class Annotations:
         ``tolerance`` pts). Suggestions need ``auto_id`` ids, so a run repeated gives
         the same ids and changes nothing.
         """
+        self.refresh()
         result = SeedResult()
         for event in suggestions:
             if not (event.suggested and event.generator and event.generator.stage == stage):
@@ -454,12 +458,37 @@ class Annotations:
 
     def put_view(self, view: View) -> View:
         """Add a view, or supersede the one with the same ``id``."""
+        self.refresh()
         self._append(view)
         self._views[view.id] = view
         return view
 
     def _append(self, record: Event | View | Delete) -> None:
         self._log.append(dump_record(record))
+
+    # -- changes on disk (docs/decisions/0018) ----------------------------------------
+
+    def changed_on_disk(self) -> bool:
+        """Whether someone else changed the file since it was loaded or we last wrote."""
+        return self._log.changed()
+
+    def reload(self) -> None:
+        """Read the file again, in place (whoever holds this object sees the new state)."""
+        if not self.path.exists():
+            raise userfile.FileChangedError(f"{self.path} was moved or deleted since it was read")
+        fresh = Annotations.load(self.path)
+        if fresh.header.video.content_hash != self.header.video.content_hash:
+            raise AnnotationsError(f"{self.path} now belongs to another video")
+        self.header, self._events, self._views = fresh.header, fresh._events, fresh._views
+        self.rejected, self.skipped, self._log = fresh.rejected, fresh.skipped, fresh._log
+
+    def refresh(self) -> bool:
+        """Reload if the file changed on disk, so a write never goes into a file that was
+        replaced under us (compacted, moved back) or misses another writer's lines."""
+        if not self._log.changed():
+            return False
+        self.reload()
+        return True
 
     # -- opening ----------------------------------------------------------------------
 
@@ -501,7 +530,7 @@ class Annotations:
         result.rejected = rejected
         result.skipped = lines.skipped
         # Bytes of a write that never finished are cut on the next append.
-        result._log = userfile.AppendOnly(path, lines.valid_size)
+        result._log = userfile.AppendOnly(path, lines.valid_size, lines.stamp)
         return result
 
     @classmethod

@@ -196,12 +196,14 @@ class Labels:
     # -- writing ----------------------------------------------------------------------
 
     def put(self, label: Label) -> Label:
+        self.refresh()
         self._log.append(dump_record(label))
         self._labels.pop(label.id, None)
         self._labels[label.id] = label
         return label
 
     def delete(self, label_id: str, author: str | None = None) -> None:
+        self.refresh()
         if label_id not in self._labels:
             raise KeyError(label_id)
         self._log.append(dump_record(Delete(id=label_id, author=author)))
@@ -212,12 +214,14 @@ class Labels:
     ) -> Done:
         """Mark ``classes`` as fully labeled in ``frame`` (replacing an earlier mark)."""
         done = Done(frame=frame, pts=pts, classes=sorted(set(classes)), author=author)
+        self.refresh()
         self._log.append(dump_record(done))
         self._done[frame] = done
         return done
 
     def undo_done(self, frame: int, pts: int, cls: str) -> None:
         """``cls`` is no longer fully labeled in ``frame``."""
+        self.refresh()
         done = self._done.get(frame)
         if done is not None and cls in done.classes:
             self.mark_done(frame, pts, [c for c in done.classes if c != cls])
@@ -227,6 +231,7 @@ class Labels:
     ) -> Label | None:
         """The ball of ``frame``: replaces its ball labels with one at ``bbox`` (None: no
         ball in this frame) and marks the frame done for the ball."""
+        self.refresh()
         for old in self.at(frame, BALL):
             if old.verdict == "object":
                 self.delete(old.id)
@@ -237,6 +242,29 @@ class Labels:
         classes = [*(done.classes if done else []), BALL]
         self.mark_done(frame, pts, classes)
         return label
+
+    # -- changes on disk (docs/decisions/0018) ----------------------------------------
+
+    def changed_on_disk(self) -> bool:
+        """Whether someone else changed the file since it was loaded or we last wrote."""
+        return self._log.changed()
+
+    def reload(self) -> None:
+        """Read the file again, in place."""
+        if not self.path.exists():
+            raise userfile.FileChangedError(f"{self.path} was moved or deleted since it was read")
+        fresh = Labels.load(self.path)
+        if fresh.header.video.content_hash != self.header.video.content_hash:
+            raise LabelsError(f"{self.path} now belongs to another video")
+        self.header, self._labels, self._done = fresh.header, fresh._labels, fresh._done
+        self.skipped, self._log = fresh.skipped, fresh._log
+
+    def refresh(self) -> bool:
+        """Reload if the file changed on disk (see ``Annotations.refresh``)."""
+        if not self._log.changed():
+            return False
+        self.reload()
+        return True
 
     # -- opening ----------------------------------------------------------------------
 
@@ -270,7 +298,7 @@ class Labels:
             )
         result = cls(path, header, labels, done)
         result.skipped = lines.skipped
-        result._log = userfile.AppendOnly(path, lines.valid_size)
+        result._log = userfile.AppendOnly(path, lines.valid_size, lines.stamp)
         return result
 
     @classmethod

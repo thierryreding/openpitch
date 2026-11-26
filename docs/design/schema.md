@@ -96,7 +96,11 @@ are still to come. Studio writes clips as `event_type: "clip"`, and playing time
 `<video file name>.annotations.jsonl` next to the video, or in the user data directory
 for videos in read-only folders ([0011](../decisions/0011-annotations-file-location.md)).
 A torn last line (a crash during a write) is skipped on load and cut off by the next
-append; a damaged line anywhere else is an error.
+append; a damaged line anywhere else is an error. A writer remembers the file's device, inode,
+size and modification time as loaded and after each of its own appends; before it
+appends, it reloads the file if anyone else changed it (another program appended, or
+`openpitch data compact` or `move-back` replaced or moved it,
+[0018](../decisions/0018-tidying-up-per-video-data.md)). The labels file does the same.
 
 Coach annotations (goals, corners, notes) and clips. Tied to a *video*, not to a view or analysis, so it
 works on a laptop that has no analysis JSONL at all. Same conventions: JSONL, `type`-discriminated pydantic
