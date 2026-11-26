@@ -24,8 +24,8 @@ Template:
 |---|---|---|
 | [0001](0001-license-gpl-3.0-or-later.md) | License: GPL-3.0-or-later | accepted |
 | [0002](0002-package-dependency-direction.md) | Package dependency direction and lazy heavy imports | accepted |
-| [0003](0003-jsonl-analysis-file-principles.md) | JSONL analysis file principles | accepted |
-| [0004](0004-overlay-file-for-user-corrections.md) | User corrections live in a separate overlay file | accepted; calibration part superseded by 0019 |
+| [0003](0003-jsonl-analysis-file-principles.md) | JSONL analysis file principles | accepted; teams per detection superseded by 0020 |
+| [0004](0004-overlay-file-for-user-corrections.md) | User corrections live in a separate overlay file | superseded by 0019 and 0020 |
 | [0005](0005-per-video-annotations-file.md) | Per-video annotations file for coach events and views | accepted |
 | [0006](0006-clip-markers-snap-to-keyframes.md) | Clip export by stream copy, markers snap to keyframes | accepted |
 | [0007](0007-ultralytics-as-baseline-detector.md) | Ultralytics YOLO as the baseline detector | accepted |
@@ -41,4 +41,4 @@ Template:
 | [0017](0017-per-camera-analysis-as-a-fallback.md) | Each camera can be analyzed on its own, and the results merged | accepted |
 | [0018](0018-tidying-up-per-video-data.md) | Per-video data can be listed, moved back, compacted and cleaned up | accepted |
 | [0019](0019-pitch-calibration-from-clicked-landmarks.md) | Pitch calibration fits a camera to clicked landmarks, and lives with the view | accepted |
-| [0020](0020-team-assignment-from-shirt-colours.md) | Teams come from shirt colours, seeded and corrected by marks in the annotations | proposed |
+| [0020](0020-team-assignment-from-shirt-colours.md) | Teams come from shirt colours, seeded and corrected by marks in the annotations | accepted |

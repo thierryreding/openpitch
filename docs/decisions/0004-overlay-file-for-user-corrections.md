@@ -1,6 +1,6 @@
 # 0004: User corrections live in a separate overlay file
 
-- Status: accepted; manual calibration superseded by [0019](0019-pitch-calibration-from-clicked-landmarks.md)
+- Status: superseded by [0019](0019-pitch-calibration-from-clicked-landmarks.md) (calibration) and [0020](0020-team-assignment-from-shirt-colours.md) (team and role corrections)
 - Date: 2026-11-08
 
 ## Context

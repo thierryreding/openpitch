@@ -1,6 +1,6 @@
 # 0003: JSONL analysis file principles
 
-- Status: accepted
+- Status: accepted; teams per detection superseded by [0020](0020-team-assignment-from-shirt-colours.md)
 - Date: 2026-11-08
 
 ## Context

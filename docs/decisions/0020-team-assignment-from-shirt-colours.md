@@ -1,6 +1,6 @@
 # 0020: Teams come from shirt colours, seeded and corrected by marks in the annotations
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-11-26
 
 ## Context

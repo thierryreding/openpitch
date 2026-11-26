@@ -35,7 +35,7 @@ next to the video whose fingerprint matches.
 | `video` | `{path_hint, content_hash, width, height, fps_nominal, time_base, duration_pts, codec, pix_fmt, color_range, color_space, frame_count}` |
 | `source` | `{camera, view_type: tracking\|tactical, camera_motion: static\|ptz, lens: {profile, distortion}}` |
 | `view` | `{id, sport: soccer\|american_football, pitch_model: {name, variant}, crop: {x, y, w, h}\|null}` |
-| `teams` | list of `{id, label?, color?}` defining the team ids used in detections. Never filled: [0020](../decisions/0020-team-assignment-from-shirt-colours.md) (proposed) puts team names with the view in the annotations file and derives teams per track on load. Kept for a detector that outputs teams itself. |
+| `teams` | list of `{id, label?, color?}` defining the team ids used in detections. Never filled: [0020](../decisions/0020-team-assignment-from-shirt-colours.md) puts team names with the view in the annotations file and derives teams per track on load. Kept for a detector that outputs teams itself. |
 
 `path_hint` is informational only; the `content_hash` is how Studio matches analysis to footage on another machine. It is the sampled fingerprint `opfp1:...` (see [0008](../decisions/0008-sampled-content-fingerprint.md)).
 
@@ -69,12 +69,12 @@ Resolution rule: use the frame's own `homography` if present, otherwise the most
 | `conf` | detector confidence |
 | `bbox` | `[x1, y1, x2, y2]` source pixels |
 | `foot` | optional `[x, y]` image point used for ground position |
-| `team` | team id from header `teams` for player detections; null if unassigned/unknown. Never written by OpenPitch: teams are derived on load per track segment from the colour samples and the marks ([0020](../decisions/0020-team-assignment-from-shirt-colours.md), proposed), which win over this field. |
+| `team` | team id from header `teams` for player detections; null if unassigned/unknown. Never written by OpenPitch: teams are derived on load per track segment from the colour samples and the marks ([0020](../decisions/0020-team-assignment-from-shirt-colours.md)), which win over this field. |
 | `interpolated` | `true` on a position that was filled in, not detected: the chosen ball across a short gap of its path (tracking, [pipeline.md](pipeline.md), "Ball"). Written only when true. Older files load with it false. OpenPitch versions from before the field ignore it (pydantic drops unknown fields) and take a filled ball for a detected one. |
 
 ## Overlay file (user corrections), never built
-[0020](../decisions/0020-team-assignment-from-shirt-colours.md) (proposed) drops it: team
-and role corrections and team seeds become `team_mark` records in the annotations file,
+[0020](../decisions/0020-team-assignment-from-shirt-colours.md) dropped it: team
+and role corrections and team seeds are `team_mark` records in the annotations file,
 and manual calibration went there with 0019. The draft below is kept for reference.
 Manual corrections made in Studio are NOT written into the analysis file. They go into a separate
 overlay file next to it, so the machine output stays untouched and re-extraction does not lose edits.
@@ -100,7 +100,7 @@ goal_width}`, meters) and the pitch calibration (`calibration`, below); a later 
 with the same id supersedes it, and changing one of its fields writes the view again
 with the others kept. `crop` and `sport` of the view are still to come.
 
-Teams ([0020](../decisions/0020-team-assignment-from-shirt-colours.md), proposed;
+Teams ([0020](../decisions/0020-team-assignment-from-shirt-colours.md);
 [pipeline.md](pipeline.md), "Team assignment"): a view may carry `teams: [{id, label?,
 color?}]` (id 0 or 1, display colour `#rrggbb`), and the file holds `team_mark`
 records: `{type: "team_mark", id, view_id, frame, pts, bbox: [x1, y1, x2, y2], team?,
@@ -192,7 +192,7 @@ The suggested playing time itself goes into the annotations file as `period`
 suggestions; this file is only the evidence, for Studio's whistle ticks.
 
 ## Colour samples file (per detection run, machine output)
-[0020](../decisions/0020-team-assignment-from-shirt-colours.md), proposed; implemented as
+[0020](../decisions/0020-team-assignment-from-shirt-colours.md); implemented as
 `openpitch.core.schema.colors`, `schema_version` 0, written by `openpitch teams sample`.
 Named after the detection analysis (`x.analysis.jsonl` -> `x.colors.jsonl`), next to the
 analysis it was made from, else in the user data directory with the analyses
@@ -219,7 +219,6 @@ located like the annotations file. Coordinates only, never images.
 Tracked as issues (drafts in [docs/issues/](../issues/)): pitch coordinate conventions per
 sport, optional pose keypoints, and
 `.jsonl` vs `.jsonl.zst` compression. Decided: metric internally, yards only for display;
-team stored per player detection (proposed to change in 0020: derived per track segment
-on load); the ball is all candidates in the detection run and
+teams derived per track segment on load (0020; earlier: stored per player detection); the ball is all candidates in the detection run and
 the chosen ones marked by `track_id` in the tracked run, gaps interpolated on load
 (issue 13).
