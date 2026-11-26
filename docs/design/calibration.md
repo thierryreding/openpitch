@@ -1,8 +1,8 @@
 # Pitch calibration
 
 Pitch calibration maps the picture onto the pitch, so that players and the ball get
-positions in meters ([0019](../decisions/0019-pitch-calibration-from-clicked-landmarks.md),
-proposed). It builds on the lens geometry of [camera.md](camera.md) and, for the
+positions in meters ([0019](../decisions/0019-pitch-calibration-from-clicked-landmarks.md)).
+It builds on the lens geometry of [camera.md](camera.md) and, for the
 two-camera rig, on the panorama layout of [panorama.md](panorama.md). The code is
 `openpitch.core.pitch` (`model`, `lens`, `calibration`), NumPy only.
 

@@ -1,6 +1,6 @@
 # 0004: User corrections live in a separate overlay file
 
-- Status: accepted
+- Status: accepted; manual calibration superseded by [0019](0019-pitch-calibration-from-clicked-landmarks.md)
 - Date: 2026-11-08
 
 ## Context

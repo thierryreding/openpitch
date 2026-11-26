@@ -211,7 +211,7 @@ picks another recording of the same camera setup and runs the transfer
 
 ## Pitch calibration and the pitch view
 Analysis > Calibrate pitch ([calibration.md](calibration.md),
-[0019](../decisions/0019-pitch-calibration-from-clicked-landmarks.md), proposed) opens a
+[0019](../decisions/0019-pitch-calibration-from-clicked-landmarks.md)) opens a
 dock (`openpitch.studio.pitchcal`): the pitch's size and markings, a pitch diagram to
 pick the next landmark (dots; placed ones filled, the next ringed), the points with
 their residuals in meters and pixels, the camera's position and angles and the RMS

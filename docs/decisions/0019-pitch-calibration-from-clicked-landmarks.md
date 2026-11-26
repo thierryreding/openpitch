@@ -1,6 +1,6 @@
 # 0019: Pitch calibration fits a camera to clicked landmarks, and lives with the view
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-11-26
 
 ## Context
