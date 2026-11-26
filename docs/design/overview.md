@@ -113,7 +113,13 @@ Phase 1 was accepted on 2026-11-08. Phases 2-6 are still proposed.
      ([0016](../decisions/0016-virtual-camera-paths-for-panoramas.md), accepted): Studio
      shows the panorama as a normal camera view or a Panini overview, and clips carry a
      camera path, set by hand or following the action from the tracking data, so that
-     highlights export as normal 1080p videos.
+     highlights export as normal 1080p videos. Planned order: viewing (pan, tilt, zoom,
+     Panini), then paths on clips (keyframes about every 0.5 s, set by hand in Studio
+     or suggested by following the ball, else the players near its last position,
+     smoothed over about 1 s with a dead zone, zoom 50 to 90° from the players'
+     spread), then export rendered from the panorama (from the cameras' originals
+     later, if a tight zoom shows it gains detail). Later: whole halves along a
+     followed path, as a normal-looking match video for sharing.
 6. Live capture on Jetson.
 
 CV experiments (detector/tracker comparison, homography) can run alongside phase 1, as
