@@ -284,7 +284,7 @@ of view (per frame along a moving path: 50 ms at 1080p would then dominate, so a
 path will need coarser maps interpolated, or the remap on the GPU).
 
 A view at pitch 0 shows a lot of sky; about −8° frames the pitch from a rig on a
-mast. Seen on the training: an 80° view at 1920x1080 is about as sharp as the
+mast, so Studio and `openpitch view` start there (`DEFAULT_PITCH`). Seen on the training: an 80° view at 1920x1080 is about as sharp as the
 panorama (1515 px per radian there against 1144 in the view's centre), wider views
 soften the edges.
 

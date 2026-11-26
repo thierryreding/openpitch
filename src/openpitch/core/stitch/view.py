@@ -44,6 +44,9 @@ from openpitch.core.stitch.panorama import PanoramaLayout
 #: Limits of a rectilinear view's horizontal field of view (degrees).
 MIN_FOV = 20.0
 MAX_FOV = 120.0
+#: The default pitch (degrees): a little down, so a view from a rig on a mast frames the
+#: pitch rather than the sky (Studio and ``openpitch view`` start there).
+DEFAULT_PITCH = -8.0
 #: The part of a view's width that may lie outside the panorama when yaw is clamped.
 OUTSIDE = 0.1
 #: Panorama files' suffix (``openpitch.core.stitch.run.SUFFIX``, not imported: run pulls

@@ -80,13 +80,13 @@ See [design/pipeline.md](../design/pipeline.md), "Comparing two analyses".
 ## Look at a panorama through a virtual camera
 ```sh
 uv run openpitch view pano.mp4 --at 12:30 -o view.jpg                  # straight ahead
-uv run openpitch view pano.mp4 --at 12:30 --yaw -50 --yaw 0 --yaw 50 --pitch -8 -o view.jpg
+uv run openpitch view pano.mp4 --at 12:30 --yaw -50 --yaw 0 --yaw 50 -o view.jpg
 uv run openpitch view pano.mp4 --at 12:30 --panini -o overview.jpg     # the whole width
 ```
 A panorama watched whole bends the near touchline into a V. `openpitch view` writes a
 still of it as a normal camera would show it: `--yaw` degrees to the right of straight
 ahead (negative: left; 0 is halfway between the two cameras), `--pitch` degrees up
-(about −8 frames the pitch from a mast), `--fov` the width of the view in degrees
+(default −8, as in Studio, which frames the pitch from a mast), `--fov` the width of the view in degrees
 (default 80), `--size` the picture size (default 1920x1080). Several `--yaw` write one
 still each, named `view_yaw-50.jpg` and so on. `--panini` shows the whole width at
 once in a projection that keeps the touchlines and people natural.

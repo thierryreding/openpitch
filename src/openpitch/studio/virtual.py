@@ -17,6 +17,7 @@ from PySide6.QtGui import QImage
 from openpitch.core.schema.analysis import Detection
 from openpitch.core.stitch.panorama import PanoramaLayout
 from openpitch.core.stitch.view import (
+    DEFAULT_PITCH,
     View,
     box_to_view,
     centre_yaw,
@@ -33,8 +34,6 @@ VIEW_SIZE = (1280, 720)
 START_FOV = 80.0
 MIN_FOV = 30.0
 MAX_FOV = 100.0
-#: Pitch (degrees) at the start: a little down, to the pitch rather than the sky.
-START_PITCH = -8.0
 #: Field of view factor per wheel step (120 units, one notch).
 ZOOM_STEP = 0.9
 
@@ -63,7 +62,7 @@ class VirtualCamera:
         self.panini = False
         start = View(
             yaw=centre_yaw(layout),
-            pitch=START_PITCH,
+            pitch=DEFAULT_PITCH,
             fov=START_FOV,
             width=VIEW_SIZE[0],
             height=VIEW_SIZE[1],

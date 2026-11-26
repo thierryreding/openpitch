@@ -7,6 +7,8 @@ from pathlib import Path
 
 import click
 
+from openpitch.core.stitch.view import DEFAULT_PITCH
+
 
 def _size(text: str) -> tuple[int, int]:
     width, sep, height = text.lower().partition("x")
@@ -40,7 +42,13 @@ def _with_yaw(output: Path, yaw: float) -> Path:
     help="Degrees right of straight ahead (0: halfway between the cameras). Repeat for"
     " several stills of one frame.",
 )
-@click.option("--pitch", type=float, default=0.0, show_default=True, help="Degrees up.")
+@click.option(
+    "--pitch",
+    type=float,
+    default=DEFAULT_PITCH,
+    show_default=True,
+    help="Degrees up (negative: down to the pitch).",
+)
 @click.option(
     "--fov", type=float, default=80.0, show_default=True, help="Horizontal field of view."
 )
