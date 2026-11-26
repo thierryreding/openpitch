@@ -279,8 +279,9 @@ tracks break whenever the camera moves.
 
 **The ball.** The detector also marks dozens of possible balls per frame: leaves,
 floodlights, boots. Track players picks the real one by how it moves and shows only
-that one, in yellow. Without tracking, Studio shows only the confident candidates. The
-ball is found best with tiled detection (Detection settings > Tiles), since a ball on
+that one, as a yellow ring (large enough to see even where the ball is a few pixels
+wide). Without tracking, Studio shows only the confident candidates. The ball is found
+best with tiled detection (Detection settings > Tiles), since a ball on
 the far side is only a few pixels wide, and only on a camera that stays still.
 
 ### Pitch area
@@ -364,7 +365,7 @@ prints how often the detector found the ball and how often the chosen ball was r
    Studio continues a run
    with the same settings either way.
 5. When detection is done, tracking and the choice of the ball follow on their own (on
-   the command line: `uv run openpitch track game.mp4.analysis.jsonl`). The yellow box
+   the command line: `uv run openpitch track game.mp4.analysis.jsonl`). The yellow ring
    is the ball Studio chose.
 6. Analysis > Review the chosen ball: judge pages of 40 close-ups, a few seconds each to
    load. Ten pages make a good first set.

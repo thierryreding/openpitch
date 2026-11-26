@@ -111,6 +111,8 @@ class VideoView(QWidget):
 
     #: Box colors by detection class.
     COLORS = {"ball": "#ffd400", "referee": "#ff40ff", "goalkeeper": "#ff8c00"}
+    #: Smallest radius of the ring around the chosen ball (screen pixels).
+    BALL_RING = 9.0
     DEFAULT_COLOR = "#00e5ff"
     AREA_COLOR = "#ffffff"
     #: A click this close (widget pixels) to the first point closes the pitch area.
@@ -484,6 +486,21 @@ class VideoView(QWidget):
             else:
                 color = QColor(self.COLORS.get(det.cls, self.DEFAULT_COLOR))
             color.setAlphaF(0.3 if off else 0.4 + 0.6 * min(1.0, det.conf))
+            if det.cls == "ball" and det.track_id is not None:
+                # The chosen ball is a few pixels wide on screen: a ring of at least
+                # BALL_RING px around it, over a dark one, so it shows on grass and lines.
+                center = QPointF(
+                    target.left() + (x1 + x2) / 2 * sx, target.top() + (y1 + y2) / 2 * sy
+                )
+                r = max(self.BALL_RING, max((x2 - x1) * sx, (y2 - y1) * sy) / 2 + 4)
+                shadow = QColor("black")
+                shadow.setAlphaF(0.6)
+                p.setPen(QPen(shadow, 4.0))
+                p.drawEllipse(center, r, r)
+                color.setAlphaF(1.0)
+                p.setPen(QPen(color, 2.0))
+                p.drawEllipse(center, r, r)
+                continue
             p.setPen(QPen(color, 1.5, Qt.PenStyle.DotLine if off else Qt.PenStyle.SolidLine))
             p.drawRect(
                 QRectF(
