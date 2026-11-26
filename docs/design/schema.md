@@ -70,6 +70,7 @@ Resolution rule: use the frame's own `homography` if present, otherwise the most
 | `bbox` | `[x1, y1, x2, y2]` source pixels |
 | `foot` | optional `[x, y]` image point used for ground position |
 | `team` | team id from header `teams` for player detections; null if unassigned/unknown. Stored per detection. |
+| `interpolated` | `true` on a position that was filled in, not detected: the chosen ball across a short gap of its path (tracking, [pipeline.md](pipeline.md), "Ball"). Written only when true. Older files load with it false. OpenPitch versions from before the field ignore it (pydantic drops unknown fields) and take a filled ball for a detected one. |
 
 ## Overlay file (user corrections), DECIDED as separate file
 Manual corrections made in Studio are NOT written into the analysis file. They go into a separate

@@ -168,6 +168,10 @@ class Detection(BaseModel):
     foot: tuple[float, float] | None = None
     #: Team id from the header's ``teams``; None if unassigned.
     team: int | None = None
+    #: Not detected: a position filled in between two detections (the chosen ball across
+    #: a short gap, ``openpitch.core.track``). Written only when true, so files of runs
+    #: without filling stay as they were.
+    interpolated: bool = Field(default=False, exclude_if=lambda v: not v)
 
     @field_serializer("bbox")
     def _bbox(self, bbox):  # a tenth of a pixel is plenty, and keeps files small

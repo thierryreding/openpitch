@@ -176,3 +176,21 @@ def test_default_path_falls_back_for_read_only_folders(tmp_path, monkeypatch):
     assert path.is_relative_to(tmp_path / "data") and path.name.endswith(".left.analysis.jsonl")
     AnalysisWriter.open(path, Header(video=VIDEO)).close()
     assert find_analyses(video, VIDEO.content_hash) == [path]
+
+
+def test_interpolated_is_written_only_when_true():
+    det = Detection(cls="ball", conf=0.2, bbox=(1.0, 2.0, 3.0, 4.0))
+    assert "interpolated" not in json.loads(det.model_dump_json(exclude_none=True))
+    filled = det.model_copy(update={"track_id": 1, "interpolated": True})
+    frame = Frame(frame=2, pts=2002, detections=[det, filled])
+    line = dump_record(frame)
+    assert json.loads(line)["detections"][1]["interpolated"] is True
+    back = parse_record(line)
+    assert back == frame
+    assert [d.interpolated for d in back.detections] == [False, True]
+    # Files written before the field existed load as detected.
+    old = parse_record(
+        '{"type":"frame","frame":0,"pts":0,'
+        '"detections":[{"cls":"ball","conf":0.5,"bbox":[0,0,1,1]}]}'
+    )
+    assert old.detections[0].interpolated is False
