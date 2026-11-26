@@ -87,7 +87,7 @@ class Overlay:
     def __init__(self, analysis: Analysis) -> None:
         self.analysis = analysis
         self.frames = np.array(sorted(analysis.frames), dtype=np.int64)
-        self.stride = max(1, int(analysis.header.params.get("stride", 1) or 1))
+        self.stride = analysis.header.stride
         self.detections = sum(len(f.detections) for f in analysis.frames.values())
 
     def at(self, frame: int) -> list[Detection]:

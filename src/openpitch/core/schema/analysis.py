@@ -119,6 +119,18 @@ class Header(BaseModel):
     #: different parameters are different analyses, and a run only resumes its own.
     params: dict[str, Any] = {}
 
+    @property
+    def stride(self) -> int:
+        """Analyzed frames are this many frames apart. A tracks file keeps the stride of
+        the detections it was built from in ``params["detections"]["params"]``."""
+        params: Any = self.params
+        while isinstance(params, dict):
+            if params.get("stride"):
+                return max(1, int(params["stride"]))
+            detections = params.get("detections")
+            params = detections.get("params") if isinstance(detections, dict) else None
+        return 1
+
     def same_run(self, other: Header) -> bool:
         """True if ``other`` describes the same analysis (only the creation differs)."""
         skip = {"created_at", "openpitch_version"}

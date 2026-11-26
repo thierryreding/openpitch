@@ -194,3 +194,12 @@ def test_interpolated_is_written_only_when_true():
         '"detections":[{"cls":"ball","conf":0.5,"bbox":[0,0,1,1]}]}'
     )
     assert old.detections[0].interpolated is False
+
+
+def test_header_stride_of_detections_and_tracks():
+    assert Header(video=VIDEO).stride == 1
+    assert Header(video=VIDEO, params={"stage": "detect", "stride": 2}).stride == 2
+    # A tracks file keeps the stride of the detections it was built from.
+    nested = {"stage": "track", "detections": {"file": "x", "params": {"stride": 3}}}
+    assert Header(video=VIDEO, params=nested).stride == 3
+    assert Header(video=VIDEO, params={"stage": "track", "detections": "x"}).stride == 1
