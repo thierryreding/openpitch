@@ -77,6 +77,20 @@ there" means both runs detected the thing and only chose differently.
 
 See [design/pipeline.md](../design/pipeline.md), "Comparing two analyses".
 
+## Track players and choose the ball
+```sh
+uv run openpitch track game.mp4.analysis.jsonl
+uv run openpitch track game.mp4.analysis.jsonl --fill-gap 0 -o /tmp/nofill.analysis.jsonl
+```
+Studio runs this after detection; on the command line it writes
+`game.mp4.tracks.analysis.jsonl` (or `-o`). It prints how many frames have a chosen
+ball, e.g. "ball: in 81000 frames (21000 interpolated), 900 segments". The detector
+misses a small, fast ball now and then; where it was missed for at most half a second
+between two detections of one ball path, the position is filled in (interpolated).
+`--fill-gap SECONDS` changes that limit, `--fill-gap 0` turns it off.
+
+See [design/pipeline.md](../design/pipeline.md), "Ball".
+
 ## Look at a panorama through a virtual camera
 ```sh
 uv run openpitch view pano.mp4 --at 12:30 -o view.jpg                  # straight ahead

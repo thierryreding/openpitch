@@ -260,7 +260,7 @@ def test_the_ball_gets_its_own_track_ids(tmp_path):
     assert [d.track_id for d in frame.detections] == [1, None, None]
 
     out = CliRunner().invoke(main, ["track", str(src)])
-    assert "ball: in 150 frames, 1 segments" in out.output
+    assert "ball: in 150 frames (0 interpolated), 1 segments" in out.output
 
 
 def test_a_grown_detection_file_is_tracked_again(tmp_path):
@@ -345,3 +345,106 @@ def test_track_cli_finds_the_playing_time(tmp_path):
     assert out.header.params["periods"] == [[10, 30]]
     result = CliRunner().invoke(main, ["track", str(src), "--periods", "none"])
     assert "periods" not in Analysis.load(tracked_path(src)).header.params
+
+
+def _ball_file(path, missed, fps=30, n=90, step=1, periods_cut=None):
+    """A ball moving 4 px a frame, missed in the frames of ``missed``, with a score
+    that rises over time."""
+    video = VIDEO.model_copy(update={"frame_count": n, "fps_nominal": float(fps)})
+    header = Header(video=video, params={"stage": "detect"})
+    with AnalysisWriter.open(path, header) as w:
+        for f in range(0, n, step):
+            dets = [Detection(cls="person", conf=0.9, bbox=box(100, 100))]
+            if f not in missed:
+                conf = 0.1 + f / 1000
+                dets.append(Detection(cls="ball", conf=conf, bbox=box(20 + 4 * f, 300, 8, 8)))
+            w.write(Frame(frame=f, pts=f, detections=dets))
+    return path
+
+
+def _balls(analysis):
+    """frame -> the chosen ball."""
+    out = {}
+    for f, frame in analysis.frames.items():
+        chosen = [d for d in frame.detections if d.cls == "ball" and d.track_id]
+        assert len(chosen) <= 1
+        if chosen:
+            out[f] = chosen[0]
+    return out
+
+
+def test_short_ball_gaps_are_filled(tmp_path):
+    src = _ball_file(tmp_path / "b.mp4.analysis.jsonl", {30, 31, 32, 60, 61})
+    result = track_analysis(src)
+    assert (result.ball_frames, result.ball_interpolated, result.ball_segments) == (90, 5, 1)
+    analysis = Analysis.load(result.output)
+    assert analysis.header.params["ball"]["fill_gap"] == 0.5
+    balls = _balls(analysis)
+    assert sorted(balls) == list(range(90))
+    for f in (30, 31, 32, 60, 61):
+        ball = balls[f]
+        assert ball.interpolated and ball.track_id == 1
+        assert np.allclose(ball.bbox, box(20 + 4 * f, 300, 8, 8), atol=0.06)
+    # The lower score of the two detections the gap lies between.
+    assert balls[31].conf == pytest.approx(0.1 + 29 / 1000, abs=1e-3)
+    assert not any(b.interpolated for f, b in balls.items() if f not in (30, 31, 32, 60, 61))
+
+    out = CliRunner().invoke(main, ["track", str(src), "--fill-gap", "0"])
+    assert "ball: in 85 frames (0 interpolated), 1 segments" in out.output
+    assert all(not b.interpolated for b in _balls(Analysis.load(tracked_path(src))).values())
+    out = CliRunner().invoke(main, ["track", str(src)])
+    assert "ball: in 90 frames (5 interpolated), 1 segments" in out.output
+
+
+def test_long_ball_gaps_and_segment_changes_are_not_filled(tmp_path):
+    # 6 missed frames: 0.2 s, more than a fill gap of 0.1 s.
+    src = _ball_file(tmp_path / "b.mp4.analysis.jsonl", set(range(30, 36)))
+    from openpitch.core.track.ball import BallSpec
+
+    result = track_analysis(src, ball=BallSpec(fill_gap=0.1))
+    assert result.ball_interpolated == 0
+    # 12 missed frames (0.4 s): the path splits into two segments; not filled across.
+    src = _ball_file(tmp_path / "c.mp4.analysis.jsonl", set(range(30, 42)))
+    result = track_analysis(src)
+    assert (result.ball_interpolated, result.ball_segments) == (0, 2)
+
+
+def test_ball_gaps_are_not_filled_across_a_period_boundary(tmp_path):
+    src = _ball_file(tmp_path / "b.mp4.analysis.jsonl", {44, 45, 46, 47})
+    # Back to back periods: the path continues over the boundary (0.17 s), the filling
+    # does not.
+    result = track_analysis(src, periods=[(0, 46), (46, 90)])
+    assert result.ball_segments == 1 and result.ball_interpolated == 0
+    result = track_analysis(src, periods=[(0, 90)])
+    assert result.ball_interpolated == 4
+
+
+def test_ball_gaps_are_filled_in_the_reference_picture(tmp_path):
+    from openpitch.core.motion import apply, write_motion
+
+    # The camera jumps 30 px right in frame 31 and back in frame 33: in the picture the
+    # ball jumps, in the reference picture it moves on steadily.
+    n = 90
+    shift = {31: 30.0, 32: 30.0}
+
+    def to_ref(f):  # frame picture -> reference picture
+        return np.array([[1, 0, shift.get(f, 0.0)], [0, 1, 0], [0, 0, 1]], float)
+
+    video = VIDEO.model_copy(update={"frame_count": n, "fps_nominal": 30.0})
+    src = tmp_path / "b.mp4.analysis.jsonl"
+    with AnalysisWriter.open(src, Header(video=video, params={"stage": "detect"})) as w:
+        for f in range(n):
+            dets = []
+            if f not in (30, 31, 32):
+                ((x, y),) = apply(np.linalg.inv(to_ref(f)), np.array([[20 + 4 * f, 300]]))
+                dets.append(Detection(cls="ball", conf=0.2, bbox=box(x, y, 8, 8)))
+            w.write(Frame(frame=f, pts=f, detections=dets))
+    motion = tmp_path / "b.mp4.motion.jsonl"
+    frames = list(range(n))
+    write_motion(motion, video, frames, frames, [to_ref(f) for f in frames])
+    result = track_analysis(src, motion=motion)
+    assert result.ball_interpolated == 3
+    balls = _balls(Analysis.load(result.output))
+    for f in (30, 31, 32):
+        x = 20 + 4 * f - shift.get(f, 0.0)  # back in the frame's own picture
+        assert np.allclose(balls[f].bbox, box(x, 300, 8, 8), atol=0.06), f

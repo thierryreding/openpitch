@@ -10,6 +10,10 @@ page. Judging a crop takes far
 less time than finding the ball in a frame, and the wrong ones are exactly the hard
 cases (boots, leaves, lights) a model has to learn.
 
+Balls tracking filled in across a gap (``interpolated``) are shown like detected ones:
+the crop shows the filled-in box, so the verdict saved is the person's on that
+position (on a fast ball it may be a little off, which is exactly what it measures).
+
 Frames are picked among those with a chosen ball that are not labeled yet, inside the
 playing time if it is marked, spread over the whole video, keyframes first: a keyframe
 decodes on its own, while any other frame needs the frames from the keyframe before

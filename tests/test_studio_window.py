@@ -522,7 +522,7 @@ def test_label_the_ball(app, window):
     assert Labels.load(labels.path).done_frames("ball") == [step, 2 * step]
 
 
-def _tracked_with_ball(window, every=1):
+def _tracked_with_ball(window, every=1, filled=()):
     from openpitch.core.schema.analysis import (
         AnalysisVideo,
         AnalysisWriter,
@@ -539,7 +539,9 @@ def _tracked_with_ball(window, every=1):
     path = default_analysis_path(window.video.path, index.content_hash)
     with AnalysisWriter.open(path, Header(video=video, params={"stage": "track", "ball": {}})) as w:
         for f in range(0, 90, every):
-            ball = Detection(cls="ball", conf=0.1, bbox=(30, 20, 34, 24), track_id=1)
+            ball = Detection(
+                cls="ball", conf=0.1, bbox=(30, 20, 34, 24), track_id=1, interpolated=f in filled
+            )
             w.write(Frame(frame=f, pts=index.pts_of(f), detections=[ball]))
     return path
 
@@ -560,6 +562,12 @@ def test_review_pick_and_crop(app, window, tmp_path):
     assert len(frames) == 10 and frames[0] == 2 and frames[-1] == 89  # spread, 0 and 1 skipped
     # Keyframes first (every 30 frames here; 0 is labeled): they decode on their own.
     assert [it.frame for it in pick(analysis, labels, window.video.index, 2)] == [30, 60]
+
+    # Filled-in balls are reviewed too: the verdict is on their position.
+    analysis_path = _tracked_with_ball(window)
+    analysis_path.unlink()
+    filled = Analysis.load(_tracked_with_ball(window, filled={2, 3}))
+    assert {it.frame for it in pick(filled, labels, window.video.index, 100)} >= {2, 3}
 
     image = np.zeros((300, 400, 3), np.uint8)
     part, box = crop(image, (390, 5, 398, 13))  # at the corner: shifted inside
@@ -1086,3 +1094,40 @@ def test_zoomed_in_shows_the_full_resolution_frame(app, videos, tmp_path):
         assert view.paint_source()[0] is view.image
     finally:
         w.close()
+
+
+def test_an_interpolated_ball_is_a_dashed_ring(app):
+    import math
+
+    from PySide6.QtGui import QColor, QImage
+
+    from openpitch.core.schema.analysis import Detection
+    from openpitch.studio.window import VideoView
+
+    view = VideoView()
+    view.resize(400, 200)
+    image = QImage(400, 200, QImage.Format.Format_RGB32)
+    image.fill(QColor("#206020"))
+    view.set_image(image)
+    view.source_size = (400, 200)
+    ball = Detection(cls="ball", conf=0.3, bbox=(96, 96, 104, 104), track_id=1)
+    filled = Detection(
+        cls="ball", conf=0.3, bbox=(296, 96, 304, 104), track_id=1, interpolated=True
+    )
+    view.set_detections([ball, filled])
+    picture = view.grab().toImage()
+    r = VideoView.BALL_RING
+
+    def yellow_share(cx, cy):
+        hits = 0
+        for k in range(72):
+            a = 2 * math.pi * k / 72
+            colors = [
+                picture.pixelColor(round(cx + d * math.cos(a)), round(cy + d * math.sin(a)))
+                for d in (r - 1, r, r + 1)
+            ]
+            hits += any(c.red() > 180 and c.green() > 150 and c.blue() < 100 for c in colors)
+        return hits / 72
+
+    assert yellow_share(100, 100) > 0.95  # solid
+    assert 0.4 < yellow_share(300, 100) < 0.9  # dashed

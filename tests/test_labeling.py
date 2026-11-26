@@ -39,3 +39,14 @@ def test_no_ball_accept_and_clear(tmp_path):
     lab.click(3, 3, 50, 50, [])
     again = BallLabeler(Labels.load(lab.labels.path), height=2880, fps=30)
     assert again.size == lab.size and again.step == 15
+
+
+def test_click_does_not_snap_to_an_interpolated_ball(tmp_path):
+    lab = _labeler(tmp_path)
+    filled = Detection(
+        cls="ball", conf=0.2, bbox=(100, 100, 116, 116), track_id=1, interpolated=True
+    )
+    label = lab.click(5, 5000, 110, 106, [filled])
+    assert label.source == "manual" and label.center == (110, 106)
+    # Enter accepts the filled-in position itself: the verdict on that box.
+    assert lab.accept(6, 6000, filled).bbox == filled.bbox

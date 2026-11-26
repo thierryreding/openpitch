@@ -4,7 +4,14 @@
 import numpy as np
 
 from openpitch.core.pitch import PitchArea
-from openpitch.core.track.ball import BallSpec, in_area, select_ball, static_candidates
+from openpitch.core.track.ball import (
+    BallSpec,
+    fill,
+    gaps,
+    in_area,
+    select_ball,
+    static_candidates,
+)
 
 FPS = 30.0
 
@@ -124,3 +131,22 @@ def test_a_ball_coming_to_rest_is_kept_and_a_still_leaf_is_not():
     assert (resting == 0).mean() > 0.95  # the ball at rest, not dropped
     assert (chosen != 1).all()  # never the leaf
     assert set(segment[chosen >= 0]) == {0}
+
+
+def test_gaps_to_fill():
+    times = np.arange(40) / FPS
+    segment = np.full(40, -1)
+    segment[[0, 1, 5, 6, 22, 23]] = 0  # 3 missed, then 15 missed
+    segment[[25, 26, 28, 30]] = 1  # another segment after 1 missed: not filled
+    period = np.zeros(40, int)
+    assert gaps(times, segment, 0.5) == [(1, 5), (6, 22), (26, 28), (28, 30)]
+    # 15 missed frames are 0.5 s; 0.4 s fills only the shorter gaps.
+    assert gaps(times, segment, 0.4) == [(1, 5), (26, 28), (28, 30)]
+    assert gaps(times, segment, 0.0) == []
+    period[29:] = 1  # a period boundary within the gap
+    assert gaps(times, segment, 0.5, period) == [(1, 5), (6, 22), (26, 28)]
+
+
+def test_fill_is_linear_in_time():
+    assert np.allclose(fill(0.5, 0.0, 2.0, [0, 0], [8, 4]), [2, 1])
+    assert np.allclose(fill(1.0, 1.0, 1.0, [3, 3], [5, 5]), [3, 3])

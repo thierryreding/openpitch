@@ -26,6 +26,10 @@ docs/design/pipeline.md, "Ball"):
    the time in between, and starting a new segment costs ``restart``. Isolated false
    candidates rarely pay for a restart, while the ball keeps being found along a
    plausible path. Segments with fewer than ``min_detections`` are dropped.
+4. **Gaps.** The detector misses a small, blurred ball now and then, so a path is
+   chosen in short runs. Between two chosen candidates of one segment, the analyzed
+   frames without one get an interpolated position if the ball was missed for at most
+   ``fill_gap`` seconds (``gaps``; the tracking job interpolates, ``fill``).
 
 Sizes are in ball sizes (the candidate's box), times in seconds, so the settings hold
 for any resolution and frame rate. Only for cameras that do not move: on a panning
@@ -72,6 +76,9 @@ class BallSpec(BaseModel):
     rest_link: float = 0.05
     #: How far above the pitch area a ball may show (in the air), in ball sizes.
     area_height: float = 10.0
+    #: Longest time without the ball (seconds) that is filled in between two chosen
+    #: candidates of one segment; 0: no filling.
+    fill_gap: float = 0.5
 
 
 def static_candidates(
@@ -218,3 +225,38 @@ def select_ball(
         segment[group] = number
         number += 1
     return chosen, segment
+
+
+def gaps(
+    times: np.ndarray,
+    segment: np.ndarray,
+    max_gap: float,
+    period: np.ndarray | None = None,
+) -> list[tuple[int, int]]:
+    """The gaps to fill: pairs ``(a, b)`` of frame indices, consecutive chosen frames
+    (``segment >= 0``) of the same segment and ``period`` (per frame, e.g. the playing
+    time span it is in) with frames between them, where the ball was missed for at most
+    ``max_gap`` seconds: from ``times[a]`` to ``times[b]`` less one frame interval (the
+    median one), so ``max_gap`` 0.5 at 30 analyzed frames per second fills up to 15
+    missed frames. ``max_gap`` 0 fills nothing."""
+    times = np.asarray(times, np.float64)
+    if max_gap <= 0 or len(times) < 2:
+        return []
+    step = float(np.median(np.diff(times)))
+    chosen = np.flatnonzero(np.asarray(segment) >= 0)
+    out = []
+    for a, b in zip(chosen[:-1], chosen[1:], strict=True):
+        if b - a < 2 or segment[a] != segment[b]:
+            continue
+        if period is not None and period[a] != period[b]:
+            continue
+        if times[b] - times[a] - step <= max_gap + 1e-9:
+            out.append((int(a), int(b)))
+    return out
+
+
+def fill(t: float, ta: float, tb: float, a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Linear interpolation at time ``t`` between ``a`` at ``ta`` and ``b`` at ``tb``
+    (arrays of the same shape: a center, a box size)."""
+    w = 0.0 if tb <= ta else (t - ta) / (tb - ta)
+    return (1 - w) * np.asarray(a, np.float64) + w * np.asarray(b, np.float64)

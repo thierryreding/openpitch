@@ -78,5 +78,13 @@ def eval_cmd(
             f" ({s.correct} right, {s.wrong_place} elsewhere, {s.when_none} with no ball there,"
             f" {s.on_negatives} on labeled non-balls)"
         )
+        for name, part in (("detected", s.detected), ("interpolated", s.interpolated)):
+            if not part.chosen:
+                continue
+            click.echo(
+                f"    {name}: {part.chosen} frames, precision {part.precision:.0%},"
+                f" recall {part.recall:.0%} ({part.correct} right, {part.wrong_place} elsewhere,"
+                f" {part.when_none} with no ball there, {part.on_negatives} on labeled non-balls)"
+            )
     else:
         click.echo("  no ball chosen: run 'openpitch track' to score ball selection")

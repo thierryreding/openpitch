@@ -59,6 +59,13 @@ from openpitch.core.track import TrackerSpec
     help="Choose the real ball among the ball candidates.",
 )
 @click.option(
+    "--fill-gap",
+    type=float,
+    default=None,
+    help="Fill in the chosen ball where the detector missed it for at most this many"
+    " seconds between two detections of one ball segment; 0: no filling [default: 0.5].",
+)
+@click.option(
     "--area-margin",
     type=float,
     default=None,
@@ -73,6 +80,7 @@ def track_cmd(
     periods: str,
     motion: str,
     ball: bool,
+    fill_gap: float | None,
     area_margin: float | None,
 ) -> None:
     """Track the players in a DETECTIONS analysis file (from 'openpitch detect').
@@ -82,7 +90,11 @@ def track_cmd(
     not tracked.
     """
     from openpitch.core.schema.analysis import AnalysisError
+    from openpitch.core.track.ball import BallSpec
     from openpitch.core.track.run import track_analysis
+
+    if fill_gap is not None and fill_gap < 0:
+        raise click.BadParameter("must be 0 or more", param_hint="--fill-gap")
 
     spec = TrackerSpec(lost_for=lost_for, high=high)
     polygon = _area(area, detections)
@@ -121,6 +133,7 @@ def track_cmd(
                 tracker=spec,
                 area=polygon,
                 area_margin=area_margin,
+                ball=BallSpec() if fill_gap is None else BallSpec(fill_gap=fill_gap),
                 select_ball_path=ball,
                 periods=spans or None,
                 motion=motion_file,
@@ -132,7 +145,10 @@ def track_cmd(
         f"{result.output}: {result.frames} frames, {result.tracks} tracks, {result.seconds:.1f} s"
     )
     if ball:
-        click.echo(f"ball: in {result.ball_frames} frames, {result.ball_segments} segments")
+        click.echo(
+            f"ball: in {result.ball_frames} frames ({result.ball_interpolated} interpolated),"
+            f" {result.ball_segments} segments"
+        )
 
 
 def _area(value: str, detections: Path) -> list[tuple[float, float]] | None:

@@ -8,17 +8,33 @@ done for the ball without a ball label is a frame without a ball.
 Ball: a ball position is correct if its center is within ``tolerance`` label sizes of
 the labeled ball's center (at least 3 px). Scored are the chosen ball of a tracked
 analysis (ball detections with a track id) and, for any analysis, the detector's
-candidates (was the ball among them at all: the most ball selection can find).
+candidates (was the ball among them at all: the most ball selection can find). The
+detector is scored on real detections only; the chosen ball is scored as a whole and,
+separately, where it was detected and where tracking filled it in across a gap
+(``interpolated``): a label there tells whether the filled-in position was on the ball.
 """
 
 from __future__ import annotations
 
 import numpy as np
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from openpitch.core.schema.analysis import Analysis, Detection
 from openpitch.core.schema.annotations import in_periods
 from openpitch.core.schema.labels import BALL, Label, Labels
+
+
+class ChosenScores(BaseModel):
+    """Scores of a part of the chosen ball (detected or interpolated positions)."""
+
+    chosen: int = 0
+    correct: int = 0
+    wrong_place: int = 0
+    when_none: int = 0
+    on_negatives: int = 0
+    precision: float = 0.0
+    #: Correct ones of this part over all frames with a ball: the parts add up.
+    recall: float = 0.0
 
 
 class BallScores(BaseModel):
@@ -41,6 +57,9 @@ class BallScores(BaseModel):
     precision: float
     recall: float
     detector_recall: float
+    #: The chosen ball where it was detected, and where it was interpolated.
+    detected: ChosenScores = Field(default_factory=ChosenScores)
+    interpolated: ChosenScores = Field(default_factory=ChosenScores)
 
 
 def _center(det: Detection) -> tuple[float, float]:
@@ -63,7 +82,8 @@ def score_ball(
         raise ValueError("the analysis and the labels belong to different videos")
     chosen_scored = "ball" in analysis.header.params
     frames = with_ball = without_ball = 0
-    chosen = correct = wrong_place = when_none = on_negatives = candidate_hits = 0
+    candidate_hits = 0
+    parts = {False: ChosenScores(), True: ChosenScores()}  # by interpolated
     for f in labels.done_frames(BALL):
         frame = analysis.frames.get(f)
         if frame is None or not in_periods(frame.pts, periods):
@@ -72,8 +92,9 @@ def score_ball(
         here = labels.at(f, BALL)
         balls = [label for label in here if label.verdict == "object"]
         negatives = [label for label in here if label.verdict == "not"]
-        candidates = [d for d in frame.detections if d.cls == BALL]
-        picked = [d for d in candidates if d.track_id is not None] if chosen_scored else []
+        balls_here = [d for d in frame.detections if d.cls == BALL]
+        candidates = [d for d in balls_here if not d.interpolated]  # the detector's
+        picked = [d for d in balls_here if d.track_id is not None] if chosen_scored else []
         if balls:
             with_ball += 1
             if any(_on(d, b, tolerance) for d in candidates for b in balls):
@@ -81,15 +102,25 @@ def score_ball(
         else:
             without_ball += 1
         for d in picked:
-            chosen += 1
+            part = parts[d.interpolated]
+            part.chosen += 1
             if any(_on(d, b, tolerance) for b in balls):
-                correct += 1
+                part.correct += 1
             elif balls:
-                wrong_place += 1
+                part.wrong_place += 1
             else:
-                when_none += 1
+                part.when_none += 1
             if any(_on(d, n, tolerance) for n in negatives):
-                on_negatives += 1
+                part.on_negatives += 1
+    for part in parts.values():
+        part.precision = part.correct / part.chosen if part.chosen else 0.0
+        part.recall = part.correct / with_ball if with_ball else 0.0
+    detected, interpolated = parts[False], parts[True]
+
+    def total(name: str) -> int:
+        return getattr(detected, name) + getattr(interpolated, name)
+
+    chosen, correct = total("chosen"), total("correct")
     return BallScores(
         frames=frames,
         with_ball=with_ball,
@@ -97,11 +128,13 @@ def score_ball(
         chosen_scored=chosen_scored,
         chosen=chosen,
         correct=correct,
-        wrong_place=wrong_place,
-        when_none=when_none,
-        on_negatives=on_negatives,
+        wrong_place=total("wrong_place"),
+        when_none=total("when_none"),
+        on_negatives=total("on_negatives"),
         candidate_hits=candidate_hits,
         precision=correct / chosen if chosen else 0.0,
         recall=correct / with_ball if with_ball else 0.0,
         detector_recall=candidate_hits / with_ball if with_ball else 0.0,
+        detected=detected,
+        interpolated=interpolated,
     )
