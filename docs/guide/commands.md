@@ -120,3 +120,36 @@ To export clips marked in Studio, `openpitch clip pano.mp4 --clip "Goal" --clip 
 (title, number in time order or the start of the id). A clip with a camera path is
 rendered through it as a normal 1920x1080 H.264 video (`--size` for another size,
 `--no-render` to copy the whole panorama instead); the others are copied as usual.
+
+## Tidy up the files of a video
+```sh
+uv run openpitch data status "path/to/session"                  # what there is; writes nothing
+uv run openpitch data move-back "path/to/session"               # data directory -> next to the videos
+uv run openpitch data clean "path/to/session"                   # delete what is no longer needed
+uv run openpitch data compact "path/game.mp4"                    # its annotations and labels
+uv run openpitch data compact "path/game.mp4.annotations.jsonl"  # one file
+```
+`data status` lists, per video, its files next to it, in the data directory and in the
+cache, with sizes: which copy is used, copies next to the video that are behind the one
+in the data directory or differ from it, how many lines of the annotations and labels
+are history, and what can be cleaned (for example the analyses of the parts of a joined
+file). Files in the data directory whose video is not in the folder are listed as
+"video not found here": the video may be on another disk, so they are never cleaned.
+
+When a video's folder could not be written (a camera card, a disk mounted read-only),
+its clips and labels went to the data directory, and they stay there after the folder
+can be written. `data move-back` moves them next to their videos, where they travel
+with the footage; a file already there is replaced only if it is an older version of
+the one moved (`--force` replaces it anyway and keeps it as `.bak`). `--dry-run` lists
+what it would move.
+
+`data clean` deletes machine output that can be made again and is no longer needed,
+such as the analyses and caches of the parts of a joined recording. It lists the files
+with their sizes and asks first. It never deletes clips, labels or videos.
+
+Annotations and labels files keep every change: each move of a clip, each pitch area,
+each suggestion a later run replaced. `data compact` rewrites them to what they say now
+and keeps the old file as `game.mp4.annotations.jsonl.bak` (`--no-backup`: don't).
+Rejected suggestions stay rejected. Studio notices the new file and offers to reload it.
+
+See [design/data.md](../design/data.md).

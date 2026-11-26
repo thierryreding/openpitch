@@ -9,6 +9,7 @@ from openpitch.cli.bench import bench_decode_cmd
 from openpitch.cli.camera import camera_cmd
 from openpitch.cli.clip import clip_cmd
 from openpitch.cli.compare import compare_cmd
+from openpitch.cli.data import data_cmd
 from openpitch.cli.detect import detect_cmd
 from openpitch.cli.evaluate import eval_cmd
 from openpitch.cli.follow import follow_cmd
@@ -52,3 +53,4 @@ main.add_command(compare_cmd)
 main.add_command(join_cmd)
 main.add_command(view_cmd)
 main.add_command(follow_cmd)
+main.add_command(data_cmd)

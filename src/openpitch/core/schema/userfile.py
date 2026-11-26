@@ -10,6 +10,11 @@ Such a file is user data that cannot be rebuilt, so:
 - **Crash safety**: JSONL, append-only, one line per change, written at once. A torn last
   line (a crash during a write) is skipped on load and cut off by the next append; a
   damaged line anywhere else is an error. Loading never writes, so read-only files load.
+- **Changes on disk** (docs/decisions/0018): ``data compact`` and ``data move-back``
+  replace or remove a file, and other programs may append to it. ``AppendOnly`` keeps the
+  file's ``file_stamp`` (device, inode, size, modification time) as of loading and of its own
+  last append, so ``changed`` tells another writer's change from its own, and the owner
+  reloads before it appends again instead of appending into a file replaced under it.
 """
 
 from __future__ import annotations
@@ -69,16 +74,37 @@ def find(
     return None
 
 
+#: What identifies a file's content on disk: (device, inode, size, mtime in ns).
+Stamp = tuple[int, int, int, int]
+
+
+def file_stamp(path: str | os.PathLike[str]) -> Stamp | None:
+    """The ``Stamp`` of ``path``, or None if it does not exist."""
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        return None
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns
+
+
 class Lines:
     """The records of a file as read, with what ``AppendOnly`` needs to know."""
 
-    def __init__(self, records: list[tuple[int, Any]], skipped: list[int], valid: int | None):
+    def __init__(
+        self,
+        records: list[tuple[int, Any]],
+        skipped: list[int],
+        valid: int | None,
+        stamp: Stamp | None = None,
+    ):
         #: (line number, record), the header first.
         self.records = records
         #: Line numbers that could not be read (a torn last line).
         self.skipped = skipped
         #: The size up to the last complete line if the file ends in a torn line.
         self.valid_size = valid
+        #: The file's stamp just before it was read.
+        self.stamp = stamp
 
     def __iter__(self) -> Iterator[tuple[int, Any]]:
         return iter(self.records)
@@ -86,6 +112,9 @@ class Lines:
 
 def read(path: Path, parse: Callable[[str], Any], error: type[Exception]) -> Lines:
     """Parse every line of ``path``; a torn last line is skipped, others raise ``error``."""
+    # Before reading: a write during the read makes the file look changed, never the
+    # other way round.
+    before = file_stamp(path)
     raw = path.read_bytes()
     lines = raw.split(b"\n")
     torn_tail = not raw.endswith(b"\n")
@@ -102,7 +131,7 @@ def read(path: Path, parse: Callable[[str], Any], error: type[Exception]) -> Lin
                 skipped.append(i + 1)
                 continue
             raise error(f"{path}:{i + 1}: {exc}") from exc
-    return Lines(records, skipped, len(raw) - len(lines[-1]) if torn_tail else None)
+    return Lines(records, skipped, len(raw) - len(lines[-1]) if torn_tail else None, before)
 
 
 def create(path: Path, header_line: str) -> None:
@@ -112,18 +141,42 @@ def create(path: Path, header_line: str) -> None:
     os.replace(tmp, path)
 
 
-class AppendOnly:
-    """Appends lines to a file, first cutting off a torn last line if loading found one."""
+class FileChangedError(OSError):
+    """The file was moved or deleted since it was loaded."""
 
-    def __init__(self, path: Path, valid_size: int | None = None) -> None:
+
+class AppendOnly:
+    """Appends lines to a file, first cutting off a torn last line if loading found one.
+
+    ``stamp`` is the file as loaded (None: as it is now); ``changed`` says whether anyone
+    else changed it since then.
+    """
+
+    def __init__(
+        self, path: Path, valid_size: int | None = None, stamp: Stamp | None = None
+    ) -> None:
         self.path = path
         self._valid_size = valid_size
+        self._stamp: Stamp | None = stamp if stamp is not None else file_stamp(path)
+
+    def changed(self) -> bool:
+        """Whether the file is no longer as it was loaded or last appended to by us:
+        replaced (compacted), removed (moved back), or appended to by someone else."""
+        return self._stamp is None or file_stamp(self.path) != self._stamp
 
     def append(self, line: str) -> None:
+        data = line.encode() + b"\n"
         with self.path.open("r+b") as f:
             if self._valid_size is not None:
                 # Only ever cuts an unfinished last line: complete lines stay as written.
                 f.truncate(self._valid_size)
                 self._valid_size = None
             f.seek(0, os.SEEK_END)
-            f.write(line.encode() + b"\n")
+            f.write(data)
+            f.flush()
+            end = f.tell()
+            st = os.fstat(f.fileno())
+        mine = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+        # Another writer's line between ours and the stat shows up as a size we did not
+        # write: then the file counts as changed.
+        self._stamp = mine if st.st_size == end else None

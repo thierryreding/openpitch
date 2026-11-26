@@ -78,6 +78,7 @@ from openpitch.studio.overlay import AnalysisLoader, Overlay
 from openpitch.studio.second import SecondCamera, camera_name, describe_sync
 from openpitch.studio.timeline import ClipMark, Timeline, WhistleMark, format_time
 from openpitch.studio.virtual import VirtualCamera
+from openpitch.studio.watch import DiskWatch
 
 VIDEO_FILTER = "Videos (*.mp4 *.MP4 *.m4v *.mov *.MOV *.mkv *.LRF *.lrf);;All files (*)"
 STITCH_FILTER = "Stitch files (*.stitch.json);;All files (*)"
@@ -712,6 +713,8 @@ class MainWindow(QMainWindow):
         self.second_label.hide()
         #: The folder of the last export, offered again for the next one.
         self.export_dir: Path | None = None
+        # Files changed on disk, and moving files back next to the video (0018).
+        self.disk = DiskWatch(self)
 
         self._make_actions()
         self._update_enabled()
@@ -739,6 +742,7 @@ class MainWindow(QMainWindow):
         file.addSeparator()
         self.export_action = self._action(file, "&Export clips…", "Ctrl+E", self.export_dialog)
         self.proxy_action = self._action(file, "Make &proxy", None, self.make_proxy)
+        self._action(file, "&Move files next to the video", None, self.disk.move_back)
         file.addSeparator()
         self._action(file, "&Quit", QKeySequence.StandardKey.Quit, self.close, video=False)
 
@@ -1072,6 +1076,7 @@ class MainWindow(QMainWindow):
         self._show_saved_location()
         self._refresh_clips()
         self._update_enabled()
+        self.disk.opened()
         self.server.open(path, use_proxy=self.use_proxy)
 
     def _opened(self, video: OpenedVideo) -> None:
@@ -1110,6 +1115,7 @@ class MainWindow(QMainWindow):
         )
         self._refresh_clips()
         self._update_enabled()
+        self.disk.opened()
         frame, self._reopen_at = self._reopen_at, 0
         self.seek(min(frame, len(video.index) - 1))
 
@@ -1134,6 +1140,7 @@ class MainWindow(QMainWindow):
             return
         self.overlay = Overlay(analysis)
         self.overlay_path = path
+        self.disk.analysis_loaded(path)
         self._update_overlay()
         self._update_enabled()
         models = ", ".join(m.name for m in analysis.header.models) or "no model"
@@ -1209,6 +1216,7 @@ class MainWindow(QMainWindow):
             return
         fps = float(video.info.fps_avg) if video.info.fps_avg else 30.0
         self.labeler = BallLabeler(labels, video.info.height, fps)
+        self.disk.watch()
         self.view.labeling = True
         self.view.setCursor(Qt.CursorShape.CrossCursor)
         self.statusBar().showMessage(
@@ -1254,6 +1262,7 @@ class MainWindow(QMainWindow):
             return
         done = self.labeler.done
         self.labeler = None
+        self.disk.watch()
         self.view.labeling = False
         self.view.ball_label = None
         self.view.label_caption = ""

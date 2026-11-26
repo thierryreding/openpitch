@@ -16,6 +16,7 @@
   - [panorama.md](design/panorama.md): the two-camera rig stitched into one panorama video
   - [sharing.md](design/sharing.md): uploading footage for coaches, destinations, privacy
   - [schema.md](design/schema.md): JSONL schema draft (replaced by generated docs later)
+  - [data.md](design/data.md): the files of a video, tidying them up (`openpitch data`)
   - [models.md](design/models.md): models and references to evaluate
 - Open questions and tasks are GitHub issues, labeled `question`, `decision-needed`,
   `task`, etc. [issues/](issues/) holds drafts until they are filed.

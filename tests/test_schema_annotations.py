@@ -343,3 +343,45 @@ def test_points_match_within_tolerance(tmp_path):
     a.delete(g.id)  # rejected
     result = a.seed([goal(1040), goal(5000)], "goals", tolerance=60)
     assert (result.added, result.kept_rejected) == (1, 1)
+
+
+def test_own_appends_do_not_count_as_changes_on_disk(tmp_path):
+    path = tmp_path / "a.jsonl"
+    a = Annotations.open(path, VIDEO)
+    a.put(Event(pts_start=0, pts_end=100))
+    a.put_view(View(area=[(0, 0), (10, 0), (10, 10)]))
+    assert not a.changed_on_disk()
+    assert not Annotations.load(path).changed_on_disk()
+
+
+def test_writes_reload_a_file_changed_on_disk_first(tmp_path):
+    """Another writer's lines are not lost, and nothing goes into a replaced file."""
+    path = tmp_path / "a.jsonl"
+    a = Annotations.open(path, VIDEO)
+    mine = a.put(Event(pts_start=0, pts_end=100))
+    b = Annotations.load(path)
+    theirs = b.put(Event(pts_start=200, pts_end=300))
+    assert a.changed_on_disk()
+    later = a.put(Event(pts_start=400, pts_end=500))
+    assert [e.id for e in a.events] == [mine.id, theirs.id, later.id]
+    assert [e.id for e in Annotations.load(path).events] == [mine.id, theirs.id, later.id]
+
+    # Replaced by rename (as compacting does): the old inode is never written again.
+    old = path.read_bytes()
+    tmp = tmp_path / "new.jsonl"
+    tmp.write_bytes(old)
+    os.replace(tmp, path)
+    assert a.changed_on_disk()
+    a.delete(mine.id)
+    assert not a.changed_on_disk()
+    assert [e.id for e in Annotations.load(path).events] == [theirs.id, later.id]
+
+
+def test_a_file_moved_away_is_not_written(tmp_path):
+    path = tmp_path / "a.jsonl"
+    a = Annotations.open(path, VIDEO)
+    path.rename(tmp_path / "moved.jsonl")
+    assert a.changed_on_disk()
+    with pytest.raises(OSError, match="moved or deleted"):
+        a.put(Event(pts_start=0, pts_end=100))
+    assert not path.exists()

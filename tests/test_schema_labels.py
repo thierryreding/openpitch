@@ -104,3 +104,16 @@ def test_location_like_annotations(videos, tmp_path):
         assert path.parent != ro and path.name.endswith(".labels.jsonl")
     finally:
         ro.chmod(0o755)
+
+
+def test_labels_reload_before_writing_a_file_changed_on_disk(tmp_path):
+    path = tmp_path / "x.labels.jsonl"
+    mine = Labels.open(path, VIDEO)
+    mine.set_ball(1, 1, (0, 0, 10, 10))
+    assert not mine.changed_on_disk()
+    theirs = Labels.load(path)
+    theirs.set_ball(2, 2, (0, 0, 10, 10))
+    assert mine.changed_on_disk()
+    mine.set_ball(3, 3, None)
+    assert mine.done_frames("ball") == [1, 2, 3]
+    assert Labels.load(path).done_frames("ball") == [1, 2, 3]
