@@ -314,7 +314,8 @@ action in the clip. Settings are a `FollowSpec`, whose digest is the path's
 `generator.params`.
 - **Target** per analyzed frame of a tracked analysis, in yaw and pitch (degrees,
   `panorama_to_angles`, the inverse of the view's centre ray): the chosen ball (a
-  candidate with a track id from the ball selection, score at least 0.1); else, for
+  candidate with a track id from the ball selection, score at least 0.1, filled-in
+  balls included: their score is the lower of the two detections around them); else, for
   2 s after the ball was last seen, the players within 15° of where it was (their
   centre weighted by score); else all players, only the tracked ones when the tracking
   had a pitch area (it leaves people outside it without an id). Ball candidates of an

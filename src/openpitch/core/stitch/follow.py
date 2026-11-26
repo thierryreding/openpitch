@@ -4,11 +4,12 @@
 
 1. **Target**, per analyzed frame, in yaw and pitch (degrees, ``panorama_to_angles``):
    the chosen ball (a tracked analysis' ball path, ``openpitch.core.track.ball``) when
-   it is there with a score of at least ``ball_conf``; else, for ``ball_memory``
-   seconds after the ball was last seen, the players within ``near_ball`` degrees of
-   where it was (their centre, weighted by score); else all players on the pitch (the
-   tracked ones when the tracking had a pitch area). Frames with none of these keep the
-   last target.
+   it is there with a score of at least ``ball_conf`` (also where tracking filled it
+   in across a gap: such a ball has the lower score of the two detections around it);
+   else, for ``ball_memory`` seconds after the ball was last seen, the players within
+   ``near_ball`` degrees of where it was (their centre, weighted by score); else all
+   players on the pitch (the tracked ones when the tracking had a pitch area). Frames
+   with none of these keep the last target.
 2. **Zoom**: the spread of those players (``spread_low`` to ``spread_high`` quantiles of
    their yaw) times ``margin``, clamped to ``min_fov``..``max_fov``.
 3. **Smoothing**: on a regular grid of ``grid`` seconds, a Gaussian-weighted mean of

@@ -280,3 +280,17 @@ def test_follow_cli(tmp_path):
     assert path.suggested and path.keys[-1].yaw > path.keys[0].yaw
     res = runner.invoke(main, ["follow", str(video), "--clip", "2"])
     assert res.exit_code != 0 and "no clip" in res.output
+
+
+def test_an_interpolated_ball_is_a_target(tmp_path):
+    # Tracking filled in the ball between two detections; its score is the lower of
+    # theirs, so it counts wherever they do.
+    frame = _frame(0, 10.0, [-30.0])
+    filled = [
+        d.model_copy(update={"interpolated": True}) if d.cls == "ball" else d
+        for d in frame.detections
+    ]
+    targets = frame_targets(
+        LAYOUT, [frame.model_copy(update={"detections": filled})], SIZE, TB, ball_chosen=True
+    )
+    assert targets[0].kind == "ball" and targets[0].yaw == pytest.approx(10.0, abs=0.1)
