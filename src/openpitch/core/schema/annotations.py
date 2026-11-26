@@ -328,6 +328,26 @@ def periods(annotations: Annotations) -> list[Span]:
     )
 
 
+def clips(annotations: Annotations) -> list[Event]:
+    """The clips of a video (spans that are not playing time), in time order."""
+    return sorted(
+        (e for e in annotations.events if e.is_span and e.event_type != PERIOD),
+        key=lambda e: e.pts_start,  # type: ignore[arg-type,return-value]
+    )
+
+
+def find_clip(events: list[Event], name: str) -> Event | None:
+    """A clip of ``events`` by its title, its number in that order (1, 2, ...) or the
+    start of its id (when only one id starts so)."""
+    for event in events:
+        if event.title == name:
+            return event
+    if name.isdigit() and 1 <= int(name) <= len(events):
+        return events[int(name) - 1]
+    hits = [e for e in events if e.id.startswith(name)]
+    return hits[0] if len(hits) == 1 else None
+
+
 def in_periods(pts: int, spans: list[Span] | None) -> bool:
     """Whether ``pts`` is inside one of ``spans``; no spans (None or empty) means all of
     the video counts."""

@@ -2,7 +2,8 @@
 
 - Status: proposed
 - Date: 2026-11-09, amended 2026-11-25 (the `stitch` step of panoramas, 0012; the `join`
-  step of split recordings, 0015)
+  step of split recordings, 0015) and 2026-11-26 (the `view` step of clips rendered
+  through a camera path, 0016)
 
 ## Context
 Coaches work on recodes: 1080p files made by `openpitch recode`, often from a game file
@@ -18,13 +19,13 @@ Studio only ever sees the recode, so it cannot write the link into the annotatio
 across machines.
 
 ## Decision
-- Every file written by `clip`, `recode`, `stitch` and `join` carries its lineage in a
-  container metadata tag `org.openpitch.provenance` (an MP4/MOV `mdta` key, written with
+- Every file written by `clip`, `recode`, `stitch`, `join` and a rendered export (`view`)
+  carries its lineage in a container metadata tag `org.openpitch.provenance` (an MP4/MOV `mdta` key, written with
   `movflags=use_metadata_tags`; a Matroska tag, which Matroska upper-cases, so readers
   match the key case-insensitively).
 - The value is JSON, `{"v": 1, "steps": [...]}`. Steps run from the original footage to
   this file, one per operation, and each new file appends its step to the lineage of its
-  source. A step has `op` (`clip`, `recode`, `stitch` or `join`), `source` (`content_hash` as in 0008,
+  source. A step has `op` (`clip`, `recode`, `stitch`, `join` or `view`), `source` (`content_hash` as in 0008,
   `file_name` as a hint, `width`, `height`, video `time_base`), `pts_offset`,
   `created_at` and `tool`.
 - Time maps back per step: `source_pts = seconds / source.time_base + pts_offset`, with
@@ -51,6 +52,11 @@ across machines.
   part.time_base + part_start`. Image coordinates are the same as in the parts. As
   with `stitch`, the parts' own earlier steps are found from their fingerprints; the
   first part's lineage comes before the `join` step.
+- A `view` step (a clip of a panorama rendered through a virtual camera path, 0016)
+  maps time like a `clip` step (`pts_offset`: the pts of its first frame in the
+  panorama). `view` holds the picture size, the projection and the camera path
+  (keyframes in the panorama's pts); pixels map back through it and the layout of the
+  `stitch` step before it, not by a scale. A file with a `view` step is not a panorama.
 - Readers ignore unknown fields, so steps can gain fields (e.g. a crop for twin-mode
   exports) within version 1. A missing, unreadable or newer tag means no lineage, never
   an error.
@@ -65,7 +71,7 @@ across machines.
   lineage is then lost, but the file still works.
 - The file name of each source travels with the file. It is only a hint for finding the
   original; identity is the fingerprint.
-- Readers from before the `stitch` or `join` step see a panorama or a joined file as
+- Readers from before the `stitch`, `join` or `view` step see such a file as
   having no lineage (an unknown `op` makes the tag unreadable for them), which is the
   documented fallback. Tags written before these steps read unchanged: the new fields
   are optional.

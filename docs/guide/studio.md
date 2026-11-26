@@ -228,6 +228,11 @@ exported to. Files are named after the video and their times, for example
 `game_001230-001315.mp4` for 12:30 to 13:15, and existing files are never
 overwritten.
 
+In a panorama, a clip with a camera path ("Camera paths on clips") is exported as a
+normal 1080p video that pans and zooms along the path, ready to send to players. That
+takes longer than copying: with an NVIDIA GPU about as long as the clip, without one
+about two to three times as long. Clips without a path are copied as before.
+
 Progress and a Cancel button are in the status bar, and Studio stays usable while it
 runs. Cancelling keeps the clips that are already finished.
 

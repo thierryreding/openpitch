@@ -45,7 +45,26 @@ def _summary(r: ClipResult, marked: tuple[float, float]) -> str:
 
 @click.command("clip")
 @click.argument("video", type=click.Path(exists=True, dir_okay=False, path_type=Path))
-@click.argument("ranges", nargs=-1, required=True)
+@click.argument("ranges", nargs=-1)
+@click.option(
+    "--clip",
+    "clip_names",
+    multiple=True,
+    help="A clip marked in Studio instead of a range: its title, number in time order or"
+    " the start of its id. Repeat for several. A clip of a panorama with a camera path is"
+    " rendered through it.",
+)
+@click.option(
+    "--no-render",
+    is_flag=True,
+    help="Copy clips with a camera path like the others, the whole panorama.",
+)
+@click.option(
+    "--size",
+    default="1920x1080",
+    show_default=True,
+    help="Picture size WIDTHxHEIGHT of clips rendered through their camera path.",
+)
 @click.option(
     "-o",
     "--output",
@@ -66,6 +85,9 @@ def _summary(r: ClipResult, marked: tuple[float, float]) -> str:
 def clip_cmd(
     video: Path,
     ranges: tuple[str, ...],
+    clip_names: tuple[str, ...],
+    no_render: bool,
+    size: str,
     output: Path | None,
     output_dir: Path | None,
     no_audio: bool,
@@ -80,7 +102,20 @@ def clip_cmd(
     keyframe at or after END: nothing marked is cut off, and a clip may be up to one
     keyframe interval longer on each side. Each output is named
     <video>_<HHMMSS>-<HHMMSS>.<ext> unless -o is given.
+
+    With --clip, clips marked in Studio are exported. Those of a panorama with a camera
+    path are rendered through it as a normal video (H.264, --size), over the same
+    keyframe-snapped range.
     """
+    if bool(ranges) == bool(clip_names):
+        raise click.UsageError("give RANGES or --clip, not both")
+    if len(ranges) + len(clip_names) > 1 and output is not None:
+        raise click.UsageError("-o/--output works with a single range; use --output-dir")
+    if clip_names:
+        _export_marked(
+            video, clip_names, output, output_dir, no_audio, dry_run, force, no_render, size
+        )
+        return
     if output is not None and len(ranges) > 1:
         raise click.UsageError("-o/--output works with a single range; use --output-dir")
     if output is not None and output_dir is not None:
@@ -156,3 +191,111 @@ def clip_cmd(
             except (ValueError, OSError) as e:
                 raise click.ClickException(f"{dst.name}: {e}") from e
         click.echo(_summary(result, marked_s))
+
+
+def _progress_bar(label: str):
+    bar = click.progressbar(length=1000, label=label, file=None)
+    done = [0]
+
+    def progress(fraction: float) -> None:
+        step = int(fraction * 1000)
+        if step > done[0]:
+            bar.update(step - done[0])
+            done[0] = step
+
+    return bar, progress
+
+
+def _export_marked(
+    video: Path,
+    names: tuple[str, ...],
+    output: Path | None,
+    output_dir: Path | None,
+    no_audio: bool,
+    dry_run: bool,
+    force: bool,
+    no_render: bool,
+    size: str,
+) -> None:
+    """``--clip``: export clips from the video's annotations, rendering those with a
+    camera path."""
+    from openpitch.cli.view import _size
+    from openpitch.core.fingerprint import fingerprint
+    from openpitch.core.schema.annotations import Annotations, find_annotations, find_clip
+    from openpitch.core.schema.annotations import clips as clip_events
+    from openpitch.core.stitch.camerapath import fits
+    from openpitch.core.stitch.render import RenderSettings, render_clip
+    from openpitch.core.stitch.view import find_layout
+
+    width, height = _size(size)
+    index = load_frame_index(video)
+    found = find_annotations(index.content_hash or fingerprint(video), video)
+    if found is None:
+        raise click.ClickException(f"{video.name} has no clips (no annotations file)")
+    events = clip_events(Annotations.load(found))
+    chosen = []
+    for name in names:
+        event = find_clip(events, name)
+        if event is None:
+            raise click.ClickException(f"no clip {name!r} ({len(events)} clips)")
+        chosen.append(event)
+    layout = find_layout(video) if not no_render else None
+    first = index.pts_of(0)
+    settings = RenderSettings(width=width, height=height, audio=not no_audio)
+    for event in chosen:
+        start, end = index.seconds(event.pts_start - first), index.seconds(event.pts_end - first)
+        dst = output or default_output(video, start, end, output_dir)
+        path = event.camera_path if layout is not None else None
+        plan = plan_clip(index, event.pts_start, event.pts_end)
+        a, b = index.seconds(plan.pts_in - first), index.seconds(plan.pts_out - first)
+        how = "rendered through its camera path" if path is not None else "copied"
+        if dry_run:
+            click.echo(f"{dst.name}: {_fmt_s(a)}-{_fmt_s(b)}, {how}")
+            continue
+        if dst.exists() and not force:
+            raise click.ClickException(f"output exists (use --force to overwrite): {dst}")
+        if output_dir is not None:
+            output_dir.mkdir(parents=True, exist_ok=True)
+        if path is not None and fits(path, layout) is False:
+            click.echo(
+                f"{dst.name}: the camera path was made for another stitch of the panorama;"
+                " it may look elsewhere than intended"
+            )
+        bar, progress = _progress_bar(dst.name)
+        with bar:
+            try:
+                if path is None:
+                    result = export_clip(
+                        video,
+                        dst,
+                        event.pts_start,
+                        event.pts_end,
+                        index=index,
+                        audio=not no_audio,
+                        progress=progress,
+                    )
+                else:
+                    result = render_clip(
+                        video,
+                        dst,
+                        event.pts_start,
+                        event.pts_end,
+                        path,
+                        settings,
+                        layout=layout,
+                        index=index,
+                        progress=progress,
+                    )
+            except KeyboardInterrupt:
+                click.echo()
+                raise click.ClickException(f"cancelled, no output written for {dst.name}") from None
+            except (ValueError, OSError) as e:
+                raise click.ClickException(f"{dst.name}: {e}") from e
+        if path is None:
+            click.echo(_summary(result, (start, end)))
+        else:
+            click.echo(
+                f"{dst.name}: {_fmt_s(a)}-{_fmt_s(b)} rendered, {result.frames} frames"
+                f" {result.width}x{result.height} at {result.fps:.1f} frames/s ({result.encoder},"
+                f" maps {result.maps}), audio {result.audio}, {_fmt_bytes(result.output_bytes)}"
+            )

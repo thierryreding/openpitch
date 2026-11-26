@@ -2013,13 +2013,15 @@ class MainWindow(QMainWindow):
             self.export(events, self.export_dir)
 
     def export(self, events: list[Event], directory: Path) -> Job:
-        """Export clips by stream copy in a worker process; returns the running job."""
+        """Export clips in a worker process; returns the running job. Clips of a panorama
+        with a camera path are rendered through it (1080p), the others copied."""
         assert self.video is not None and self.index is not None
         ranges = [(e.pts_start, e.pts_end) for e in events]
         outputs = unique_outputs(self.video.path, self.index, ranges, directory)  # type: ignore[arg-type]
+        panorama = self.virtual is not None
         requests = [
-            ClipRequest(dst, pts_in, pts_out)
-            for dst, (pts_in, pts_out) in zip(outputs, ranges, strict=True)
+            ClipRequest(dst, pts_in, pts_out, e.camera_path if panorama else None)
+            for dst, (pts_in, pts_out), e in zip(outputs, ranges, events, strict=True)
         ]
         return self._run_job(
             Job(export_clips, self.video.path, requests),
@@ -2054,7 +2056,13 @@ class MainWindow(QMainWindow):
 
     def _exported(self, results) -> None:
         folder = Path(results[0].output).parent if results else ""
-        self.statusBar().showMessage(f"Exported {len(results)} clip(s) to {folder}")
+        rendered = [r for r in results if hasattr(r, "maps")]
+        text = f"Exported {len(results)} clip(s) to {folder}"
+        if rendered:
+            text += f", {len(rendered)} rendered through their camera path"
+            if any(r.fits is False for r in rendered):
+                text += " (some made for another stitch of the panorama)"
+        self.statusBar().showMessage(text)
 
     def make_proxy(self) -> Job | None:
         """Make a preview proxy of the open video in a worker process, then use it."""

@@ -47,7 +47,12 @@ def follow_cmd(
     The paths go into the panorama's annotations file as suggestions, to review in Studio.
     A clip with a confirmed or hand-made path keeps it; a suggested one is replaced.
     """
-    from openpitch.core.schema.annotations import PERIOD, Annotations, find_annotations
+    from openpitch.core.schema.annotations import (
+        Annotations,
+        find_annotations,
+        find_clip,
+    )
+    from openpitch.core.schema.annotations import clips as clip_events
     from openpitch.core.stitch.follow import (
         ClipSpan,
         FollowSpec,
@@ -72,16 +77,13 @@ def follow_cmd(
     if found is None:
         raise click.ClickException(f"{panorama.name} has no clips (no annotations file)")
     annotations = Annotations.load(found)
-    events = sorted(
-        (e for e in annotations.events if e.is_span and e.event_type != PERIOD),
-        key=lambda e: e.pts_start,
-    )
+    events = clip_events(annotations)
     if all_clips:
         chosen = events
     else:
         chosen = []
         for name in clips:
-            match = _match(events, name)
+            match = find_clip(events, name)
             if match is None:
                 raise click.ClickException(f"no clip {name!r} ({len(events)} clips)")
             chosen.append(match)
@@ -116,14 +118,3 @@ def follow_cmd(
     missing = [e for e in chosen if e.id not in result.paths]
     if missing:
         click.echo(f"{len(missing)} clips have nobody to follow (no tracking there)")
-
-
-def _match(events, name: str):
-    """A clip by its title, its number in time order, or the start of its id."""
-    for e in events:
-        if e.title == name:
-            return e
-    if name.isdigit() and 1 <= int(name) <= len(events):
-        return events[int(name) - 1]
-    hits = [e for e in events if e.id.startswith(name)]
-    return hits[0] if len(hits) == 1 else None

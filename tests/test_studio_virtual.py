@@ -355,3 +355,17 @@ def test_follow_the_action_job(app, window, tmp_path, monkeypatch):
     assert "suggested" in window.statusBar().currentMessage()
     assert next(c for c in window.timeline.clips if c.id == clip.id).path_suggested
     assert window.virtual.camera.yaw > -10  # following the ball to the right
+
+    # Export renders a clip with a path through it, 1080p.
+    import av
+
+    out = tmp_path / "export"
+    out.mkdir()
+    window.export([window.annotations.get(clip.id)], out)
+    _until(app, lambda: window.job is None, timeout=120)
+    assert not errors, errors[0]
+    assert "rendered through their camera path" in window.statusBar().currentMessage()
+    (rendered,) = out.iterdir()
+    with av.open(str(rendered)) as c:
+        cc = c.streams.video[0].codec_context
+        assert (cc.width, cc.height, cc.name) == (1920, 1080, "h264")

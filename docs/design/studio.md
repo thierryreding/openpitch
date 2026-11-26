@@ -271,6 +271,11 @@ paths"; `camera_path` in [schema.md](schema.md)).
   else the video's newest tracked file. The job only computes; Studio puts the paths
   into the annotations it holds (`apply_paths`: a reviewed or hand-made path stays),
   then follows the new path at the playhead.
+- **Export.** In a panorama, Export clips renders a clip with a camera path through it
+  (`ClipRequest.camera_path`, `openpitch.core.stitch.render`, 1920x1080 H.264) over the
+  same keyframe-snapped range a copy would have; clips without a path are copied as
+  before. The status bar says how many were rendered, and whether a path was made for
+  another stitch.
 
 ## Jobs
 Export, proxy generation, the second camera's audio sync, detection, tracking, camera

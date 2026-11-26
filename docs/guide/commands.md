@@ -115,3 +115,8 @@ or the start of its id. `--dead-zone` (default 0.3 of half the picture) and `--s
 The paths are saved in the panorama's annotations file as suggestions: review them in
 Studio ([studio.md](studio.md), "Camera paths on clips"). Running it again replaces only
 paths nobody reviewed; a confirmed or hand-made path stays.
+
+To export clips marked in Studio, `openpitch clip pano.mp4 --clip "Goal" --clip 3`
+(title, number in time order or the start of the id). A clip with a camera path is
+rendered through it as a normal 1920x1080 H.264 video (`--size` for another size,
+`--no-render` to copy the whole panorama instead); the others are copied as usual.
