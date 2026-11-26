@@ -131,7 +131,11 @@ def read(path: Path, parse: Callable[[str], Any], error: type[Exception]) -> Lin
                 skipped.append(i + 1)
                 continue
             raise error(f"{path}:{i + 1}: {exc}") from exc
-    return Lines(records, skipped, len(raw) - len(lines[-1]) if torn_tail else None, before)
+    # Only a last line that did not parse is cut on the next append. A complete record
+    # without its newline (written by hand or another tool) stays: append adds the
+    # newline before its own line.
+    cut = torn_tail and bool(skipped)
+    return Lines(records, skipped, len(raw) - len(lines[-1]) if cut else None, before)
 
 
 def create(path: Path, header_line: str) -> None:
@@ -171,7 +175,11 @@ class AppendOnly:
                 # Only ever cuts an unfinished last line: complete lines stay as written.
                 f.truncate(self._valid_size)
                 self._valid_size = None
-            f.seek(0, os.SEEK_END)
+            end = f.seek(0, os.SEEK_END)
+            if end > 0:
+                f.seek(end - 1)
+                if f.read(1) != b"\n":
+                    data = b"\n" + data
             f.write(data)
             f.flush()
             end = f.tell()

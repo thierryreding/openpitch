@@ -120,6 +120,19 @@ def test_torn_last_line_is_skipped_and_cut_on_append(tmp_path):
     assert c.skipped == []
 
 
+def test_complete_last_line_without_newline_is_kept_on_append(tmp_path):
+    path = tmp_path / "a.jsonl"
+    a = Annotations.open(path, VIDEO)
+    kept = a.put(Event(pts_start=0, pts_end=100))
+    path.write_bytes(path.read_bytes().rstrip(b"\n"))  # e.g. saved by an editor
+
+    b = Annotations.load(path)
+    assert b.skipped == [] and [e.id for e in b.events] == [kept.id]
+    later = b.put(Event(pts_start=500, pts_end=600))
+    c = Annotations.load(path)
+    assert [e.id for e in c.events] == [kept.id, later.id]
+
+
 def test_damaged_line_in_the_middle_is_an_error(tmp_path):
     path = tmp_path / "a.jsonl"
     Annotations.open(path, VIDEO).put(Event(pts_start=0, pts_end=100))
