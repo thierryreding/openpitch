@@ -273,7 +273,9 @@ your footage (and, later, what a model trains on). Analysis > Label the ball (**
 ball in 40 frames at once, each as a close-up from the full-resolution video. Click
 every close-up where the green box is not on the ball, then Save: the right ones are
 labeled as the ball, the wrong ones as "not a ball" (the hard cases, worth the most for
-training later). The next 40 follow. Frames marked wrong are left for clicking the ball
+training later). **Right-click** a close-up you are not sure about: it gets a "?" and
+is saved as nothing, so a guess never ends up in the labels (it is not shown again until
+you reopen the review). Clicking again undoes either mark. The next 40 follow. Frames marked wrong are left for clicking the ball
 in them.
 
 A few hundred frames, spread over different parts of the game, are enough to measure.

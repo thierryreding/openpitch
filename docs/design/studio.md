@@ -171,8 +171,10 @@ label, keyframes first: a keyframe decodes on its own, any other frame needs the
 from the keyframe before it. On the 4K60 HEVC Osmo footage (a keyframe a second) that
 took a page from 76 s to 7 s in software and from 22 s to 3.4 s with NVDEC. Crops decode
 on a thread of their own, in frame order, and show as they arrive. Clicking a crop marks it
-wrong; saving labels the right ones as the ball (`verified`) and the wrong ones as
-negatives, which keeps those frames out of later pages.
+wrong, right-clicking marks it unsure; saving labels the right ones as the ball
+(`verified`) and the wrong ones as negatives, which keeps those frames out of later
+pages. Unsure ones get no label (ground truth holds only what a person is sure of) and
+are skipped for as long as the dialog is open.
 
 ## Second camera
 For a two-camera rig ([panorama.md](panorama.md)) people check the overlap and the sync

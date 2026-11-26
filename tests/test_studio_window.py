@@ -586,12 +586,22 @@ def test_review_dialog_labels_right_and_wrong(app, window):
         dialog.grab()  # paints the crops
         dialog.tiles[3].mousePressEvent(None)  # marks it wrong
         wrong = dialog.items[3].frame
+        dialog._toggle(7, unsure=True)  # a right click: not sure
+        dialog.grab()  # paints the "?"
+        unsure = dialog.items[7].frame
+        dialog._toggle(9, unsure=True)
+        dialog._toggle(9)  # changed its mind: wrong after all
+        assert not dialog.items[9].unsure and dialog.items[9].wrong
+        dialog._toggle(9)  # and right
         dialog.save()
-        assert (dialog.saved_right, dialog.saved_wrong) == (PAGE - 1, 1)
-        assert len(dialog.items) == 5 and wrong not in [it.frame for it in dialog.items]
+        assert (dialog.saved_right, dialog.saved_wrong) == (PAGE - 2, 1)
+        assert dialog.skipped == {unsure}
+        shown = [it.frame for it in dialog.items]
+        assert len(dialog.items) == 5 and wrong not in shown and unsure not in shown
         again = Labels.load(labels.path)
-        assert len(again.done_frames("ball")) == PAGE - 1
+        assert len(again.done_frames("ball")) == PAGE - 2
         assert [label.verdict for label in again.at(wrong, "ball")] == ["not"]
+        assert again.at(unsure, "ball") == [] and not again.is_done(unsure, "ball")
     finally:
         dialog.done(0)
 

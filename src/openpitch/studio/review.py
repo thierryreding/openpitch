@@ -3,8 +3,10 @@
 
 Analysis > Review the chosen ball shows the chosen ball of a tracked analysis in many
 frames at once, each as a crop of the full-resolution frame around it. Clicking a crop
-marks it wrong. Saving labels the right ones as the ball of their frame and the wrong
-ones as "not a ball" (a negative), then shows the next page. Judging a crop takes far
+marks it wrong, right-clicking marks it "not sure". Saving labels the right ones as the
+ball of their frame and the wrong ones as "not a ball" (a negative), leaves the unsure
+ones unlabeled (they are not shown again while the dialog is open), then shows the next
+page. Judging a crop takes far
 less time than finding the ball in a frame, and the wrong ones are exactly the hard
 cases (boots, leaves, lights) a model has to learn.
 
@@ -57,6 +59,8 @@ class Item:
     image: QImage | None = None
     box: tuple[float, float, float, float] | None = None
     wrong: bool = False
+    #: Not sure: saved as nothing, so it stays unlabeled.
+    unsure: bool = False
 
 
 def pick(
@@ -65,13 +69,15 @@ def pick(
     index: FrameIndex,
     count: int,
     periods: list[tuple[int, int]] | None = None,
+    skip: set[int] | frozenset[int] = frozenset(),
 ) -> list[Item]:
     """Up to ``count`` frames with a chosen ball and no ball label yet (neither the ball
-    nor a rejected one), inside the playing time if ``periods``, spread evenly."""
+    nor a rejected one), inside the playing time if ``periods``, spread evenly. Frames
+    in ``skip`` (judged unsure) are left out."""
     keyframes = set(index.keyframes)
     at_keys, others = [], []
     for f in sorted(analysis.frames):
-        if labels.is_done(f, BALL) or labels.at(f, BALL):
+        if f in skip or labels.is_done(f, BALL) or labels.at(f, BALL):
             continue
         if not in_periods(analysis.frames[f].pts, periods):
             continue
@@ -152,7 +158,8 @@ class CropLoader(QObject):
 
 
 class Tile(QWidget):
-    toggled = Signal(int)
+    #: The tile's index; True for "not sure" (a right click), False for wrong.
+    toggled = Signal(int, bool)
 
     def __init__(self, i: int) -> None:
         super().__init__()
@@ -166,7 +173,8 @@ class Tile(QWidget):
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if self.item is not None and self.item.image is not None:
-            self.toggled.emit(self.i)
+            right = event is not None and event.button() == Qt.MouseButton.RightButton
+            self.toggled.emit(self.i, right)
 
     def paintEvent(self, event: QPaintEvent) -> None:
         p = QPainter(self)
@@ -181,7 +189,8 @@ class Tile(QWidget):
         scale = TILE / item.image.width()
         p.drawImage(QRectF(0, 0, TILE, item.image.height() * scale), item.image)
         x1, y1, x2, y2 = item.box or (0, 0, 0, 0)
-        p.setPen(QPen(QColor("#ff3030" if item.wrong else "#40ff40"), 2))
+        color = "#ff3030" if item.wrong else "#a0a0a0" if item.unsure else "#40ff40"
+        p.setPen(QPen(QColor(color), 2))
         pad = 4
         p.drawRect(
             QRectF(
@@ -196,6 +205,13 @@ class Tile(QWidget):
             p.setPen(QPen(QColor("#ff3030"), 3))
             p.drawLine(6, 6, TILE - 6, TILE - 6)
             p.drawLine(TILE - 6, 6, 6, TILE - 6)
+        elif item.unsure:
+            p.fillRect(self.rect(), QColor(0, 0, 0, 120))
+            font = p.font()
+            font.setPointSize(28)
+            p.setFont(font)
+            p.setPen(QColor("#d0d0d0"))
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "?")
 
 
 class BallReview(QDialog):
@@ -218,6 +234,8 @@ class BallReview(QDialog):
         self.items: list[Item] = []
         self.page = 0
         self.saved_right = self.saved_wrong = 0
+        #: Frames judged "not sure": not labeled, not shown again in this dialog.
+        self.skipped: set[int] = set()
         self.loader = CropLoader(video, index, hwaccel)
         self.loader.ready.connect(self._ready)
         self.loader.failed.connect(self._failed)
@@ -239,7 +257,10 @@ class BallReview(QDialog):
         buttons.addWidget(close)
         buttons.addWidget(self.save_button)
         layout = QVBoxLayout(self)
-        hint = QLabel("Click every crop whose green box is not on the ball, then save.")
+        hint = QLabel(
+            "Click every crop whose green box is not on the ball, right-click the ones"
+            " you are not sure about (they stay unlabeled), then save."
+        )
         layout.addWidget(hint)
         layout.addLayout(grid)
         layout.addLayout(buttons)
@@ -247,7 +268,7 @@ class BallReview(QDialog):
 
     def next_page(self) -> None:
         self.page += 1
-        self.items = pick(self.analysis, self.labels, self.index, PAGE, self.periods)
+        self.items = pick(self.analysis, self.labels, self.index, PAGE, self.periods, self.skipped)
         for tile, item in zip(self.tiles, [*self.items, *[None] * PAGE], strict=False):
             tile.set_item(item)
         self.save_button.setEnabled(bool(self.items))
@@ -256,12 +277,13 @@ class BallReview(QDialog):
             self.loader.load(self.page, [(i, it.frame, it.bbox) for i, it in enumerate(self.items)])
 
     def _caption(self) -> None:
-        left = len(pick(self.analysis, self.labels, self.index, 10**9, self.periods))
+        left = len(pick(self.analysis, self.labels, self.index, 10**9, self.periods, self.skipped))
         self.caption.setText(
-            f"Saved {self.saved_right} right, {self.saved_wrong} wrong;"
-            f" {left} chosen balls not labeled yet"
+            f"Saved {self.saved_right} right, {self.saved_wrong} wrong,"
+            f" {len(self.skipped)} not sure; {left} chosen balls not labeled yet"
             if self.items
-            else f"Saved {self.saved_right} right, {self.saved_wrong} wrong; nothing left"
+            else f"Saved {self.saved_right} right, {self.saved_wrong} wrong,"
+            f" {len(self.skipped)} not sure; nothing left"
         )
 
     @Slot(int, int, object, object)
@@ -275,9 +297,12 @@ class BallReview(QDialog):
     def _failed(self, message: str) -> None:
         self.caption.setText(f"Could not decode: {message}")
 
-    def _toggle(self, i: int) -> None:
+    def _toggle(self, i: int, unsure: bool = False) -> None:
         item = self.items[i]
-        item.wrong = not item.wrong
+        if unsure:
+            item.unsure, item.wrong = not item.unsure, False
+        else:
+            item.wrong, item.unsure = not item.wrong, False
         self.tiles[i].update()
 
     def save(self) -> None:
@@ -285,7 +310,9 @@ class BallReview(QDialog):
         for item in self.items:
             if item.image is None:
                 continue  # not seen: not judged
-            if item.wrong:
+            if item.unsure:
+                self.skipped.add(item.frame)
+            elif item.wrong:
                 label = Label(
                     frame=item.frame,
                     pts=item.pts,
