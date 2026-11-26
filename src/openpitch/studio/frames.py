@@ -92,9 +92,18 @@ class FrameServer(QObject):
     _attachRequested = Signal(str, object)
     _wake = Signal()
 
-    def __init__(self, hwaccel: str | None = "auto", name: str = "frames") -> None:
+    def __init__(
+        self,
+        hwaccel: str | None = "auto",
+        name: str = "frames",
+        box: tuple[int, int] | None = PREVIEW_BOX,
+    ) -> None:
+        """Frames are decoded to fit in ``box``; None decodes them at full size (the
+        zoomed-in view's detail), without caching the frames on the way."""
         super().__init__()
         self.hwaccel = hwaccel
+        self.box = box
+        self.keep_before = KEEP_BEFORE if box is not None else 0
         self._decoder: VideoDecoder | None = None
         self._proxy: Proxy | None = None
         self._lock = threading.Lock()
@@ -151,9 +160,9 @@ class FrameServer(QObject):
         return VideoDecoder(
             path,
             index=index,
-            size=preview_size(width, height),
+            size=preview_size(width, height, self.box) if self.box is not None else None,
             hwaccel=hwaccel,
-            keep_before=KEEP_BEFORE,
+            keep_before=self.keep_before,
             forward_slack=typical_gop(index),
         )
 
@@ -218,7 +227,7 @@ class FrameServer(QObject):
                 try:
                     decoded = self._decoder.decode_frame(frame)
                 finally:
-                    self._decoder.keep_before = KEEP_BEFORE
+                    self._decoder.keep_before = self.keep_before
             else:
                 decoded = self._decoder.decode_frame(frame)
         except Exception as exc:
