@@ -94,6 +94,6 @@ once in a projection that keeps the touchlines and people natural.
 It works on the stitched video, on clips and recodes of it, and on a stitch still
 (`.jpg` with its `.stitch.json`). A view that would leave the panorama is turned back
 inside it; the still's line says the view used. Studio shows the same views while
-playing: View > Virtual camera ([studio.md](studio.md)).
+playing: View > Virtual camera ([studio.md](studio.md), "Watch a panorama").
 
 See [design/panorama.md](../design/panorama.md), "Virtual camera".

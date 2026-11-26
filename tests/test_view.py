@@ -14,43 +14,27 @@ cv2 = pytest.importorskip("cv2")
 
 from openpitch.cli import main  # noqa: E402
 from openpitch.core.stitch.geometry import Lens, rotation_matrix  # noqa: E402
-from openpitch.core.stitch.panorama import PanoramaLayout  # noqa: E402
 from openpitch.core.stitch.view import (  # noqa: E402
     View,
+    box_to_view,
     clamp_view,
     find_layout,
     overview,
     panorama_to_view,
+    polygon_to_view,
     remap,
     render_view,
     view_maps,
     view_to_panorama,
 )
 from stitchscene import _sample as sample_scene  # noqa: E402
+from stitchscene import level_layout, scene_texture, world_panorama, write_video  # noqa: E402
 from stitchscene import render_view as camera_view  # noqa: E402
-from stitchscene import scene_texture, world_panorama  # noqa: E402
 
 FOCAL = 300.0
 
 
-def make_layout(focal: float = FOCAL, left: float = -95.0, right: float = 90.0) -> PanoramaLayout:
-    """A level panorama from ``left`` to ``right`` degrees, 30 degrees up to 40 down."""
-    t0, t1 = math.radians(left), math.radians(right)
-    h0, h1 = -math.tan(math.radians(30)), math.tan(math.radians(40))
-    return PanoramaLayout(
-        width=int(round((t1 - t0) * focal / 2)) * 2,
-        height=int(round((h1 - h0) * focal / 2)) * 2,
-        focal=focal,
-        theta0=t0,
-        h0=h0,
-        basis=np.eye(3).tolist(),
-        top_deg=30.0,
-        bottom_deg=-40.0,
-        azimuth_deg=right - left,
-    )
-
-
-LAYOUT = make_layout()
+LAYOUT = level_layout(FOCAL)
 
 
 @pytest.fixture(scope="module")
@@ -187,22 +171,34 @@ def test_clamp_view():
     assert clamp_view(LAYOUT, View(yaw=10, pitch=-5)) == View(yaw=10, pitch=-5)
 
 
+def test_boxes_and_polygons():
+    view = View(yaw=10, pitch=-5, fov=60, width=640, height=360)
+    x = (math.radians(10) - LAYOUT.theta0) * FOCAL
+    y = (math.tan(math.radians(5)) - LAYOUT.h0) * FOCAL
+    box = box_to_view(LAYOUT, view, (x - 3, y - 6, x + 3, y + 6))
+    assert box is not None
+    assert (box[0] + box[2]) / 2 == pytest.approx(320, abs=0.2)
+    assert (box[1] + box[3]) / 2 == pytest.approx(180, abs=0.2)
+    x_behind = (math.radians(10 - 180 + 5) - LAYOUT.theta0) * FOCAL
+    assert box_to_view(LAYOUT, view, (x_behind, y, x_behind + 5, y + 5)) is None
+    # A band across the whole panorama: clipped behind the camera, still around the
+    # picture's middle row and wider than the picture.
+    band = [(1.0, y - 20), (LAYOUT.width - 1.0, y - 20), (LAYOUT.width - 1.0, y + 20)]
+    band.append((1.0, y + 20))
+    poly = np.array(polygon_to_view(LAYOUT, view, band))
+    assert len(poly) > 50 and np.isfinite(poly).all()
+    assert poly[:, 0].min() < -1000 and poly[:, 0].max() > 640 + 1000
+    inside = (poly[:, 0] > 0) & (poly[:, 0] < 640)
+    assert np.abs(poly[inside, 1] - 180).max() < 60
+    # In the overview, all of it is in front.
+    wide = overview(LAYOUT, 800)
+    poly = np.array(polygon_to_view(LAYOUT, wide, band))
+    assert poly[:, 0].min() == pytest.approx(0, abs=2)  # the band starts 1 px in
+    assert poly[:, 0].max() == pytest.approx(800, abs=2)  # the band starts 1 px in
+    assert polygon_to_view(LAYOUT, view, []) == []
+
+
 # -- finding the layout, stills, CLI ------------------------------------------------------
-
-
-def _write_video(path, frames, fps=10):
-    with av.open(str(path), "w") as out:
-        stream = out.add_stream("libx264", rate=fps)
-        stream.height, stream.width = frames[0].shape[:2]
-        stream.pix_fmt = "yuv420p"
-        for i, image in enumerate(frames):
-            vf = av.VideoFrame.from_ndarray(image, format="rgb24")
-            vf.pts = i
-            for packet in stream.encode(vf):
-                out.mux(packet)
-        for packet in stream.encode(None):
-            out.mux(packet)
-    return path
 
 
 @pytest.fixture(scope="module")
@@ -210,7 +206,7 @@ def pano_video(tmp_path_factory, panorama):
     """A 2 s panorama video with a stitch file that holds only its layout."""
     d = tmp_path_factory.mktemp("pano")
     frames = [panorama] * 20
-    video = _write_video(d / "pano.mp4", frames)
+    video = write_video(d / "pano.mp4", frames)
     stitch = {"kind": "stitch", "version": 1, "layout": LAYOUT.model_dump()}
     (d / "pano.mp4.stitch.json").write_text(json.dumps(stitch))
     return video
@@ -218,7 +214,7 @@ def pano_video(tmp_path_factory, panorama):
 
 def test_find_layout(pano_video, tmp_path):
     assert find_layout(pano_video) == LAYOUT
-    other = _write_video(tmp_path / "plain.mp4", [np.zeros((48, 64, 3), np.uint8)] * 3)
+    other = write_video(tmp_path / "plain.mp4", [np.zeros((48, 64, 3), np.uint8)] * 3)
     assert find_layout(other) is None
 
 
@@ -251,6 +247,10 @@ def test_find_layout_from_lineage(pano_video, tmp_path):
             packet.stream = vout
             out.mux(packet)
     assert find_layout(clip) == LAYOUT
+    from openpitch.core.video import probe
+
+    assert find_layout(clip, probe(clip).provenance) == LAYOUT
+    assert find_layout(clip, []) is None
 
 
 def test_view_cli(pano_video, tmp_path, texture):
@@ -276,6 +276,6 @@ def test_view_cli(pano_video, tmp_path, texture):
 
     res = CliRunner().invoke(main, [*args, "-o", str(out)])
     assert res.exit_code != 0 and "exists" in res.output
-    plain = _write_video(tmp_path / "plain.mp4", [np.zeros((48, 64, 3), np.uint8)] * 3)
+    plain = write_video(tmp_path / "plain.mp4", [np.zeros((48, 64, 3), np.uint8)] * 3)
     res = CliRunner().invoke(main, ["view", str(plain), "-o", str(tmp_path / "x.jpg")])
     assert res.exit_code != 0 and "not a panorama" in res.output

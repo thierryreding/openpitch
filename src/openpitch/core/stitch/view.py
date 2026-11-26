@@ -96,10 +96,24 @@ def stitch_file_for(path: str | os.PathLike[str]) -> Path:
     return path.with_name(path.name + STITCH_SUFFIX)
 
 
-def find_layout(path: str | os.PathLike[str]) -> PanoramaLayout | None:
+def unavailable() -> str | None:
+    """Why views cannot be shown here (None: they can): they need OpenCV's remap.
+    Looks for OpenCV without importing it."""
+    import importlib.util
+
+    if importlib.util.find_spec("cv2") is None:
+        return "OpenCV is not installed (uv sync --extra cv)"
+    return None
+
+
+def find_layout(
+    path: str | os.PathLike[str], provenance: list | None = None
+) -> PanoramaLayout | None:
     """The panorama layout of a panorama video or still: from ``<path>.stitch.json``,
     else from the ``stitch`` step of its lineage (docs/decisions/0010), which clips and
-    recodes of a panorama keep. None: not a panorama (or its layout is unreadable)."""
+    recodes of a panorama keep. ``provenance``: the file's lineage if it was read
+    already (``VideoInfo.provenance``), else it is probed. None: not a panorama (or its
+    layout is unreadable)."""
     path = Path(path)
     stitch = stitch_file_for(path)
     if stitch.is_file():
@@ -108,12 +122,15 @@ def find_layout(path: str | os.PathLike[str]) -> PanoramaLayout | None:
             return _LayoutOnly.model_validate(data).layout
         except (OSError, ValueError, ValidationError):
             pass
-    try:
-        from openpitch.core.video import probe
+    if provenance is not None:
+        steps = provenance
+    else:
+        try:
+            from openpitch.core.video import probe
 
-        steps = probe(path).provenance
-    except Exception:  # not a video (a still), unreadable: no lineage
-        return None
+            steps = probe(path).provenance
+        except Exception:  # not a video (a still), unreadable: no lineage
+            return None
     for step in reversed(steps):
         if step.op == "stitch" and step.geometry:
             try:
@@ -272,6 +289,76 @@ def panorama_to_view(
     theta = layout.theta0 + np.asarray(x, np.float64) / (layout.focal * sx)
     h = layout.h0 + np.asarray(y, np.float64) / (layout.focal * sy)
     return angles_to_view(view, theta, h)
+
+
+def box_to_view(
+    layout: PanoramaLayout,
+    view: View,
+    bbox: tuple[float, float, float, float],
+    size: tuple[int, int] | None = None,
+) -> tuple[float, float, float, float] | None:
+    """The view box ``[x1, y1, x2, y2]`` around a panorama box (its corners and edge
+    middles mapped), or None when part of it is behind the camera."""
+    x1, y1, x2, y2 = bbox
+    xm, ym = (x1 + x2) / 2, (y1 + y2) / 2
+    xs = np.array([x1, xm, x2, x2, x2, xm, x1, x1])
+    ys = np.array([y1, y1, y1, ym, y2, y2, y2, ym])
+    u, v, front = panorama_to_view(layout, view, xs, ys, size)
+    if not front.all():
+        return None
+    return float(u.min()), float(v.min()), float(u.max()), float(v.max())
+
+
+#: Clip polygons this far in front of a rectilinear camera (z of the unit ray).
+_NEAR = 0.05
+
+
+def polygon_to_view(
+    layout: PanoramaLayout,
+    view: View,
+    points: list[tuple[float, float]],
+    size: tuple[int, int] | None = None,
+    step: float = 0.01,
+) -> list[tuple[float, float]]:
+    """A closed panorama polygon (the pitch area) in the view: its edges, straight in
+    the panorama, are cut every ``step`` radians so they bend as they should, and for a
+    rectilinear view the part behind the camera is clipped off (its edge then runs far
+    outside the picture). Empty when it is all behind."""
+    if len(points) < 2:
+        return []
+    sx, sy = _scale(layout, size)
+    pts = np.asarray(points, np.float64)
+    theta = layout.theta0 + pts[:, 0] / (layout.focal * sx)
+    h = layout.h0 + pts[:, 1] / (layout.focal * sy)
+    dense_t, dense_h = [], []
+    for i in range(len(pts)):
+        j = (i + 1) % len(pts)
+        n = max(1, int(math.ceil(max(abs(theta[j] - theta[i]), abs(h[j] - h[i])) / step)))
+        f = np.arange(n) / n
+        dense_t.append(theta[i] + (theta[j] - theta[i]) * f)
+        dense_h.append(h[i] + (h[j] - h[i]) * f)
+    t, hh = np.concatenate(dense_t), np.concatenate(dense_h)
+    if view.projection == "panini":
+        u, v, _ = angles_to_view(view, t, hh)
+        return list(zip(u.tolist(), v.tolist(), strict=True))
+    m = _rotation(view).T
+    d = m @ np.stack([np.sin(t), hh, np.cos(t)])
+    # Sutherland-Hodgman against the plane z = _NEAR.
+    kept = []
+    for i in range(d.shape[1]):
+        a, b = d[:, i - 1], d[:, i]
+        if (a[2] >= _NEAR) != (b[2] >= _NEAR):
+            s = (_NEAR - a[2]) / (b[2] - a[2])
+            kept.append(a + (b - a) * s)
+        if b[2] >= _NEAR:
+            kept.append(b)
+    if not kept:
+        return []
+    k = np.stack(kept, axis=1)
+    f = view.focal
+    u = k[0] / k[2] * f + view.width / 2
+    v = k[1] / k[2] * f + view.height / 2
+    return list(zip(u.tolist(), v.tolist(), strict=True))
 
 
 def view_maps(

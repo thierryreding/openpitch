@@ -25,7 +25,8 @@ by stream copy. Analysis views come later ([architecture.md](architecture.md)).
   for the selected clip, and since a new clip is selected, marking the next one changed
   the last one instead). Esc cancels a pending In and deselects. Delete or Backspace deletes the selected clips. Ctrl+E exports the
   selected clips (all if none is selected). W and Shift+W go to the next and previous
-  referee whistle.
+  referee whistle. V toggles the virtual camera and Shift+V the overview of a
+  panorama ("Virtual camera").
 - Whistles (the video's whistles file, [schema.md](schema.md)) are ticks in a thin lane
   at the bottom of the timeline: the referee's orange, those long enough to end a half
   (`RefereeSpec.end_seconds`) full height. Other whistle-like sounds are hidden unless
@@ -206,6 +207,35 @@ clipped and analyzed ([0012](../decisions/0012-two-camera-recordings-become-one-
   and the pitch area stay on the main picture.
 - Closing it, or opening another video, returns to the single view. The pair is not
   remembered between sessions.
+
+## Virtual camera
+A panorama ([panorama.md](panorama.md), "Virtual camera") is watched through a virtual
+camera ([0016](../decisions/0016-virtual-camera-paths-for-panoramas.md)), in
+`studio/virtual.py`. When a video opens, its layout comes from its `.stitch.json` or the
+`stitch` step of its lineage (from the probe the frame server made); without one, or
+without OpenCV, the View menu's entries are disabled.
+- **Modes.** View > Virtual camera (V) toggles a 1280x720 rectilinear view, starting at
+  the panorama's centre, 8° down, 80° wide; View > Panorama overview (Shift+V) toggles
+  the Panini overview, 1280 px wide, and back to the camera or the panorama it came
+  from. The camera keeps its place while the overview is
+  shown and while the video plays. It is reset when another video opens.
+- **Mouse.** Dragging moves the scene with the pointer (by the field of view per
+  picture width for each pixel); the wheel zooms by 10% of the field of view per notch,
+  from 30° to 100°. The view is clamped to stay mostly inside the panorama. The
+  overview does not pan.
+- **Frames.** The frame servers are unchanged: they decode the panorama (its proxy, the
+  original once the playhead rests), and the UI thread remaps the decoded frame through
+  the view. The decoded frame is kept, so a change of view remaps it without a new
+  decode. Maps are cached per image size (proxy and original) until the view changes;
+  drags and wheel steps are coalesced by a zero-delay timer. On the 4892x1926 training
+  panorama (preview 1280x504): 0.7 ms per frame, 28 ms per change of view (the maps),
+  playback at real time.
+- **Overlays.** Detections are mapped into the view (each box by its corners and edge
+  middles; boxes partly behind the camera are left out). The pitch area is drawn
+  through the view, its edges cut finely so they bend, and clipped behind the camera.
+  Drawing or editing the area and labeling the ball click on the panorama, so starting
+  them leaves the virtual camera, and turning the virtual camera on ends them.
+- The view is not saved; camera paths on clips are a later step (0016).
 
 ## Jobs
 Export, proxy generation, the second camera's audio sync, detection, tracking, camera

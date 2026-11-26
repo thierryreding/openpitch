@@ -61,3 +61,41 @@ def world_panorama(texture: np.ndarray, layout) -> np.ndarray:
     t, hh = np.meshgrid(theta, h)
     d = np.stack([np.sin(t), hh, np.cos(t)], -1)
     return _sample(texture, d)
+
+
+def level_layout(focal: float = 300.0, left: float = -95.0, right: float = 90.0):
+    """A level panorama layout from ``left`` to ``right`` degrees of azimuth, 30
+    degrees up to 40 down, ``focal`` px per radian."""
+    from openpitch.core.stitch.panorama import PanoramaLayout
+
+    t0, t1 = math.radians(left), math.radians(right)
+    h0, h1 = -math.tan(math.radians(30)), math.tan(math.radians(40))
+    return PanoramaLayout(
+        width=int(round((t1 - t0) * focal / 2)) * 2,
+        height=int(round((h1 - h0) * focal / 2)) * 2,
+        focal=focal,
+        theta0=t0,
+        h0=h0,
+        basis=np.eye(3).tolist(),
+        top_deg=30.0,
+        bottom_deg=-40.0,
+        azimuth_deg=right - left,
+    )
+
+
+def write_video(path, frames, fps=10):
+    """An H.264 video of ``frames`` (RGB arrays), encoded with PyAV."""
+    import av
+
+    with av.open(str(path), "w") as out:
+        stream = out.add_stream("libx264", rate=fps)
+        stream.height, stream.width = frames[0].shape[:2]
+        stream.pix_fmt = "yuv420p"
+        for i, image in enumerate(frames):
+            vf = av.VideoFrame.from_ndarray(image, format="rgb24")
+            vf.pts = i
+            for packet in stream.encode(vf):
+                out.mux(packet)
+        for packet in stream.encode(None):
+            out.mux(packet)
+    return path

@@ -207,7 +207,8 @@ with little motion; a match will be more). About 5 GB per 30 minute half.
 
 ## Studio, sharing and analysis
 - Studio opens the panorama like any other video ([studio.md](studio.md)). Its proxy
-  makes it play on laptops. Clips are marked and exported from it by stream copy.
+  makes it play on laptops. Clips are marked and exported from it by stream copy. It is
+  watched through the virtual camera (below).
 - To check the cameras before (or instead of) stitching, Studio shows one camera's
   recording next to the other's in sync, with a seam view of the overlap and a
   shift by hand ([studio.md](studio.md), "Second camera"). It is a view only.
@@ -231,7 +232,8 @@ through a virtual camera instead
 (rectilinear) view panned across it, or a Panini overview of the whole width. The
 panorama stays the master for clipping and analysis.
 
-**Built: viewing** (`openpitch.core.stitch.view`, `openpitch view`). Camera paths on clips, following the action
+**Built: viewing** (`openpitch.core.stitch.view`, `openpitch view`, Studio's View >
+Virtual camera, [studio.md](studio.md)). Camera paths on clips, following the action
 from tracking and rendering clips through the view are later steps.
 - **Layout.** A view needs the panorama's layout (`PanoramaLayout`: `focal` px per
   radian, `theta0` and `h0` of the top-left corner), from `<panorama>.stitch.json`, else
@@ -257,6 +259,10 @@ from tracking and rendering clips through the view are later steps.
   `remap` (bilinear, black outside the panorama). `view_to_panorama` and
   `panorama_to_view` map points both ways (detections, the pitch area, later camera
   paths and the action to follow); points behind the camera are flagged.
+- **Points.** `box_to_view` maps a box by its corners and edge middles (None when part
+  of it is behind the camera); `polygon_to_view` cuts a polygon's edges every 0.01 rad
+  so they bend as in the picture, and clips it at a plane just in front of a
+  rectilinear camera.
 - **Clamping.** The field of view stays within 20° to 120° (Studio: 30° to 100°); yaw
   and pitch are clamped so that at most a tenth of the view's width and height lies
   outside the panorama on each side, in the centre row and column (the corners of a

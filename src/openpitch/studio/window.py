@@ -28,6 +28,7 @@ from PySide6.QtGui import (
     QPaintEvent,
     QPen,
     QPolygonF,
+    QWheelEvent,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -72,6 +73,7 @@ from openpitch.studio.labeling import BallLabeler
 from openpitch.studio.overlay import AnalysisLoader, Overlay
 from openpitch.studio.second import SecondCamera, camera_name, describe_sync
 from openpitch.studio.timeline import ClipMark, Timeline, WhistleMark, format_time
+from openpitch.studio.virtual import VirtualCamera
 
 VIDEO_FILTER = "Videos (*.mp4 *.MP4 *.m4v *.mov *.MOV *.mkv *.LRF *.lrf);;All files (*)"
 STITCH_FILTER = "Stitch files (*.stitch.json);;All files (*)"
@@ -115,6 +117,10 @@ class VideoView(QWidget):
     labelClicked = Signal(float, float)
     #: The edited pitch area: its points in source pixels of the frame on screen.
     areaEdited = Signal(object)
+    #: Virtual camera: the picture dragged by (dx, dy) of its own pixels, and zoomed in
+    #: by wheel notches (negative: out).
+    viewDragged = Signal(float, float)
+    viewZoomed = Signal(float)
     #: How close (widget pixels) the pointer must be to a point or an edge to edit it.
     GRAB_DISTANCE = 8.0
     LABEL_COLOR = "#40ff40"
@@ -155,6 +161,12 @@ class VideoView(QWidget):
         self._target: QRectF | None = None
         self._visible: QRectF | None = None
         self._hover: QPointF | None = None
+        #: Showing a virtual camera (the picture is a view of the panorama): dragging
+        #: pans it and the wheel zooms. ``area_map`` maps the pitch area's points
+        #: (panorama source pixels) to the picture's pixels for drawing.
+        self.virtual = False
+        self.area_map = None
+        self._pan_from: QPointF | None = None
         self.setMouseTracking(True)
 
     def set_image(self, image: QImage | None) -> None:
@@ -260,6 +272,10 @@ class VideoView(QWidget):
         super().mouseDoubleClickEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if self._pan_from is not None and event.button() == Qt.MouseButton.LeftButton:
+            self._pan_from = None
+            self.unsetCursor()
+            return
         if self.editing_area and self._drag is not None:
             i, pos = self._drag, event.position()
             self._drag, self._drag_pos = None, None
@@ -281,6 +297,10 @@ class VideoView(QWidget):
         return (first - pos).manhattanLength() <= self.CLOSE_DISTANCE
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
+        if self.virtual and event.button() == Qt.MouseButton.LeftButton:
+            self._pan_from = event.position()
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            return
         if self.editing_area:
             i = self.point_at(event.position())
             if event.button() == Qt.MouseButton.LeftButton and i is not None:
@@ -307,6 +327,15 @@ class VideoView(QWidget):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self._pan_from is not None:
+            pos = event.position()
+            delta = pos - self._pan_from
+            self._pan_from = pos
+            t, image = self._target, self.image
+            if t is not None and image is not None and t.width() > 0:
+                scale = image.width() / t.width()  # picture pixels per widget pixel
+                self.viewDragged.emit(delta.x() * scale, delta.y() * scale)
+            return
         if self.area_draft is not None:
             self._hover = event.position()
             self.update()
@@ -324,6 +353,13 @@ class VideoView(QWidget):
                     self.unsetCursor()
             self.update()
         super().mouseMoveEvent(event)
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        if self.virtual:
+            self.viewZoomed.emit(event.angleDelta().y() / 120)
+            event.accept()
+            return
+        super().wheelEvent(event)
 
     def paintEvent(self, event: QPaintEvent) -> None:
         p = QPainter(self)
@@ -405,7 +441,12 @@ class VideoView(QWidget):
             p.setBrush(Qt.BrushStyle.NoBrush)
             return
         assert self.area is not None
-        widget = [self.to_widget(x, y) for x, y in self.frame_area()]
+        points = self.frame_area()
+        if self.area_map is not None:
+            points = self.area_map(points)
+            if not points:
+                return
+        widget = [self.to_widget(x, y) for x, y in points]
         if self._drag is not None and self._drag_pos is not None:
             widget[self._drag] = self._drag_pos
         outline = QPolygonF(widget)
@@ -570,6 +611,18 @@ class MainWindow(QMainWindow):
         self.view.areaClicked.connect(self._area_clicked)
         self.view.areaEdited.connect(self._area_edited)
         self.view.labelClicked.connect(self._label_clicked)
+        self.view.viewDragged.connect(self._view_dragged)
+        self.view.viewZoomed.connect(self._view_zoomed)
+        #: The panorama's virtual camera (None: the video is not a panorama), whether
+        #: it is shown, and the decoded frame it views (the picture before the view).
+        self.virtual: VirtualCamera | None = None
+        self.virtual_on = False
+        #: The overview was opened from the virtual camera (it goes back there).
+        self._back_to_camera = False
+        self._raw_image: QImage | None = None
+        # Drags and wheel steps come faster than views are made: one per event loop pass.
+        self.view_timer = QTimer(self, singleShot=True, interval=0)
+        self.view_timer.timeout.connect(self._view_changed)
         self.labeler: BallLabeler | None = None
         #: The video's camera motion (``openpitch.core.schema.motion``), if measured.
         self.motion = None
@@ -597,6 +650,8 @@ class MainWindow(QMainWindow):
         transport.addWidget(self.play_button)
         transport.addWidget(self.time_label)
         transport.addStretch(1)
+        self.view_label = QLabel("")
+        transport.addWidget(self.view_label)
         transport.addWidget(self.frame_label)
 
         left = QWidget()
@@ -857,6 +912,17 @@ class MainWindow(QMainWindow):
         self.all_whistles_action.setToolTip(
             "Also the whistle-like sounds not taken for the referee's (shouts, other whistles)"
         )
+        view.addSeparator()
+        self.virtual_action = self._action(view, "&Virtual camera", "V", self.toggle_virtual)
+        self.virtual_action.setCheckable(True)
+        self.panini_action = self._action(view, "Panorama &overview", "Shift+V", self.toggle_panini)
+        self.panini_action.setCheckable(True)
+        self.panini_action.setToolTip("The whole width of a panorama at once, undistorted")
+        from openpitch.core.stitch.view import unavailable as view_unavailable
+
+        self.virtual_reason = view_unavailable()
+        view.setToolTipsVisible(True)
+        view.addSeparator()
         self.use_proxy_action = self._action(view, "Preview from proxy", None, self._toggle_proxy)
         self.use_proxy_action.setCheckable(True)
         self.use_proxy_action.setChecked(True)
@@ -921,6 +987,17 @@ class MainWindow(QMainWindow):
             action.setEnabled(has_video and self.second.active)
         self.resync_action.setEnabled(has_video and self.second.active and not busy)
         self.seam_action.setChecked(self.seam_view)
+        panorama = has_video and self.virtual is not None
+        self.virtual_action.setEnabled(panorama)
+        self.panini_action.setEnabled(panorama)
+        self.virtual_action.setChecked(self.virtual_on and not self._panini)
+        self.panini_action.setChecked(self.virtual_on and self._panini)
+        self.virtual_action.setToolTip(
+            "A panorama seen like a normal camera: drag to pan and tilt, the wheel zooms"
+            if panorama
+            else self.virtual_reason
+            or "Only for a panorama: a video with its .stitch.json, or a clip or recode of one"
+        )
 
     # -- opening ----------------------------------------------------------------------
 
@@ -941,6 +1018,8 @@ class MainWindow(QMainWindow):
         self.video = None
         self.annotations = None
         self.view.set_image(None)
+        self._raw_image = None
+        self._set_virtual(None)
         self.view.placeholder = f"Opening {path.name}…"
         self.timeline.set_index(None)
         self.overlay = None
@@ -963,6 +1042,7 @@ class MainWindow(QMainWindow):
         self.current, self.shown, self.pending_in, self.selected = 0, None, None, None
         self.timeline.set_index(video.index)
         self.view.source_size = (video.info.width, video.info.height)
+        self._set_virtual(self._find_panorama(video))
         if video.index.content_hash:
             self.loader.find(video.path, video.index.content_hash)
         self._load_motion()
@@ -1039,6 +1119,9 @@ class MainWindow(QMainWindow):
         if not self.show_off_pitch_action.isChecked():
             detections = [d for d, o in zip(detections, off, strict=True) if not o]
             off = [False] * len(detections)
+        if self.virtual_on and self.virtual is not None and self.video is not None:
+            source = (self.video.info.width, self.video.info.height)
+            detections, off = self.virtual.detections(detections, off, source)
         self.view.set_detections(detections, off)
         self._update_label_view()
 
@@ -1078,6 +1161,7 @@ class MainWindow(QMainWindow):
         video = self.video
         if video is None:
             return
+        self._leave_virtual()
         from openpitch.core.schema.labels import LabelsError, open_for_video
 
         try:
@@ -1220,6 +1304,7 @@ class MainWindow(QMainWindow):
         finishes, Backspace removes the last point, Esc cancels."""
         if self.video is None or self.annotations is None:
             return
+        self._leave_virtual()  # points are clicked on the panorama itself
         self.view.area_draft = []
         self.view.setCursor(Qt.CursorShape.CrossCursor)
         self.statusBar().showMessage(
@@ -1286,6 +1371,7 @@ class MainWindow(QMainWindow):
         if self.video is None or self.annotations is None or not self.view.area:
             self._update_enabled()
             return
+        self._leave_virtual()
         self.view.editing_area = True
         self.statusBar().showMessage(
             "Editing the pitch area: drag a point, double-click an edge to add one,"
@@ -1463,7 +1549,7 @@ class MainWindow(QMainWindow):
             return  # the exact frame is already on screen
         self._exact_for = None
         self.shown = shown.frame
-        self.view.set_image(shown.image)
+        self._show_image(shown.image)
         self._update_overlay()
         self._update_time_label()
 
@@ -1477,7 +1563,7 @@ class MainWindow(QMainWindow):
             return
         self._exact_for = shown.frame
         self.shown = shown.frame
-        self.view.set_image(shown.image)
+        self._show_image(shown.image)
         self._update_overlay()
         self._update_time_label()
 
@@ -2192,6 +2278,117 @@ class MainWindow(QMainWindow):
             motion=self.motion_path,
         )
         return self._run_job(job, label, "Tracking", done)
+
+    # -- virtual camera ---------------------------------------------------------------
+
+    def _find_panorama(self, video: OpenedVideo):
+        """The panorama layout of the open video (None: not a panorama, or no OpenCV)."""
+        if self.virtual_reason:
+            return None
+        from openpitch.core.stitch.view import find_layout
+
+        return find_layout(video.path, video.info.provenance)
+
+    @property
+    def _panini(self) -> bool:
+        return self.virtual is not None and self.virtual.panini
+
+    def _set_virtual(self, layout) -> None:
+        self.virtual = VirtualCamera(layout) if layout is not None else None
+        self.virtual_on = False
+        self._apply_virtual()
+
+    def toggle_virtual(self) -> None:
+        """The virtual camera on or off (from the overview: to the camera)."""
+        if self.virtual is None:
+            return
+        if self.virtual_on and not self.virtual.panini:
+            self._leave_virtual()
+            return
+        self._enter_virtual(panini=False)
+
+    def toggle_panini(self) -> None:
+        """The overview of the whole width on, or back to where it was before."""
+        if self.virtual is None:
+            return
+        if self.virtual_on and self.virtual.panini:
+            if self._back_to_camera:
+                self._enter_virtual(panini=False)
+            else:
+                self.virtual.set_panini(False)
+                self._leave_virtual()
+            return
+        self._back_to_camera = self.virtual_on
+        self._enter_virtual(panini=True)
+
+    def _enter_virtual(self, panini: bool) -> None:
+        assert self.virtual is not None
+        # The tools that click on the panorama work on the panorama itself.
+        if self.drawing_area:
+            self.cancel_area()
+        if self.view.editing_area:
+            self._stop_editing_area()
+        self._stop_labeling()
+        self.virtual.set_panini(panini)
+        self.virtual_on = True
+        self._apply_virtual()
+        self.statusBar().showMessage(
+            "Virtual camera: drag to look around, the wheel zooms; Shift+V the overview,"
+            " V back to the panorama"
+            if not panini
+            else "Overview of the whole width; Shift+V back, V the virtual camera"
+        )
+
+    def _leave_virtual(self) -> None:
+        if self.virtual_on:
+            self.virtual_on = False
+            self._apply_virtual()
+
+    def _apply_virtual(self) -> None:
+        """Show the picture, overlays and labels for the current mode."""
+        on = self.virtual_on and self.virtual is not None
+        self.view.virtual = on
+        if on:
+            assert self.virtual is not None
+            view = self.virtual.view
+            self.view.source_size = (view.width, view.height)
+            self.view.area_map = self._area_in_view
+            self.view_label.setText(self.virtual.describe())
+        else:
+            if self.video is not None:
+                self.view.source_size = (self.video.info.width, self.video.info.height)
+            self.view.area_map = None
+            self.view_label.setText("")
+        if self._raw_image is not None:
+            self._show_image(self._raw_image)
+        self._update_overlay()
+        self._update_enabled()
+
+    def _area_in_view(self, points):
+        if self.virtual is None or self.video is None:
+            return []
+        return self.virtual.polygon(points, (self.video.info.width, self.video.info.height))
+
+    def _show_image(self, image: QImage | None) -> None:
+        """A decoded frame, through the virtual camera when it is on."""
+        self._raw_image = image
+        if image is not None and self.virtual_on and self.virtual is not None:
+            image = self.virtual.render(image)
+        self.view.set_image(image)
+
+    def _view_dragged(self, dx: float, dy: float) -> None:
+        if self.virtual_on and self.virtual is not None:
+            self.virtual.pan(dx, dy)
+            self.view_timer.start()
+
+    def _view_zoomed(self, steps: float) -> None:
+        if self.virtual_on and self.virtual is not None:
+            self.virtual.zoom(steps)
+            self.view_timer.start()
+
+    def _view_changed(self) -> None:
+        if self.virtual_on:
+            self._apply_virtual()
 
     def _toggle_proxy(self, checked: bool) -> None:
         self.use_proxy = checked
