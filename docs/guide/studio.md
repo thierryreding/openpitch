@@ -280,7 +280,10 @@ tracks break whenever the camera moves.
 **The ball.** The detector also marks dozens of possible balls per frame: leaves,
 floodlights, boots. Track players picks the real one by how it moves and shows only
 that one, as a yellow ring (large enough to see even where the ball is a few pixels
-wide). Without tracking, Studio shows only the confident candidates. The ball is found
+wide). Where the detector missed the ball for a moment (at most half a second between
+two detections), tracking fills in where it probably was, drawn as a dashed ring: on a
+fast ball it may be a little off. Review the chosen ball and Enter show and judge the
+filled-in position like a detected one. Without tracking, Studio shows only the confident candidates. The ball is found
 best with tiled detection (Detection settings > Tiles), since a ball on
 the far side is only a few pixels wide, and only on a camera that stays still.
 

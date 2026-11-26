@@ -48,8 +48,8 @@ class BallLabeler:
         box, source = None, "manual"
         best = None
         for det in candidates:
-            if det.cls != BALL:
-                continue
+            if det.cls != BALL or det.interpolated:
+                continue  # a filled-in ball is only a guess: the click is more exact
             x1, y1, x2, y2 = det.bbox
             size = max(x2 - x1, y2 - y1)
             d = float(np.hypot((x1 + x2) / 2 - x, (y1 + y2) / 2 - y))

@@ -498,7 +498,12 @@ class VideoView(QWidget):
                 p.setPen(QPen(shadow, 4.0))
                 p.drawEllipse(center, r, r)
                 color.setAlphaF(1.0)
-                p.setPen(QPen(color, 2.0))
+                pen = QPen(color, 2.0)
+                if det.interpolated:
+                    # Filled in across a gap, not detected: dashed (6 px on, 4 off), the
+                    # dark ring showing through.
+                    pen.setDashPattern([3.0, 2.0])
+                p.setPen(pen)
                 p.drawEllipse(center, r, r)
                 continue
             p.setPen(QPen(color, 1.5, Qt.PenStyle.DotLine if off else Qt.PenStyle.SolidLine))
@@ -2367,7 +2372,11 @@ class MainWindow(QMainWindow):
         path = self.video.path
 
         def done(result) -> None:
-            ball = f"; ball in {result.ball_frames} frames" if result.ball_segments else ""
+            ball = (
+                f"; ball in {result.ball_frames} frames ({result.ball_interpolated} interpolated)"
+                if result.ball_segments
+                else ""
+            )
             self.statusBar().showMessage(f"{result.tracks} tracks in {result.frames} frames{ball}")
             if self.video is not None and self.video.path == path:
                 self.loader.load(Path(result.output))
