@@ -9,7 +9,8 @@ The noise follows what real footage showed (docs/design/pipeline.md, "Ball"):
   0.7), less often when at a player's feet;
 - false ball candidates: leaves flickering at fixed spots on the turf (scores up to
   0.5), floodlights above the pitch, a spare ball beyond the touchline, bright boots next
-  to the ball, and random one-offs.
+  to the ball, random one-offs and, optionally, bright spots on the fence just above the
+  pitch area.
 """
 
 from __future__ import annotations
@@ -55,11 +56,19 @@ class NoiseSpec:
     #: Extra chance per frame that the ball is missed, whatever its size (motion blur
     #: on real footage): it is then found in short runs with short gaps.
     ball_dropout: float = 0.0
+    #: Seconds (start, end) in which the ball is never reported, as when it is out of
+    #: the picture or hidden: ball selection then has only false candidates to choose.
+    ball_gone: tuple[float, float] | None = None
     leaves: int = 8
     leaf_rate: float = 0.3
     lights: int = 2
     light_rate: float = 0.5
     spare_ball: bool = True
+    #: Bright spots on the fence beyond the far touchline (2 m behind it, 1 m up): they
+    #: show just above the pitch area, where a ball in the air would, and are found
+    #: now and then (``fence_rate``, too seldom to count as a static spot).
+    fence: int = 0
+    fence_rate: float = 0.08
     #: Chance per frame of a boot next to the ball being taken for it.
     boots: float = 0.15
     #: Random one-off ball candidates per frame.
@@ -205,6 +214,12 @@ def synthesize(
     ]
     if noise.spare_ball:
         fixed.append((camera.ball_boxes(spare), 0.7, (0.3, 0.6)))
+    if noise.fence:
+        along = (np.arange(noise.fence) + 0.5) / noise.fence * spec.length
+        fence = np.column_stack(
+            [along, np.full(noise.fence, spec.width + 2.0), np.full(noise.fence, 1.0)]
+        )
+        fixed.append((camera.ball_boxes(fence), noise.fence_rate, (0.1, 0.4)))
 
     on_pitch = np.flatnonzero(scene.on_pitch)
     crowd = np.flatnonzero(~scene.on_pitch)
@@ -284,6 +299,9 @@ def synthesize(
                 else:
                     found = True
                 if noise.ball_dropout > 0 and rng.random() < noise.ball_dropout:
+                    found = False
+                gone = noise.ball_gone
+                if gone is not None and gone[0] <= scene.times[f] < gone[1]:
                     found = False
             if found:
                 if noise.ball_half_px > 0:

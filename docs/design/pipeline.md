@@ -287,6 +287,39 @@ real ball among them (`openpitch.core.track.ball`).
 - Pitch area: candidates outside are dropped, except above it by up to 10 ball sizes (a
   ball in the air shows above its ground point). This removes the spectators' heads and
   hats in front of the camera and the lights beyond the fence.
+- Above the area: on a real 4K half (tiled, every 2nd frame, with a motion file) the
+  chosen ball was above the area in 6417 of 41279 detected frames. 3535 of them were a
+  lens flare in the dark sky, about 200 px above the far line: its box was 90 px (a
+  ball there is 8 to 12 px), so 10 ball sizes of its own reached it, and it was static,
+  so a path arriving within 2 of its sizes rested on it for minutes in all, while the
+  ball was out of the picture. About 1500 more were bright spots on the fence behind a
+  goal, 50 to 70 px (5 to 6 ball sizes) above the area: as high as a shot into the top
+  corner, so no margin separates them, and found too seldom (2.5% of them) to be
+  static. Neither size nor height tells them from a ball, but time does: the ball
+  passes a spot in the air once, they keep coming back. So a candidate that is only in
+  the area through the in-the-air allowance is dropped if candidates show up at its
+  spot (the static-spot grid) in at least `air_hits` (3) other frames within
+  `air_window` (30 s) either side, not counting the `air_skip` (1 s) around it, a slow
+  ball's own frames (`openpitch track --air-hits`, 0 turns it off). On the pitch the
+  test does not apply: a resting ball there is handled by the static spots.
+- Result on that half: the chosen ball above the area in 406 frames instead of 6417,
+  none on the flare and 35 near the fence spots; the rest is spread along the far
+  line, where high balls go. Of its 234 labeled
+  frames, 11 had the chosen ball on the flare or a fence spot; in 4 of them now none is
+  chosen (right: no ball there), in the other 7 the path takes some other candidate on
+  the pitch, since the ball was out of the picture. Chosen-ball precision 74% to 75%
+  (detected 77% to 78%, filled in 21% either way), recall 88% either way, one new
+  wrong frame elsewhere on the pitch, where the changed path took another candidate. Labels so far come from
+  reviewing the chosen ball, so few of them lie above the area: real high balls there
+  are kept by construction (they do not come back to a spot), not measured. On the
+  synthetic 9v9 (3 seeds of 60 s) with 6 fence spots (`NoiseSpec.fence`) and the ball
+  out of the picture for 10 s (`NoiseSpec.ball_gone`), precision rose from 0.87 to
+  0.93 and recall from 0.78 to 0.79 (every 2nd frame: 0.84 to 0.92, 0.69 to 0.71),
+  with 260 (95) chosen frames on the fence before and none after; the benchmark table
+  below, without fence spots, did not change.
+- Still open: while the ball is out of the picture the path takes whatever is left
+  (a ring on a player's chest, a boot); a "no ball now" decision needs more than
+  candidates above the area.
 - One path: dynamic programming over the frames picks at most one candidate per frame.
   Linking to a candidate a ball could have reached (up to 105 ball sizes per second,
   about 22 m/s, within 0.27 s or 8 analyzed frames, whichever is longer) earns a bonus, gaps cost per second, and starting a new

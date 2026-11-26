@@ -8,6 +8,7 @@ from openpitch.core.track.ball import (
     BallSpec,
     fill,
     gaps,
+    haunted_candidates,
     in_area,
     select_ball,
     static_candidates,
@@ -150,3 +151,36 @@ def test_gaps_to_fill():
 def test_fill_is_linear_in_time():
     assert np.allclose(fill(0.5, 0.0, 2.0, [0, 0], [8, 4]), [2, 1])
     assert np.allclose(fill(1.0, 1.0, 1.0, [3, 3], [5, 5]), [3, 3])
+
+
+def test_a_spot_above_the_area_that_keeps_showing_up_is_not_the_ball():
+    # A lens flare above the far line, seen for a third of a second every 5 s for a
+    # minute (too seldom to be a static spot), and the ball out of the picture for 10 s
+    # in between. A high ball flies over the far line once; it stays in the air
+    # allowance.
+    area = PitchArea([(0, 500), (2000, 500), (2000, 1000), (0, 1000)])
+    times = np.arange(1800) / FPS
+    rng = np.random.default_rng(3)
+    candidates, flight = [], []
+    for i in range(1800):
+        rows = []
+        if i % 150 < 10:
+            rows.append((1500 + rng.normal(0, 1), 440 + rng.normal(0, 1), 0.4, 10.0))
+        t = times[i]
+        if t < 20 or t >= 30:
+            # Across the pitch, rising above the far line (y 500) between 40 and 45 s.
+            x = 100 + 30.0 * (i % 600) / 10
+            y = 700 - (260 * np.sin(np.pi * (t - 40) / 5) if 40 <= t < 45 else 0)
+            if 40 <= t < 45 and y < 500:
+                flight.append((i, len(rows)))
+            rows.append((x, y, 0.1, 10.0))
+        candidates.append(np.array(rows).reshape(-1, 4))
+    flare = [(i, k) for i, c in enumerate(candidates) for k, r in enumerate(c) if r[2] == 0.4]
+    assert all(haunted_candidates(times, candidates, BallSpec())[i][k] for i, k in flare)
+
+    before, _ = select_ball(times, candidates, BallSpec(air_hits=0), area)
+    assert sum(before[i] == k for i, k in flare) > 10  # taken while the ball was gone
+    chosen, _ = select_ball(times, candidates, BallSpec(), area)
+    assert not any(chosen[i] == k for i, k in flare)
+    assert len(flight) > 50
+    assert np.mean([chosen[i] == k for i, k in flight]) > 0.95  # the high ball is kept

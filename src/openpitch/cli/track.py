@@ -66,6 +66,14 @@ from openpitch.core.track import TrackerSpec
     " seconds between two detections of one ball segment; 0: no filling [default: 0.5].",
 )
 @click.option(
+    "--air-hits",
+    type=int,
+    default=None,
+    help="A ball candidate above the pitch area (in the air) is not taken where"
+    " candidates showed up in this many other frames within 30 s (a lens flare, a spot"
+    " on the fence); 0: no such test [default: 3].",
+)
+@click.option(
     "--area-margin",
     type=float,
     default=None,
@@ -81,6 +89,7 @@ def track_cmd(
     motion: str,
     ball: bool,
     fill_gap: float | None,
+    air_hits: int | None,
     area_margin: float | None,
 ) -> None:
     """Track the players in a DETECTIONS analysis file (from 'openpitch detect').
@@ -95,6 +104,11 @@ def track_cmd(
 
     if fill_gap is not None and fill_gap < 0:
         raise click.BadParameter("must be 0 or more", param_hint="--fill-gap")
+    if air_hits is not None and air_hits < 0:
+        raise click.BadParameter("must be 0 or more", param_hint="--air-hits")
+    ball_settings = {
+        k: v for k, v in (("fill_gap", fill_gap), ("air_hits", air_hits)) if v is not None
+    }
 
     spec = TrackerSpec(lost_for=lost_for, high=high)
     polygon = _area(area, detections)
@@ -133,7 +147,7 @@ def track_cmd(
                 tracker=spec,
                 area=polygon,
                 area_margin=area_margin,
-                ball=BallSpec() if fill_gap is None else BallSpec(fill_gap=fill_gap),
+                ball=BallSpec(**ball_settings),
                 select_ball_path=ball,
                 periods=spans or None,
                 motion=motion_file,

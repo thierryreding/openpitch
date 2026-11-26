@@ -141,3 +141,31 @@ def test_filling_ball_gaps_raises_recall_and_keeps_precision(tmp_path):
     assert b_on.chosen == b_off.chosen + on.ball_interpolated
     assert b_on.recall > b_off.recall + 0.05
     assert b_on.precision > b_off.precision - 0.03
+
+
+def test_spots_on_the_fence_above_the_area_are_not_taken_for_the_ball(tmp_path):
+    from openpitch.core.track.ball import BallSpec
+
+    spec = SceneSpec(**{**SMALL.__dict__, "duration": 30.0})
+    scene = simulate(spec)
+    camera = Camera.for_pitch(spec.length, spec.width)
+    det = tmp_path / "s.analysis.jsonl"
+    # The ball out of the picture for 10 s: only false candidates to choose from.
+    noise = NoiseSpec(fence=3, ball_gone=(10.0, 20.0))
+    truth = synthesize(scene, camera, det, noise=noise)
+    area = PitchArea(truth.area)
+    runs = {}
+    for name, ball in (("off", BallSpec(air_hits=0)), ("on", BallSpec())):
+        result = track_analysis(det, tmp_path / f"{name}.jsonl", area=truth.area, ball=ball)
+        analysis = Analysis.load(result.output)
+        above = 0
+        for frame in analysis.frames.values():
+            for d in frame.detections:
+                if d.cls == "ball" and d.track_id is not None and not d.interpolated:
+                    x1, y1, x2, y2 = d.bbox
+                    above += not area.contains(np.array([[(x1 + x2) / 2, (y1 + y2) / 2]]))[0]
+        runs[name] = above, ball_metrics(analysis, truth)
+    assert runs["off"][0] > 0  # without the test, the fence is taken while the ball is gone
+    assert runs["on"][0] == 0
+    assert runs["on"][1].precision > runs["off"][1].precision
+    assert runs["on"][1].recall > runs["off"][1].recall - 0.02
