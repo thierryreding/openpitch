@@ -20,6 +20,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QMouseEvent, QPainter, QPaintEvent, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QComboBox,
     QDoubleSpinBox,
     QFormLayout,
     QHBoxLayout,
@@ -188,11 +189,21 @@ class CalibrationPanel(QWidget):
     dimsChanged = Signal(object)
     deletePoint = Signal(str)
     finished = Signal()
+    measureOnMap = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         layout = QVBoxLayout(self)
         form = QFormLayout()
+        library = QHBoxLayout()
+        self.library = QComboBox()
+        self.library.setToolTip("A pitch of the pitch library (openpitch pitch library)")
+        self.library.activated.connect(self._library_picked)
+        library.addWidget(self.library, 1)
+        measure = QPushButton("Measure on a map…")
+        measure.clicked.connect(self.measureOnMap)
+        library.addWidget(measure)
+        form.addRow("Library", library)
         self._spins: dict[str, QDoubleSpinBox] = {}
 
         def spin(field: str, lo: float, hi: float) -> QDoubleSpinBox:
@@ -261,6 +272,35 @@ class CalibrationPanel(QWidget):
         self.diagram.landmarkPicked.connect(self._picked)
 
     # -- the pitch's size ------------------------------------------------------------------
+
+    def fill_library(self, select: str | None = None) -> None:
+        """Fill the library list (``openpitch.core.pitch.library``)."""
+        from openpitch.core.pitch.library import LibraryError, load_library
+
+        try:
+            self._library = load_library()
+        except LibraryError as e:
+            self._library = {}
+            self.library.setToolTip(str(e))
+        self.library.clear()
+        self.library.addItem("(choose a pitch)" if self._library else "(no pitches yet)")
+        for name, entry in self._library.items():
+            self.library.addItem(f"{name}: {entry.dims.length:g} x {entry.dims.width:g} m", name)
+        if select is not None:
+            index = self.library.findData(select)
+            if index >= 0:
+                self.library.setCurrentIndex(index)
+
+    def _library_picked(self, index: int) -> None:
+        name = self.library.itemData(index)
+        entry = getattr(self, "_library", {}).get(name) if name else None
+        if entry is not None:
+            self.use_dims(entry.dims)
+
+    def use_dims(self, dims: PitchDims) -> None:
+        """Set the size as if typed in: the calibration is refitted."""
+        self.set_dims(dims)
+        self.dimsChanged.emit(dims)
 
     def set_dims(self, dims: PitchDims) -> None:
         self._setting = True
@@ -434,6 +474,8 @@ class PitchTools:
         self.calibrate_panel.dimsChanged.connect(self._calib_dims_changed)
         self.calibrate_panel.deletePoint.connect(self._calib_delete)
         self.calibrate_panel.finished.connect(self.stop_calibration)
+        self.calibrate_panel.measureOnMap.connect(self.measure_pitch_on_map)
+        self.calibrate_panel.fill_library()
         self.pitch_panel = PitchViewPanel()
         self.pitch_dock = QDockWidget("Pitch", self)
         self.pitch_dock.setObjectName("pitch_view")
@@ -451,6 +493,13 @@ class PitchTools:
         self.calibrate_action.setToolTip(
             "Pick landmarks on a pitch diagram and click them in the video: the camera is"
             " fitted to them, and players and the ball get positions on the pitch"
+        )
+        self.measure_map_action = self._action(
+            analysis, "Measure pitch on a &map…", None, self.measure_pitch_on_map
+        )
+        self.measure_map_action.setToolTip(
+            "Measure the pitch's size on a satellite map picture with a scale bar, and keep"
+            " it in the pitch library"
         )
         self.pitch_view_action = self._action(
             view, "&Pitch view", "Shift+P", self.toggle_pitch_view
@@ -565,6 +614,28 @@ class PitchTools:
             self.statusBar().showMessage(message)
 
     # -- calibrating ------------------------------------------------------------------------
+
+    def measure_pitch_on_map(self) -> None:
+        from PySide6.QtWidgets import QMessageBox
+
+        from openpitch.studio.pitchmap import MapMeasureDialog
+
+        dialog = MapMeasureDialog(self)
+        dialog.exec()
+        entry = dialog.saved
+        if entry is None:
+            return
+        self.calibrate_panel.fill_library(select=entry.name)
+        if self.video is None or self.annotations is None:
+            return
+        answer = QMessageBox.question(
+            self,
+            "Pitch library",
+            f"Saved {entry.name!r} ({entry.dims.length:g} x {entry.dims.width:g} m)."
+            " Use it for this video?",
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self.calibrate_panel.use_dims(entry.dims)
 
     def toggle_calibration(self) -> None:
         if self.calibrating:

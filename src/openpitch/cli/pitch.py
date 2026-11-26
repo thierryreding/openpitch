@@ -31,6 +31,12 @@ def _size(text: str, what: str) -> tuple[float, float]:
 def pitch_options(f):
     """Options that set the pitch's size and markings (meters)."""
     options = [
+        click.option(
+            "--pitch",
+            "pitch_name",
+            metavar="NAME",
+            help="A pitch from the library (openpitch pitch library); the options below change it.",
+        ),
         click.option("--length", type=float, help="Length of the pitch, touchline (m)."),
         click.option("--width", "width_", type=float, help="Width of the pitch, goal line (m)."),
         click.option("--box", help="Penalty area, DEPTHxWIDTH (m), e.g. 16.5x40.32."),
@@ -44,9 +50,22 @@ def pitch_options(f):
     return f
 
 
-def _dims(base, length, width, box, six, spot, circle, goal):
+def _dims(base, pitch_name, length, width, box, six, spot, circle, goal):
     from openpitch.core.pitch.model import PitchDims
 
+    if pitch_name:
+        from openpitch.core.pitch.library import LibraryError, find_pitch
+
+        try:
+            base = find_pitch(pitch_name).dims
+        except LibraryError as e:
+            raise click.ClickException(str(e)) from e
+    if base is None and (length is not None or width is not None):
+        from openpitch.core.pitch.measure import pitch_dims
+
+        # A small pitch has smaller boxes: scale the full-size ones as a first guess.
+        full = PitchDims()
+        base = pitch_dims(length or full.length, width or full.width)
     fields: dict = {}
     if length is not None:
         fields["length"] = length
@@ -67,7 +86,16 @@ def _dims(base, length, width, box, six, spot, circle, goal):
     try:
         return PitchDims.model_validate(data)
     except ValueError as e:
-        raise click.ClickException(f"pitch size: {e}") from e
+        raise click.ClickException(f"pitch size: {_reason(e)}") from e
+
+
+def _reason(e: ValueError) -> str:
+    """The message of a validation error, without pydantic's details."""
+    from pydantic import ValidationError
+
+    if isinstance(e, ValidationError):
+        return "; ".join(str(err["msg"]).removeprefix("Value error, ") for err in e.errors())
+    return str(e)
 
 
 def _point(text: str, frame_pts: int | None):
@@ -114,6 +142,7 @@ def landmarks_cmd(**size) -> None:
 
 def _size_args(size: dict):
     return (
+        size["pitch_name"],
         size["length"],
         size["width_"],
         size["box"],
@@ -383,3 +412,184 @@ def positions_cmd(
             f"  {cls:10} {n:8} detections, {outside} outside the pitch by more than"
             f" {margin:g} m, {missing} off the ground"
         )
+
+
+def _segment(text: str, what: str):
+    """``X1,Y1:X2,Y2`` -> two points."""
+    a, sep, b = text.partition(":")
+    if not sep:
+        raise click.BadParameter(f"{what} must be X1,Y1:X2,Y2: {text!r}")
+    return _pair(a, what), _pair(b, what)
+
+
+@pitch_cmd.command("measure")
+@click.option(
+    "--scale",
+    metavar="X1,Y1:X2,Y2=M",
+    help="The map's scale bar: the pixels of its two ends and its length in meters.",
+)
+@click.option("--mpp", type=float, help="Meters per pixel, instead of --scale.")
+@click.option(
+    "-c",
+    "--corner",
+    "corners",
+    multiple=True,
+    metavar="X,Y",
+    help="A corner of the pitch (pixels; where touchline and goal line meet). Give 4.",
+)
+@click.option(
+    "-m",
+    "--measure",
+    "measures",
+    multiple=True,
+    metavar="NAME=X1,Y1:X2,Y2",
+    help="Another distance: penalty_depth, penalty_width, goal_area_depth,"
+    " goal_area_width, penalty_spot, circle_radius or goal_width (kept with --save), or"
+    " any name.",
+)
+@click.option(
+    "--click-error",
+    type=float,
+    default=1.0,
+    show_default=True,
+    help="How far a click may be off (pixels).",
+)
+@click.option("--save", "save_name", metavar="NAME", help="Save the size in the pitch library.")
+@click.option("--note", help="A note kept with the saved pitch.")
+def measure_cmd(
+    scale: str | None,
+    mpp: float | None,
+    corners: tuple[str, ...],
+    measures: tuple[str, ...],
+    click_error: float,
+    save_name: str | None,
+    note: str | None,
+) -> None:
+    """Measure a pitch on a map picture (a satellite view with a scale bar).
+
+    Read the pixels in any image viewer, or use Studio (Analysis > Measure pitch on a
+    map), which does the clicking. Zoom the map in as far as the whole pitch still fits
+    in the picture: the longer the scale bar in pixels, the better. Example:
+
+      openpitch pitch measure --scale 1630,1012:1742,1012=20
+        -c 212,180 -c 1402,166 -c 1418,948 -c 228,962 --save "home ground"
+    """
+    from openpitch.core.pitch.measure import MeasureError, Scale, measure_pitch
+
+    try:
+        if scale:
+            segment, sep, meters = scale.rpartition("=")
+            if not sep:
+                raise click.BadParameter(f"--scale must be X1,Y1:X2,Y2=M: {scale!r}")
+            a, b = _segment(segment, "--scale")
+            the_scale = Scale.from_bar(a, b, float(meters))
+        elif mpp:
+            the_scale = Scale(meters_per_pixel=mpp)
+        else:
+            raise click.UsageError("give the scale: --scale X1,Y1:X2,Y2=M or --mpp")
+        distances = []
+        for text in measures:
+            name, sep, segment = text.partition("=")
+            if not sep:
+                raise click.BadParameter(f"--measure must be NAME=X1,Y1:X2,Y2: {text!r}")
+            distances.append((name, *_segment(segment, "--measure")))
+        result = measure_pitch(
+            [_pair(c, "--corner") for c in corners], the_scale, click_error, distances
+        )
+    except (MeasureError, ValueError) as e:
+        raise click.ClickException(str(e)) from e
+    click.echo(f"scale: {result.meters_per_pixel * 100:.2f} cm per pixel")
+    click.echo(
+        f"pitch: {result.length:.1f} x {result.width:.1f} m"
+        f" (+-{result.length_error:.1f}, +-{result.width_error:.1f})"
+    )
+    click.echo("sides: " + ", ".join(f"{s:.1f}" for s in result.sides) + " m")
+    click.echo("corners off square: " + ", ".join(f"{a:+.1f}" for a in result.corner_angles))
+    for d in result.distances:
+        click.echo(f"{d.name}: {d.meters:.2f} m (+-{d.error:.2f})")
+    for warning in result.warnings():
+        click.echo(f"warning: {warning}", err=True)
+    if save_name:
+        from openpitch.core.pitch.library import map_entry, save_pitch
+        from openpitch.core.pitch.measure import MARKINGS, pitch_dims
+
+        markings = {d.name: d.meters for d in result.distances if d.name in MARKINGS}
+        try:
+            dims = pitch_dims(result.length, result.width, markings)
+        except ValueError as e:
+            raise click.ClickException(f"pitch size: {_reason(e)}") from e
+        path = save_pitch(map_entry(save_name, result, dims, note))
+        click.echo(f"saved {save_name!r} in {path}")
+        _echo_markings(dims, markings)
+
+
+def _echo_markings(dims, measured: dict) -> None:
+    from openpitch.core.pitch.measure import MARKINGS
+
+    guessed = [n for n in MARKINGS if n not in measured]
+    if guessed:
+        click.echo(
+            "not measured (full size, or scaled for a small pitch): "
+            + ", ".join(f"{n} {getattr(dims, n):g}" for n in guessed)
+        )
+
+
+@pitch_cmd.group("library")
+def library_cmd() -> None:
+    """The pitch library: pitch sizes by name, for --pitch NAME (in the user data
+    directory; never in the repository or with the footage)."""
+
+
+@library_cmd.command("list")
+def library_list_cmd() -> None:
+    """List the pitches in the library."""
+    from openpitch.core.pitch.library import LibraryError, library_path, load_library
+
+    try:
+        entries = load_library()
+    except LibraryError as e:
+        raise click.ClickException(str(e)) from e
+    click.echo(f"library: {library_path()}")
+    if not entries:
+        click.echo("no pitches yet (openpitch pitch measure --save, or pitch library add)")
+    for entry in entries.values():
+        d = entry.dims
+        how = entry.source
+        if entry.measurement is not None:
+            m = entry.measurement
+            how += f", +-{m.length_error:.1f} x +-{m.width_error:.1f} m"
+        click.echo(
+            f"  {entry.name}: {d.length:g} x {d.width:g} m, penalty area"
+            f" {d.penalty_depth:g} x {d.penalty_width:g}, goal area {d.goal_area_depth:g} x"
+            f" {d.goal_area_width:g} ({how}, {entry.saved_at[:10]})"
+            + (f"  {entry.note}" if entry.note else "")
+        )
+
+
+@library_cmd.command("add")
+@click.argument("name")
+@pitch_options
+@click.option("--note", help="A note kept with the pitch.")
+def library_add_cmd(name: str, note: str | None, **size) -> None:
+    """Add a pitch of a known size (or change one: --pitch NAME and the new sizes)."""
+    from openpitch.core.pitch.library import PitchEntry, save_pitch
+
+    args = _size_args(size)
+    if not any(v is not None for v in args):
+        raise click.UsageError("give the size: --length and --width at least")
+    dims = _dims(None, *args)
+    path = save_pitch(PitchEntry(name=name, dims=dims, source="given", note=note))
+    click.echo(f"saved {name!r} ({dims.length:g} x {dims.width:g} m) in {path}")
+
+
+@library_cmd.command("remove")
+@click.argument("name")
+def library_remove_cmd(name: str) -> None:
+    """Remove a pitch from the library."""
+    from openpitch.core.pitch.library import LibraryError, remove_pitch
+
+    try:
+        remove_pitch(name)
+    except LibraryError as e:
+        raise click.ClickException(str(e)) from e
+    click.echo(f"removed {name!r}")

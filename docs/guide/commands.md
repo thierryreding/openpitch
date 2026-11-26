@@ -88,6 +88,33 @@ meters on the ground and in pixels: a point far off the others is usually a wron
 landmark or a wrong pixel. `check` shows the saved calibration again, fits it afresh
 and, for a rectilinear lens, compares it with a plain homography.
 
+### The pitch's size
+```sh
+uv run openpitch pitch measure --scale 1630,1012:1742,1012=20 \
+    -c 212,180 -c 1402,166 -c 1418,948 -c 228,962 \
+    -m penalty_depth=212,400:420,398 --save "home ground" --note "map, autumn"
+uv run openpitch pitch library list
+uv run openpitch pitch library add "away ground" --length 64 --width 45 --box 12x26
+uv run openpitch pitch calibrate game.mp4 --pitch "home ground" -p ...
+```
+`measure` takes the pitch's size from a satellite map picture (a screenshot with the
+map's scale bar in it): `--scale` is the pixels of the scale bar's two ends and its
+length in meters, `-c` the four corners where touchlines and goal lines meet, in any
+order, and `-m` other distances (`penalty_depth`, `penalty_width`, `goal_area_depth`,
+`goal_area_width`, `penalty_spot`, `circle_radius`, `goal_width`). It prints the size
+with its error, the four sides and how far each corner is off square. A large angle
+means a wrong click. Zoom the map in as far as the whole pitch still fits: the longer
+the scale bar in pixels, the better. Studio's Analysis > Measure pitch on a map does the
+clicking.
+
+`--save NAME` keeps the size in your pitch library, a file in the user data directory
+(`library list` shows where). It names places, so keep it out of the footage folders
+and out of any repository. `library add` takes a size you know (taped, or from the
+club), `library remove` drops one. Every command that takes a pitch size takes
+`--pitch NAME`, and the size options change it. Markings you did not measure are the
+full-size ones, scaled down on a small pitch: measure the boxes too when the map shows
+them.
+
 `positions` puts every detection of an analysis on the pitch, through the video's
 calibration and its motion file: a summary, or with `--csv` one row per detection
 (frame, pts, time, track, class, team and role (from `openpitch teams`), x, y in
