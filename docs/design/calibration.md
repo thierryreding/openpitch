@@ -101,3 +101,24 @@ progress (fewer than 4 points) is saved without a pose. Points are in pixels of 
 reference picture: the motion file's first reference, which is the video's first frame
 ([pipeline.md](pipeline.md), "Camera sway"); a point clicked on a later frame is mapped
 there through the motion file, and records the frame it was clicked on.
+
+## Positions
+Pitch positions are derived on load and never stored (0003; `openpitch.core.pitch.project`).
+- The ground point of a detection is its `foot` when the detector gave one, else the
+  bottom centre of its box. For the ball that is the bottom of its box: right when it
+  rolls, too far away when it is in the air, so ball positions are marked
+  `approximate`. (The ball's height could later come from its size in the picture.)
+- The ground point is mapped to the reference picture through the motion file
+  (`MotionTrack.at`, sway or a knock), then through the calibration onto the pitch,
+  like the pitch area.
+- A position further than a margin (3 m by default) outside the pitch rectangle is
+  flagged `outside`: someone behind a goal or along the rail, or a wrong calibration. A
+  ground point whose ray misses the ground (at or above the horizon) has no position.
+- `positions(analysis)` reads an analysis frame by frame; `openpitch pitch positions
+  ANALYSIS [--csv FILE|-]` summarizes or writes them.
+
+## Commands
+`openpitch pitch landmarks`, `calibrate`, `check` and `positions`
+([guide/commands.md](../guide/commands.md), "Calibrate the pitch and export positions").
+`calibrate` is non-interactive (the points on the command line), so tests and scripts
+use it too.

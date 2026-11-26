@@ -62,6 +62,41 @@ New references are knocks or re-aims: check the pitch area at their times.
 
 See [design/pipeline.md](../design/pipeline.md), "Camera sway".
 
+## Calibrate the pitch and export positions
+```sh
+uv run openpitch pitch landmarks --length 64 --width 45 --box 12x26 --six 4x12
+uv run openpitch pitch calibrate game.mp4 --length 64 --width 45 --box 12x26 --six 4x12 \
+    -p corner_far_left=812,402 -p corner_far_right=3010,398 -p halfway_far=1915,380 \
+    -p centre=1920,620 -p left_box_far=1180,470 -p @-20,-15=1400,900
+uv run openpitch pitch check game.mp4
+uv run openpitch pitch positions game.mp4.analysis.jsonl --csv positions.csv
+```
+`landmarks` lists the named points of a pitch of that size (meters from the centre
+spot, x to the right end as seen from the camera, y to the far touchline). Studio's
+Analysis > Calibrate pitch is easier for clicking them; `calibrate` takes them on the
+command line: each `-p NAME=X,Y` is a landmark and its pixel in the first frame
+(`--frame N` for pixels read on another frame, mapped through the motion file), `-p
+@MX,MY=X,Y` a point at a position in meters (a cone). `--add` adds to the saved points,
+`--dry-run` only prints. The sizes default to a full-size pitch; enter those of the
+pitch you play on.
+
+The lens is found by itself: the cylinder of a stitched panorama, a known camera (DJI
+Osmo Action 6 in Standard FOV), or else an unknown rectilinear lens whose focal length
+is fitted too (`--profile` or `--focal` to give it). The output shows where the camera
+is (its height is a good plausibility check) and, per point, how far off it is in
+meters on the ground and in pixels: a point far off the others is usually a wrong
+landmark or a wrong pixel. `check` shows the saved calibration again, fits it afresh
+and, for a rectilinear lens, compares it with a plain homography.
+
+`positions` puts every detection of an analysis on the pitch, through the video's
+calibration and its motion file: a summary, or with `--csv` one row per detection
+(frame, pts, time, track, class, team, x, y in meters, and flags: `approximate` for the
+ball, whose box bottom is on the ground only when it rolls; `outside` for positions
+more than `--margin` meters outside the pitch). Positions are never stored: calibrate
+again and run it again.
+
+See [design/calibration.md](../design/calibration.md).
+
 ## Compare two analyses
 ```sh
 uv run openpitch compare game.mp4.analysis.jsonl game.mp4.tracks.analysis.jsonl

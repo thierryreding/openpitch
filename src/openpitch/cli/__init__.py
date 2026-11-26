@@ -16,6 +16,7 @@ from openpitch.cli.follow import follow_cmd
 from openpitch.cli.footage import footage_cmd
 from openpitch.cli.join import join_cmd
 from openpitch.cli.motion import motion_cmd
+from openpitch.cli.pitch import pitch_cmd
 from openpitch.cli.probe import probe_cmd
 from openpitch.cli.proxy import proxy_cmd
 from openpitch.cli.recode import recode_cmd
@@ -42,6 +43,7 @@ main.add_command(track_cmd)
 main.add_command(eval_cmd)
 main.add_command(motion_cmd)
 main.add_command(area_cmd)
+main.add_command(pitch_cmd)
 main.add_command(proxy_cmd)
 main.add_command(camera_cmd)
 main.add_command(upload_cmd)

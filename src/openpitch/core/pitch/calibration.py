@@ -514,3 +514,46 @@ def homography_check(
     q = np.column_stack([plane, np.ones(len(plane))]) @ h.T
     err = np.linalg.norm(q[:, :2] / q[:, 2:3] - world, axis=1)
     return h, float(np.sqrt(np.mean(err**2)))
+
+
+class CheckResult(BaseModel):
+    """A saved calibration checked again (``check``)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    #: How far the camera moves in a fresh fit of the same points (meters), and that
+    #: fit; None when the points no longer fit (``error`` says why).
+    refit_moved_m: float | None = None
+    refit: FitResult | None = None
+    error: str | None = None
+    #: RMS on the ground (meters) of a plain homography; None for a panorama or with
+    #: fewer than 5 points.
+    homography_rms_m: float | None = None
+
+    @property
+    def out_of_date(self) -> bool:
+        return self.refit_moved_m is not None and self.refit_moved_m >= 0.05
+
+
+def check(calibration: PitchCalibration, dims: PitchDims) -> CheckResult:
+    """Fit a saved calibration's points again (the pitch model or the fitting may have
+    changed since) and run the homography check."""
+    if calibration.pose is None:
+        return CheckResult(error="not fitted yet")
+    h = homography_check(calibration.points, calibration.lens, dims)
+    rms = None if h is None else round(h[1], 3)
+    try:
+        _, pose, fit = fit_camera(calibration.points, calibration.lens, dims)
+    except CalibrationError as e:
+        return CheckResult(error=str(e), homography_rms_m=rms)
+    moved = float(np.linalg.norm(pose.c - calibration.pose.c))
+    return CheckResult(refit_moved_m=round(moved, 3), refit=fit, homography_rms_m=rms)
+
+
+def merge_points(
+    old: list[CalibrationPoint], new: list[CalibrationPoint]
+) -> list[CalibrationPoint]:
+    """``old`` with ``new`` added; a new point replaces an old one of the same landmark
+    (or position)."""
+    keys = {p.key for p in new}
+    return [p for p in old if p.key not in keys] + list(new)
