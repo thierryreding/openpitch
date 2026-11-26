@@ -79,8 +79,13 @@ Phase 1 was accepted on 2026-11-08. Phases 2-6 are still proposed.
    footage against labels made in Studio (`openpitch eval`,
    [0013](../decisions/0013-labels-file-for-ground-truth.md)). Next: training a ball
    model on those labels.
-3. Pitch model and calibration: manual calibration UI (overlay file), derived pitch
-   positions, top-down pitch diagram view. Done ahead of it: compensating the sway of a
+3. Pitch model and calibration: manual calibration UI, derived pitch positions,
+   top-down pitch diagram view. Built, pending
+   [0019](../decisions/0019-pitch-calibration-from-clicked-landmarks.md) (proposed; the
+   calibration lives with the view in the annotations file, not the overlay): a camera
+   pose fitted to clicked landmarks for panoramas and single cameras,
+   `openpitch pitch`, Analysis > Calibrate pitch and View > Pitch view
+   ([calibration.md](calibration.md)). Done ahead of it: compensating the sway of a
    camera on a mast (`openpitch motion`), so that the pitch area holds in every frame
    and calibration will too (pipeline.md, "Camera sway"). Done ahead of it: camera calibration (lens and
    field of view, `openpitch camera`, a full-screen board in Studio; see

@@ -109,16 +109,21 @@ class Projector:
 
     def frame(self, record) -> list[Position]:
         """The positions of an analysis ``Frame`` record's detections."""
-        dets = record.detections
+        h = self.motion.at(record.frame) if self.motion is not None else None
+        return self.detections(record.detections, record.frame, record.pts, h)
+
+    def detections(self, dets, frame: int, pts: int, h: np.ndarray | None = None) -> list[Position]:
+        """The positions of detections of ``frame``, whose picture maps to the reference
+        through ``h`` (None: it does not move)."""
         if not dets:
             return []
         boxes = np.array([d.bbox for d in dets], np.float64)
-        xy = self.to_pitch(ground_points(boxes, [d.foot for d in dets]), record.frame)
+        xy = self.camera.to_pitch(_apply(h, ground_points(boxes, [d.foot for d in dets])))[0]
         out = outside_distance(self.dims, np.nan_to_num(xy, nan=1e9)) > self.margin
         return [
             Position(
-                frame=record.frame,
-                pts=record.pts,
+                frame=frame,
+                pts=pts,
                 track_id=d.track_id,
                 cls=d.cls,
                 team=d.team,
@@ -130,6 +135,35 @@ class Projector:
             )
             for d, p, o in zip(dets, xy, out, strict=True)
         ]
+
+
+def project_lines(camera: Camera, dims: PitchDims, step: float = 0.5) -> list[np.ndarray]:
+    """The pitch markings in the picture: polylines ``(N, 2)`` of pixels, cut where they
+    leave the picture (beyond a tenth of its size) or pass behind the camera."""
+    from openpitch.core.pitch.model import densify, lines
+
+    width, height = camera.lens.width, camera.lens.height
+    pad_x, pad_y = width * 0.1, height * 0.1
+    out: list[np.ndarray] = []
+    for line in lines(dims):
+        px, ok = camera.to_image(densify(line, step))
+        ok &= (px[:, 0] > -pad_x) & (px[:, 0] < width + pad_x)
+        ok &= (px[:, 1] > -pad_y) & (px[:, 1] < height + pad_y)
+        # Cut where a point is not shown, and where the line jumps across the picture
+        # (it went round behind a panorama).
+        jump = np.zeros(len(px), bool)
+        jump[1:] = np.nan_to_num(np.abs(np.diff(px, axis=0)), nan=0.0).max(axis=1) > width / 4
+        run: list[int] = []
+        for i in range(len(px)):
+            if not ok[i] or jump[i]:
+                if len(run) >= 2:
+                    out.append(px[run])
+                run = [i] if ok[i] else []
+            else:
+                run.append(i)
+        if len(run) >= 2:
+            out.append(px[run])
+    return out
 
 
 # -- the calibration of a video --------------------------------------------------------------

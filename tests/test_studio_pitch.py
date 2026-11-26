@@ -1,0 +1,176 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Studio: calibrate the pitch by clicking landmarks, and the top-down pitch view
+(docs/decisions/0019), on Qt's offscreen platform."""
+
+import os
+import time
+
+import numpy as np
+import pytest
+
+pytest.importorskip("PySide6")
+
+from openpitch.core.pitch.model import landmarks  # noqa: E402
+from test_pitch_positions import CAMERA, DIMS, LENS, NAMES, _pixel  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def app():
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    return QApplication.instance() or QApplication([])
+
+
+def _until(app, condition, timeout=30.0):
+    deadline = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() > deadline:
+            raise TimeoutError("condition not met")
+        app.processEvents()
+        time.sleep(0.005)
+
+
+@pytest.fixture
+def window(app, videos, tmp_path, monkeypatch):
+    from openpitch.studio import pitchcal
+    from openpitch.studio.window import MainWindow
+
+    # The test video is no known camera: give it the synthetic camera's lens.
+    monkeypatch.setattr(pitchcal.PitchTools, "_video_lens", lambda self: LENS)
+    src = tmp_path / "game.mp4"
+    src.write_bytes(videos["regular"].read_bytes())
+    w = MainWindow(hwaccel=None)
+    w.resize(1000, 700)
+    w.show()
+    w.open(src)
+    _until(app, lambda: w.video is not None and w.view.image is not None)
+    yield w
+    w.close()
+
+
+def _click_source(app, window, x, y):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    window.view.grab()
+    QTest.mouseClick(
+        window.view, Qt.MouseButton.LeftButton, pos=window.view.to_widget(x, y).toPoint()
+    )
+    app.processEvents()
+
+
+def test_calibrate_by_clicking_landmarks(app, window):
+    from openpitch.core.schema.annotations import Annotations
+
+    assert window.calibrate_action.isEnabled()
+    window.calibrate_action.trigger()
+    assert window.calibrating and window.calibrate_dock.isVisible()
+    assert not window.area_action.isEnabled()  # one clicking tool at a time
+    panel = window.calibrate_panel
+    panel.set_dims(DIMS)
+    panel._spun()  # as if typed: the pitch's size is saved
+    assert window.pitch_dims == DIMS
+    lm = landmarks(DIMS)
+    for name in NAMES:
+        panel.select(name)
+        _click_source(app, window, *_pixel(lm[name]))
+    calibration = window.calibration
+    assert [p.name for p in calibration.points] == NAMES
+    assert calibration.ready
+    # Clicks land on whole widget pixels: a fraction of a source pixel here.
+    assert calibration.fit.rms_px < 0.5
+    assert np.linalg.norm(np.subtract(calibration.pose.position, CAMERA.pose.position)) < 1.5
+    assert panel.table.rowCount() == len(NAMES)
+    assert "Camera" in panel.summary.text()
+    assert window.view.pitch_lines and len(window.view.calib_marks) == len(NAMES)
+    window.view.grab()  # paints the lines and the points
+    saved = Annotations.load(window.annotations.path).view()
+    assert saved.calibration == calibration and saved.pitch == DIMS
+
+    # A point clicked again replaces the old one; deleting removes it.
+    panel.select("centre")
+    _click_source(app, window, *_pixel(lm["centre"]))
+    assert len(window.calibration.points) == len(NAMES)
+    panel._delete()  # no row selected: the last point
+    assert len(window.calibration.points) == len(NAMES) - 1
+
+    # Esc ends calibrating and hides the lines; the calibration stays.
+    window.cancel_mark()
+    assert not window.calibrating and not window.view.pitch_lines
+    assert window.area_action.isEnabled()
+
+    # Reopening the video brings it back.
+    window._reopen()
+    _until(app, lambda: window.video is not None and window.annotations is not None)
+    assert window.calibration is not None and window.calibration.ready
+    assert window.pitch_dims == DIMS
+
+
+def test_pitch_view_shows_players_at_the_playhead(app, window):
+    from openpitch.core.pitch.calibration import CalibrationPoint
+    from openpitch.core.schema.analysis import (
+        AnalysisVideo,
+        AnalysisWriter,
+        Detection,
+        Frame,
+        Header,
+        default_analysis_path,
+    )
+
+    window.pitch_view_action.trigger()
+    assert window.pitch_dock.isVisible()
+    assert "No pitch calibration" in window.pitch_panel.caption.text()
+    lm = landmarks(DIMS)
+    window.pitch_dims = DIMS
+    window._save_calibration([CalibrationPoint(name=n, image=_pixel(lm[n])) for n in NAMES])
+    assert window.calibration.ready
+
+    index = window.video.index
+    video = AnalysisVideo(
+        content_hash=index.content_hash, width=64, height=48, time_base="1/30", frame_count=90
+    )
+    path = default_analysis_path(window.video.path, index.content_hash)
+    on, off = _pixel((5.0, 5.0)), _pixel((-36.0, 0.0))
+    with AnalysisWriter.open(path, Header(video=video, params={"stage": "track"})) as w:
+        for f in range(90):
+            dets = [
+                Detection(track_id=1, cls="player", conf=0.9, team=0, bbox=(*on, *on)),
+                Detection(track_id=2, cls="player", conf=0.9, team=1, bbox=(*off, *off)),
+            ]
+            w.write(Frame(frame=f, pts=index.pts_of(f), detections=dets))
+    window.loader.load(path)
+    _until(app, lambda: window.overlay is not None)
+    window.seek(5)
+    _until(app, lambda: window.shown == 5)
+    markers = window.pitch_panel.diagram.markers
+    assert len(markers) == 2
+    inside = [m for m in markers if m.label == "1"][0]
+    assert abs(inside.x - 5.0) < 0.5 and abs(inside.y - 5.0) < 0.5 and not inside.faint
+    assert [m for m in markers if m.label == "2"][0].faint  # behind the goal line
+    assert window.pitch_panel.caption.text().startswith("1 on the pitch")
+    window.pitch_dock.grab()  # paints the diagram
+    window.pitch_view_action.trigger()
+    assert not window.pitch_dock.isVisible()
+
+
+def test_landmark_picking_on_the_diagram(app):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    from openpitch.studio.pitchcal import CalibrationPanel
+
+    panel = CalibrationPanel()
+    panel.resize(400, 600)
+    panel.show()
+    panel.set_dims(DIMS)
+    picked = []
+    panel.diagram.landmarkPicked.connect(picked.append)
+    diagram = panel.diagram
+    pos = diagram.to_widget(*landmarks(DIMS)["right_penalty_spot"]).toPoint()
+    QTest.mouseClick(diagram, Qt.MouseButton.LeftButton, pos=pos)
+    assert picked == ["right_penalty_spot"] and panel.selected == "right_penalty_spot"
+    assert panel.next_landmark("right_penalty_spot") == "right_arc_near"
+    panel._spins["width"].setValue(10.0)  # narrower than the boxes
+    assert panel.dims() is None and panel.dims_error.text()
+    panel.close()

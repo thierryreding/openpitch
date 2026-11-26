@@ -209,6 +209,35 @@ picks another recording of the same camera setup and runs the transfer
 `area_from` record and the status bar gives the match quality and asks for a check
 (Edit pitch area). A poor match asks before it is used.
 
+## Pitch calibration and the pitch view
+Analysis > Calibrate pitch ([calibration.md](calibration.md),
+[0019](../decisions/0019-pitch-calibration-from-clicked-landmarks.md), proposed) opens a
+dock (`openpitch.studio.pitchcal`): the pitch's size and markings, a pitch diagram to
+pick the next landmark (dots; placed ones filled, the next ringed), the points with
+their residuals in meters and pixels, the camera's position and angles and the RMS
+error, Delete point and Done. The window side is a mixin of the main window
+(`PitchTools`); the fitting is core's.
+- Clicks on the picture place the selected landmark, in source pixels of the frame on
+  screen, mapped to the reference picture through the motion file. Zoomed in, a click
+  places and a drag pans, as when labeling the ball. The next landmark without a point
+  is selected after each click. Every change (a point, a deleted point, the pitch's
+  size) refits and appends the view to the annotations file, with the pitch area kept.
+- While calibrating, the pitch lines of the fitted camera are drawn over the picture
+  (pink over a dark shadow), and each point as a cross with its name and a line to
+  where its landmark projects: the error, on screen. The lines follow the camera motion
+  like the pitch area. Calibrating shows the panorama itself: starting it leaves the
+  virtual camera, entering the virtual camera ends it. Drawing or editing the pitch
+  area and labeling the ball are disabled meanwhile; Esc ends.
+- The lens is found once per video (`lens_for_video`: the panorama layout, a known
+  camera, else an unknown lens with the focal length fitted). Points keep the lens they
+  were clicked with.
+
+View > Pitch view (Shift+P) docks a top-down diagram of the pitch, near touchline at the
+bottom: per frame the detections shown in the overlay, projected through the motion
+and the calibration, in team colors (grey without a team) with track numbers, the ball
+in yellow, and people further than 3 m outside the pitch faint; a caption counts the
+people on the pitch. Without a calibration or an analysis it says so.
+
 ## Labeling the ball
 Analysis > Label the ball writes ground truth to the labels file
 ([0013](../decisions/0013-labels-file-for-ground-truth.md)); the logic is in
@@ -353,5 +382,7 @@ else in the video's folder if it is writable, else in the home folder: exports a
 for passing on, and a read-only card or drive is never a useful default.
 
 ## Still to do
-Audio playback, point events with a sport vocabulary (issue 09), multi-file recordings
+Points in meters (cones) in the calibration panel (the command line takes them), a
+pitch area made from the calibration, trails or heat maps in the pitch view, audio
+playback, point events with a sport vocabulary (issue 09), multi-file recordings
 as one timeline (video.md).

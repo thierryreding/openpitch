@@ -267,3 +267,19 @@ def test_lens_from_a_layout():
         full.rays(np.array([(1000.0, 500.0)])), half.rays(np.array([(500.0, 250.0)]))
     )
     assert math.isclose(full.hfov, math.degrees(4892 / 1515.0))
+
+
+@pytest.mark.parametrize("lens", [OSMO, PANORAMA], ids=["pinhole", "panorama"])
+def test_projected_pitch_lines(lens):
+    from openpitch.core.pitch.project import project_lines
+
+    camera = Camera(lens, MAST)
+    drawn = project_lines(camera, YOUTH)
+    assert drawn and all(len(line) >= 2 for line in drawn)
+    for line in drawn:
+        assert np.isfinite(line).all()
+        steps = np.abs(np.diff(line, axis=0)).max(axis=1)
+        assert (steps <= lens.width / 4).all()  # never across the picture
+    # The far touchline is seen whole by both lenses.
+    far = camera.to_image(np.array([(0.0, YOUTH.width / 2)]))[0][0]
+    assert any(np.linalg.norm(line - far, axis=1).min() < 30 for line in drawn)

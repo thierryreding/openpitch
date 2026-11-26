@@ -93,6 +93,21 @@ millimetre and a thousandth of a degree; with 1.5 px of clicking noise the posit
 within 0.5 m and the angles within 0.3 degrees; an unknown lens gets its focal length
 within 2%.
 
+On a real rig panorama (4892x1926, 185 degrees; a still of a training recording): 9
+landmarks picked by hand on the still, without zooming tools (the far end of the
+halfway line, the centre circle's crossings of it, both near corners, and the near
+corners of both penalty areas). With a full-size pitch assumed (105 x 68 m) the fit put
+the camera on the halfway line (x -0.1 m), 2.1 m behind the near touchline and 4.4 m up,
+level within 1.5 degrees, at 7 px RMS; the near corners, left out of that fit,
+projected within 20 px of where the touchline met the goal line. Scanning the size, 102
+x 66 m fitted best (5.3 px RMS, 1.7 m on the ground, the camera 4.2 m up); the largest
+errors in meters were the far points, where a pixel covers a metre or more of ground
+(the far end of the halfway line 4.2 m, the near corners 0.15 m). Leaving one point out
+at a time moved it by 1.4 to 2.9 m on the ground, except the far end of the halfway
+line (10 m). So: the pose and the pitch size come out plausibly from a few points of a
+still, and the far side needs careful clicks (zoomed in) and the real pitch size.
+Not yet measured: positions against ground truth.
+
 ## Storage
 The calibration belongs to the video's view in the annotations file, next to the pitch
 area ([schema.md](schema.md)): `pitch` (the `PitchDims`) and `calibration`
@@ -122,3 +137,8 @@ Pitch positions are derived on load and never stored (0003; `openpitch.core.pitc
 ([guide/commands.md](../guide/commands.md), "Calibrate the pitch and export positions").
 `calibrate` is non-interactive (the points on the command line), so tests and scripts
 use it too.
+
+## Studio
+Analysis > Calibrate pitch and View > Pitch view ([studio.md](studio.md), "Pitch
+calibration and the pitch view"; [guide/studio.md](../guide/studio.md), "Calibrate the
+pitch").

@@ -75,6 +75,7 @@ from openpitch.core.video.proxy import camera_original, make_proxy
 from openpitch.studio.frames import FrameServer, OpenedVideo, Shown
 from openpitch.studio.labeling import BallLabeler
 from openpitch.studio.overlay import AnalysisLoader, Overlay
+from openpitch.studio.pitchcal import PitchTools
 from openpitch.studio.recent import Recent
 from openpitch.studio.second import SecondCamera, camera_name, describe_sync
 from openpitch.studio.timeline import ClipMark, Timeline, WhistleMark, format_time
@@ -133,6 +134,8 @@ class VideoView(QWidget):
     labelClicked = Signal(float, float)
     #: The edited pitch area: its points in source pixels of the frame on screen.
     areaEdited = Signal(object)
+    #: (x, y) in source pixels of the frame on screen: a click while calibrating.
+    calibClicked = Signal(float, float)
     #: Virtual camera: the picture dragged by (dx, dy) of its own pixels, and zoomed in
     #: by wheel notches (negative: out).
     viewDragged = Signal(float, float)
@@ -167,6 +170,12 @@ class VideoView(QWidget):
         self.hover_point: int | None = None
         #: While labeling the ball: the label of the frame on screen and a caption.
         self.labeling = False
+        #: Calibrating the pitch: clicks are emitted as ``calibClicked``; the projected
+        #: pitch lines (polylines) and the clicked points with a label and where their
+        #: landmark projects, all in source pixels of the frame on screen.
+        self.calibrating = False
+        self.pitch_lines: list[list[tuple[float, float]]] = []
+        self.calib_marks: list = []
         self.ball_label: tuple[float, float, float, float] | None = None
         self.label_caption = ""
         #: The part of the picture shown, as fractions of its width (the seam view
@@ -411,7 +420,9 @@ class VideoView(QWidget):
             if self.editing_area and self.point_at(pos) is not None:
                 return False  # deletes the point
         elif button == Qt.MouseButton.LeftButton:
-            if self.editing_area or self.labeling or self.area_draft is not None:
+            if self.editing_area or self.labeling or self.calibrating:
+                return False
+            if self.area_draft is not None:
                 return False
         elif button != Qt.MouseButton.MiddleButton:
             return False
@@ -443,7 +454,10 @@ class VideoView(QWidget):
             point = self.to_source(self._label_press)
             self._label_press = None
             if point is not None:
-                self.labelClicked.emit(*point)
+                if self.labeling:
+                    self.labelClicked.emit(*point)
+                elif self.calibrating:
+                    self.calibClicked.emit(*point)
             return
         if self._zoom_pan is not None and event.button() == self._zoom_pan[0]:
             self._zoom_pan = None
@@ -491,13 +505,16 @@ class VideoView(QWidget):
                 self.hover_point = i
                 self.delete_hovered_point()
             return
-        if self.labeling and event.button() == Qt.MouseButton.LeftButton:
+        if (self.labeling or self.calibrating) and event.button() == Qt.MouseButton.LeftButton:
             if self.zooms and self.zoom.zoomed:
                 self._label_press = event.position()  # a click labels, a drag pans
                 return
             point = self.to_source(event.position())
             if point is not None:
-                self.labelClicked.emit(*point)
+                if self.labeling:
+                    self.labelClicked.emit(*point)
+                else:
+                    self.calibClicked.emit(*point)
             return
         if self.area_draft is not None and event.button() == Qt.MouseButton.LeftButton:
             pos = event.position()
@@ -527,7 +544,7 @@ class VideoView(QWidget):
                 return
             # Dragged: a pan from where the button went down, and no label.
             self._label_press = None
-            if self.labeling:
+            if self.labeling or self.calibrating:
                 self._begin_zoom_pan(Qt.MouseButton.LeftButton, start)
         if self._zoom_pan is not None:
             button, last = self._zoom_pan
@@ -590,6 +607,8 @@ class VideoView(QWidget):
             self._paint_area(p)
         if self.labeling and self.source_size is not None:
             self._paint_label(p, target)
+        if (self.pitch_lines or self.calib_marks) and self.source_size is not None:
+            self._paint_pitch(p)
         if self.zooms and self.zoom.zoomed:
             self._paint_zoom(p, visible)
         p.setClipping(False)
@@ -636,6 +655,36 @@ class VideoView(QWidget):
             p.fillRect(box, QColor(0, 0, 0, 160))
             p.setPen(color)
             p.drawText(box, Qt.AlignmentFlag.AlignCenter, self.label_caption)
+
+    PITCH_COLOR = "#ff40c0"
+
+    def _paint_pitch(self, p: QPainter) -> None:
+        """The pitch lines of the fitted camera, and the clicked points: a cross, its
+        label, and a line to where its landmark projects (the error, on screen)."""
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        color = QColor(self.PITCH_COLOR)
+        shadow = QColor(0, 0, 0, 140)
+        for line in self.pitch_lines:
+            poly = QPolygonF([self.to_widget(x, y) for x, y in line])
+            p.setPen(QPen(shadow, 3.0))
+            p.drawPolyline(poly)
+            p.setPen(QPen(color, 1.5))
+            p.drawPolyline(poly)
+        mark = QColor("#ffd400")
+        for x, y, label, target in self.calib_marks:
+            c = self.to_widget(x, y)
+            if target is not None:
+                t = self.to_widget(*target)
+                p.setPen(QPen(color, 1.5))
+                p.drawLine(c, t)
+                p.drawEllipse(t, 2.5, 2.5)
+            p.setPen(QPen(shadow, 3.0))
+            p.drawLine(c - QPointF(6, 0), c + QPointF(6, 0))
+            p.drawLine(c - QPointF(0, 6), c + QPointF(0, 6))
+            p.setPen(QPen(mark, 1.5))
+            p.drawLine(c - QPointF(6, 0), c + QPointF(6, 0))
+            p.drawLine(c - QPointF(0, 6), c + QPointF(0, 6))
+            p.drawText(c + QPointF(7, -5), label)
 
     def _paint_area(self, p: QPainter) -> None:
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -779,7 +828,7 @@ def detection_unavailable() -> str | None:
     return "; ".join(f"{name}: {reason}" for name, reason in reasons.items())
 
 
-class MainWindow(QMainWindow):
+class MainWindow(PitchTools, QMainWindow):
     def __init__(self, hwaccel: str | None = "auto") -> None:
         super().__init__()
         self.hwaccel = hwaccel
@@ -961,6 +1010,7 @@ class MainWindow(QMainWindow):
         # Files changed on disk, and moving files back next to the video (0018).
         self.disk = DiskWatch(self)
         self.recent = Recent()
+        self._init_pitch_tools()
 
         self._make_actions()
         self._update_enabled()
@@ -1216,6 +1266,9 @@ class MainWindow(QMainWindow):
         self.use_proxy_action = self._action(view, "Preview from proxy", None, self._toggle_proxy)
         self.use_proxy_action.setCheckable(True)
         self.use_proxy_action.setChecked(True)
+        view.addSeparator()
+        analysis.addSeparator()
+        self._make_pitch_actions(analysis, view)
 
     def _update_enabled(self) -> None:
         has_video = self.video is not None
@@ -1239,7 +1292,8 @@ class MainWindow(QMainWindow):
         )
         drawing = self.drawing_area
         labeling = self.labeler is not None
-        self.label_action.setEnabled(has_video and not drawing)
+        calibrating = self.calibrating
+        self.label_action.setEnabled(has_video and not drawing and not calibrating)
         self.label_action.setChecked(labeling)
         self.no_ball_action.setEnabled(labeling)
         chosen = self.overlay is not None and "ball" in self.overlay.analysis.header.params
@@ -1252,12 +1306,15 @@ class MainWindow(QMainWindow):
             and not drawing
             and not labeling
             and not editing
+            and not calibrating
         )
+        self._update_pitch_actions(has_video, drawing or labeling or editing)
         self.edit_area_action.setEnabled(
             has_video
             and self.annotations is not None
             and not drawing
             and not labeling
+            and not calibrating
             and bool(self.view.area)
         )
         self.edit_area_action.setChecked(editing)
@@ -1378,6 +1435,7 @@ class MainWindow(QMainWindow):
             )
         view = self.annotations.view(DEFAULT_VIEW) if self.annotations else None
         self._set_area(view.area if view is not None else None)
+        self._load_pitch(view)
         skipped = self.annotations.skipped if self.annotations else []
         note = f"; skipped a damaged line {skipped[0]} in the annotations" if skipped else ""
         self._show_saved_location()
@@ -1440,6 +1498,7 @@ class MainWindow(QMainWindow):
             source = (self.video.info.width, self.video.info.height)
             detections, off = self.virtual.detections(detections, off, source)
         self.view.set_detections(detections, off)
+        self._update_pitch(frame, warp)
         self._update_label_view()
 
     def _ball_shown(self, detections: list[Detection]) -> list[Detection]:
@@ -2122,6 +2181,9 @@ class MainWindow(QMainWindow):
         return event
 
     def cancel_mark(self) -> None:
+        if self.calibrating:
+            self.stop_calibration()
+            return
         if self.view.editing_area:
             self._stop_editing_area()
             return
@@ -2809,6 +2871,7 @@ class MainWindow(QMainWindow):
     def _enter_virtual(self, panini: bool) -> None:
         assert self.virtual is not None
         # The tools that click on the panorama work on the panorama itself.
+        self.stop_calibration()
         if self.drawing_area:
             self.cancel_area()
         if self.view.editing_area:
