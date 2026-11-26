@@ -106,6 +106,22 @@ class CameraProfile(_Frozen):
     tool: str
 
 
+def profile_path(video: str | os.PathLike[str]) -> tuple[Path, str | None]:
+    """Where the profile of a calibration ``video`` goes, and why not beside it (None
+    when it does): ``<video>.camera.json`` beside the video, else (a read-only folder,
+    e.g. the camera's card) in the user data directory, ``cameras/<video>.camera.json``."""
+    from openpitch.core.datadir import data_dir
+
+    video = Path(video)
+    beside = video.with_suffix(".camera.json")
+    if beside.exists() or os.access(video.parent, os.W_OK):
+        return beside, None
+    return (
+        data_dir() / "cameras" / beside.name,
+        f"{video.parent} is not writable",
+    )
+
+
 def save_profile(profile: CameraProfile, path: str | os.PathLike[str]) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)

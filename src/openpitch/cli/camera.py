@@ -85,7 +85,8 @@ def board_cmd(output: Path, size: str, screen_mm: str | None, rows: int) -> None
     "-o",
     "--output",
     type=click.Path(dir_okay=False, path_type=Path),
-    help="Camera profile to write (default: <video>.camera.json next to VIDEO).",
+    help="Camera profile to write (default: <video>.camera.json next to VIDEO, or in the"
+    " user data directory when VIDEO's folder is not writable).",
 )
 @click.option(
     "--model",
@@ -115,11 +116,20 @@ def calibrate_cmd(
     stabilization). Keep the camera still and move the screen through the whole image,
     corners and edges included, tilted up to about 45 degrees, at about 0.7-1.2 m.
     """
-    from openpitch.core.camera import calibrate, load_board, save_profile
+    import os
 
-    output = output or video.with_suffix(".camera.json")
+    from openpitch.core.camera import calibrate, load_board, save_profile
+    from openpitch.core.camera.profile import profile_path
+
+    why = None
+    if output is None:
+        output, why = profile_path(video)
     if output.exists() and not force:
         raise click.ClickException(f"{output} exists (use --force to overwrite)")
+    # Find out before decoding for minutes that the profile cannot be written.
+    folder = next((p for p in output.absolute().parents if p.exists()), None)
+    if folder is None or not os.access(folder, os.W_OK):
+        raise click.ClickException(f"cannot write {output}: {folder} is not writable")
     spec = load_board(board_path)
     with click.progressbar(length=1000, label=f"detecting the board in {video.name}") as bar:
         done = [0]
@@ -179,3 +189,8 @@ def calibrate_cmd(
             f" {k.cy:7.1f}  {f.fov.horizontal:.1f}/{f.fov.vertical:.1f}/{f.fov.diagonal:.1f}°"
         )
     click.echo(f"* written to {output}")
+    if why is not None:
+        click.echo(
+            f"  not beside the video ({why}), so in the user data directory instead;"
+            " pass it to other commands with --profile, or move it with --output next time"
+        )

@@ -2,6 +2,7 @@
 import json
 import math
 from fractions import Fraction
+from pathlib import Path
 
 import av
 import numpy as np
@@ -243,3 +244,33 @@ def test_cli_calibrate_writes_a_profile(board_files, tmp_path):
     assert json.loads(out.read_text())["kind"] == "camera_profile"
     result = CliRunner().invoke(main, args)
     assert result.exit_code == 1 and "--force" in result.output
+
+
+def test_cli_calibrate_falls_back_to_the_data_dir(board_files, tmp_path, monkeypatch):
+    """A clip on a read-only card: the profile goes to the user data directory, and the
+    output says so; an unwritable --output fails before decoding."""
+    import os
+    import shutil
+
+    d, _, video = board_files
+    card = tmp_path / "card"
+    card.mkdir()
+    clip = card / "clip.mp4"
+    shutil.copy(video, clip)
+    card.chmod(0o555)
+    try:
+        if os.access(card, os.W_OK):
+            pytest.skip("running as a user who can write anywhere")
+        args = ["camera", "calibrate", str(clip), "-b", str(d / "board.json"), "--no-hwdec"]
+        result = CliRunner().invoke(main, [*args, "--stride", "2"])
+        assert result.exit_code == 0, result.output
+        saved = Path(os.environ["OPENPITCH_DATA_DIR"]) / "cameras" / "clip.camera.json"
+        assert saved.exists()
+        assert f"* written to {saved}" in result.output
+        assert f"not beside the video ({card} is not writable)" in result.output
+        result = CliRunner().invoke(main, [*args, "-o", str(card / "x.camera.json")])
+        assert result.exit_code == 1
+        assert f"cannot write {card / 'x.camera.json'}" in result.output
+        assert "detecting" not in result.output
+    finally:
+        card.chmod(0o755)

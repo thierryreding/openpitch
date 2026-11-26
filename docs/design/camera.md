@@ -36,7 +36,11 @@ mode. Not to be confused with *pitch* calibration, which maps image points to th
    It keeps the simplest model whose RMS is within 10% of the best (in that order,
    fisheye before the 5-term pinhole): extra terms fitted on noise only make the edges
    worse. A frame whose board the fisheye solver cannot place is dropped from that fit.
-   It writes a camera profile.
+   It writes a camera profile: `<video>.camera.json` beside the clip. When the clip's
+   folder is not writable (the camera's card mounted read-only), the profile goes to
+   the user data directory instead (`cameras/<video>.camera.json`), and the output says
+   where and why. `--output` writes it elsewhere; a folder that cannot be written is
+   refused before decoding.
 
 Planned: the whole workflow in Studio, which shows the board and calibrates while the
 user moves the laptop in front of the camera.
