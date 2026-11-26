@@ -75,6 +75,7 @@ from openpitch.core.video.proxy import camera_original, make_proxy
 from openpitch.studio.frames import FrameServer, OpenedVideo, Shown
 from openpitch.studio.labeling import BallLabeler
 from openpitch.studio.overlay import AnalysisLoader, Overlay
+from openpitch.studio.recent import Recent
 from openpitch.studio.second import SecondCamera, camera_name, describe_sync
 from openpitch.studio.timeline import ClipMark, Timeline, WhistleMark, format_time
 from openpitch.studio.virtual import VirtualCamera
@@ -732,6 +733,7 @@ class MainWindow(QMainWindow):
         self.export_dir: Path | None = None
         # Files changed on disk, and moving files back next to the video (0018).
         self.disk = DiskWatch(self)
+        self.recent = Recent()
 
         self._make_actions()
         self._update_enabled()
@@ -755,6 +757,8 @@ class MainWindow(QMainWindow):
         self._action(
             file, "&Open video…", QKeySequence.StandardKey.Open, self.open_dialog, video=False
         )
+        self.recent_menu = file.addMenu("Open &recent")
+        self.recent_menu.aboutToShow.connect(self._fill_recent)
         self._action(file, "Open &analysis…", "Ctrl+Shift+O", self.open_analysis_dialog)
         file.addSeparator()
         self.export_action = self._action(file, "&Export clips…", "Ctrl+E", self.export_dialog)
@@ -1060,10 +1064,27 @@ class MainWindow(QMainWindow):
     # -- opening ----------------------------------------------------------------------
 
     def open_dialog(self) -> None:
-        start = str(self.video.path.parent) if self.video else ""
+        start = str(self.video.path.parent) if self.video else self.recent.start_dir()
         path, _ = QFileDialog.getOpenFileName(self, "Open video", start, VIDEO_FILTER)
         if path:
             self.open(Path(path))
+
+    def _fill_recent(self) -> None:
+        """File > Open recent: the last videos, newest first; missing ones greyed out."""
+        menu = self.recent_menu
+        menu.clear()
+        for i, name in enumerate(self.recent.files):
+            path = Path(name)
+            prefix = f"&{i + 1} " if i < 9 else ""
+            action = menu.addAction(f"{prefix}{path.name}  ({path.parent})")
+            action.setEnabled(path.exists())
+            action.setToolTip(str(path))
+            action.triggered.connect(lambda _=False, path=path: self.open(path))
+        if not self.recent.files:
+            menu.addAction("No recent videos").setEnabled(False)
+        else:
+            menu.addSeparator()
+            menu.addAction("Clear the list", self.recent.clear)
 
     def open(self, path: Path) -> None:
         # A camera proxy is the same recording: open the original, preview the proxy.
@@ -1098,6 +1119,7 @@ class MainWindow(QMainWindow):
 
     def _opened(self, video: OpenedVideo) -> None:
         self.video = video
+        self.recent.add(video.path)
         self.current, self.shown, self.pending_in, self.selected = 0, None, None, None
         self.timeline.set_index(video.index)
         self.view.source_size = (video.info.width, video.info.height)

@@ -21,7 +21,9 @@ misbehaves.
 Installers for Windows and macOS are still to come.
 
 ## Open a video
-File > Open (Ctrl+O), or drop a file on the window. The first time a video is opened,
+File > Open (Ctrl+O), or drop a file on the window. File > Open recent lists the last
+ten videos (missing ones greyed out), and the open dialog starts in the folder of the
+last video you opened. The first time a video is opened,
 Studio reads it once to build an index of its frames: about 20 s for a 17 GB file on a
 USB disk, and well under a second on every later open.
 

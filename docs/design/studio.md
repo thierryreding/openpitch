@@ -35,6 +35,12 @@ by stream copy. Analysis views come later ([architecture.md](architecture.md)).
   its time, length, pitch and peak; clicking it seeks there. The file is loaded when a
   video opens and after the whistles job.
 
+## Recent videos
+File > Open recent lists the last ten videos opened, newest first, and the open dialog
+starts in the folder of the last one (`studio/recent.py`). They are kept in
+`studio-state.json` next to the configuration file: state Studio remembers, not a
+setting. A missing or damaged file is an empty history.
+
 ## Clips are annotations
 A clip is an `event` with `pts_start`/`pts_end` in the video's annotations file
 ([0005](../decisions/0005-per-video-annotations-file.md), [schema.md](schema.md)). Each

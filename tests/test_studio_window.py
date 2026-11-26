@@ -895,3 +895,29 @@ def test_suggest_playing_time_from_whistles(app, tmp_path, monkeypatch):
 
     assert [e.status for e in Annotations.load(w.annotations.path).events] == ["confirmed"]
     w.close()
+
+
+def test_recent_videos_and_the_open_dialogs_folder(app, window, tmp_path):
+    from openpitch.studio.recent import MAX_RECENT, Recent
+
+    opened = str((tmp_path / "game.mp4").resolve())
+    assert window.recent.files[0] == opened
+    again = Recent()  # what the next Studio run reads
+    assert again.files == [opened] and again.start_dir() == str(tmp_path.resolve())
+    window._fill_recent()
+    names = [a.text() for a in window.recent_menu.actions() if a.text()]
+    assert names[0].startswith("&1 game.mp4") and window.recent_menu.actions()[0].isEnabled()
+
+    for i in range(MAX_RECENT + 2):
+        again.add(tmp_path / f"v{i}.mp4")
+    assert len(again.files) == MAX_RECENT and again.files[0].endswith(f"v{MAX_RECENT + 1}.mp4")
+    again.add(tmp_path / "v3.mp4")  # opened again: moves to the front, once
+    assert again.files[0].endswith("v3.mp4") and len(set(again.files)) == len(again.files)
+    window.recent = Recent()
+    window._fill_recent()
+    first = window.recent_menu.actions()[0]
+    assert "v3.mp4" in first.text() and not first.isEnabled()  # no such file
+    window.recent.clear()
+    assert Recent().files == []
+    again.path.write_text("{not json")
+    assert Recent().files == []  # a damaged history is an empty one
