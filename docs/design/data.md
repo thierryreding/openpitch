@@ -66,6 +66,9 @@ that file is refused with the reason, unless `--force`, which keeps the file nex
 video as `<name>.bak`. A motion file is not moved when one is next to the video (that
 one wins: the data copy is cleanable), nor an analysis identical to the one of its name.
 
+Studio offers the same for the video it opens: a bar in the status bar and File >
+Move files next to the video ([studio.md](studio.md), "Clips are annotations").
+
 ## Cleaning
 `openpitch data clean PATHS` deletes what `data status` marks "can be cleaned", after
 listing it with sizes and asking (`--yes`: no question). It never deletes annotations,
@@ -100,3 +103,6 @@ appends it compares them with the file on disk and, if they differ, reloads the 
 place first, so no line goes into a file replaced under it and no line another program
 appended is lost; a file that was moved away is not written. `changed_on_disk()` tells
 another writer's change from its own appends.
+
+Studio watches the open video's files and offers to reload one that changed on disk;
+see [studio.md](studio.md), "Clips are annotations".

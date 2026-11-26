@@ -83,6 +83,15 @@ too. If the video's folder cannot be written (a camera card, a read-only or shar
 drive), clips are saved in OpenPitch's data folder instead, and the status bar keeps a
 warning: hover over it to see where the file is.
 
+When the folder can be written again (the card was copied to a disk, say), Studio says
+so in the status bar: **Move back** (or File > Move files next to the video) puts the
+clips, labels and analyses next to the video, where they travel with it.
+
+If another program changes the clips file while it is open (for example `openpitch
+data compact`, see [commands.md](commands.md), "Tidy up the files of a video"), the
+status bar says so and offers **Reload**. You can keep working meanwhile: Studio reads
+the file again before it saves your next change, so nothing is lost.
+
 ### Mark the playing time
 Recordings usually include the warm-up, the line-up before kick-off and half-time.
 Mark the playing time once per video, and detection, tracking and labeling leave the

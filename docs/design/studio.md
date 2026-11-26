@@ -43,6 +43,20 @@ or in the user data directory when the video's folder is read-only
 in the status bar, with the file's path as its tooltip: copying the video does not
 copy the clips.
 
+Files change on disk while Studio shows them: `openpitch data compact` replaces them,
+`data move-back` moves them, other programs append
+([0018](../decisions/0018-tidying-up-per-video-data.md), [data.md](data.md)). Studio
+watches the open video's annotations, the labels while labeling, and the analysis on
+screen (`studio/watch.py`: a `QFileSystemWatcher` on the files and their folders, so a
+file replaced by a rename is watched again). When one changed, and not by Studio's own
+appends (the file's stamp, as of Studio's last write, still matches), a bar in the
+status bar offers Reload; nothing reloads by itself. Writing never waits for it: before
+an append, the annotations and labels objects reload a file someone else changed, so a
+change never goes into a replaced file. When the open video's files are in the data
+directory although its folder can be written, a bar offers Move back (also File > Move
+files next to the video), which runs `openpitch.core.data.tidy.move_back` for this video
+and reopens the files from their new place.
+
 Playing time (a `period` event, [pipeline.md](pipeline.md), "Playing time") is marked
 like a clip: In and Out, then Clips > Playing time (P) turns the selected clips into
 periods, or periods back into clips. Periods stay in the clip list (in italics, so
