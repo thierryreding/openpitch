@@ -342,7 +342,10 @@ right within one ball size of the labeled one. Labels come from Studio. The dete
 scored on real detections only; the chosen ball as a whole and, apart, where it was
 detected and where tracking filled it in (`interpolated`): a label at a filled-in frame
 says whether the filled-in position was on the ball. The two recalls add up to the
-whole.
+whole. `--frames` lists the frames the chosen ball got wrong (`BallScores.errors`,
+`FrameError`): kind (`elsewhere`, `no_ball`, `missed`), time from the first frame,
+distance from the label, filled in or detected, and whether a candidate was on the
+labeled ball, which tells a selection error from a detector miss.
 
 ## Comparing two analyses
 `openpitch compare A B` (`openpitch.core.compare`) shows how two analyses of the same

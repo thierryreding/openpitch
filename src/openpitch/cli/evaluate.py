@@ -30,9 +30,20 @@ import click
     show_default=True,
     help="auto: score only the playing time marked in Studio, if any.",
 )
+@click.option(
+    "--frames",
+    "list_frames",
+    is_flag=True,
+    help="Also list every frame the chosen ball got wrong, with its time.",
+)
 @click.option("--json", "as_json", is_flag=True, help="Print the scores as JSON.")
 def eval_cmd(
-    analysis: Path, labels_file: Path | None, tolerance: float, periods: str, as_json: bool
+    analysis: Path,
+    labels_file: Path | None,
+    tolerance: float,
+    periods: str,
+    list_frames: bool,
+    as_json: bool,
 ) -> None:
     """Score ANALYSIS against the labels made in Studio (Analysis > Label the ball).
 
@@ -53,11 +64,15 @@ def eval_cmd(
     try:
         spans = periods_for_analysis(analysis) if periods == "auto" else []
         labels = Labels.load(labels_file)
-        scores = score_ball(Analysis.load(analysis), labels, tolerance, spans or None)
+        scores = score_ball(
+            Analysis.load(analysis), labels, tolerance, spans or None, frames=list_frames
+        )
     except (AnalysisError, AnnotationsError, LabelsError, ValueError, OSError) as e:
         raise click.ClickException(str(e)) from e
     if as_json:
-        click.echo(json.dumps(scores.model_dump(), indent=2))
+        click.echo(
+            json.dumps(scores.model_dump(exclude=set() if list_frames else {"errors"}), indent=2)
+        )
         return
     s = scores
     click.echo(f"labels: {labels_file}")
@@ -88,3 +103,42 @@ def eval_cmd(
             )
     else:
         click.echo("  no ball chosen: run 'openpitch track' to score ball selection")
+    if list_frames and s.chosen_scored:
+        _echo_errors(s.errors)
+
+
+#: What each kind of error means, in the listing.
+KINDS = {
+    "elsewhere": "chosen ball elsewhere",
+    "no_ball": "chosen ball, no ball labeled",
+    "missed": "no ball chosen",
+}
+
+
+def format_clock(seconds: float) -> str:
+    """``M:SS.ss`` (``H:MM:SS.ss`` from an hour on), as on Studio's timeline."""
+    m, sec = divmod(max(0.0, seconds), 60)
+    h, m = divmod(int(m), 60)
+    return f"{h}:{m:02d}:{sec:05.2f}" if h else f"{m}:{sec:05.2f}"
+
+
+def _echo_errors(errors) -> None:
+    click.echo(f"wrong frames: {len(errors)}")
+    if not errors:
+        return
+    click.echo(f"  {'time':>11}  {'frame':>7}  what")
+    for e in errors:
+        what = KINDS[e.kind]
+        if e.distance is not None:
+            what += f", {e.distance:.0f} px from the label"
+        if e.interpolated:
+            what += ", filled in"
+        if e.kind != "no_ball":
+            what += (
+                ", the detector had it (ball selection)"
+                if e.candidate_on_ball
+                else ", the detector did not find it"
+            )
+        if e.on_negative:
+            what += ", on a box labeled not a ball"
+        click.echo(f"  {format_clock(e.time):>11}  {e.frame:>7}  {what}")

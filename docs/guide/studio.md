@@ -366,7 +366,10 @@ uv run openpitch eval game.mp4.tracks.analysis.jsonl
 
 prints how often the detector found the ball and how often the chosen ball was right:
 in all, where it was detected, and where tracking filled it in between two detections
-(the dashed ring).
+(the dashed ring). Add `--frames` to list every frame where the chosen ball was wrong,
+with its time on the timeline: the ball chosen elsewhere, chosen when you labeled no
+ball, or not chosen at all, and whether the detector had found it (then ball selection
+picked the wrong candidate) or not. Look at those frames to check your label first.
 
 ### Labeling your first match
 1. Open the video (for DJI cameras the `.MP4`; the `.LRF` next to it makes it play

@@ -3,6 +3,7 @@
 
 import json
 
+import numpy as np
 import pytest
 from click.testing import CliRunner
 
@@ -132,3 +133,35 @@ def test_interpolated_balls_are_scored_apart(tmp_path):
     assert result.exit_code == 0, result.output
     assert "detected: 1 frames, precision 100%" in result.output
     assert "interpolated: 3 frames, precision 33%" in result.output
+
+
+def test_eval_lists_the_wrong_frames(tmp_path):
+    analysis = Analysis.load(_analysis(tmp_path / "g.mp4.tracks.analysis.jsonl"))
+    labels = _labels(labels_path(tmp_path / "g.mp4"))
+    assert score_ball(analysis, labels).errors == []  # only on request
+    errors = score_ball(analysis, labels, frames=True).errors
+    by_frame = {e.frame: e for e in errors}
+    assert [e.frame for e in errors] == [1, 2, 3, 4]
+    assert by_frame[1].kind == "elsewhere" and by_frame[1].candidate_on_ball
+    assert by_frame[1].distance == pytest.approx(np.hypot(190, 200))
+    assert by_frame[2].kind == "no_ball" and by_frame[2].label is None
+    assert by_frame[3].kind == "missed" and not by_frame[3].candidate_on_ball
+    assert by_frame[3].chosen is None and by_frame[3].label == (205, 205)
+    assert by_frame[4].kind == "no_ball" and by_frame[4].on_negative
+    assert by_frame[3].time == pytest.approx(3 / 30)
+
+    result = CliRunner().invoke(
+        main, ["eval", str(tmp_path / "g.mp4.tracks.analysis.jsonl"), "--frames"]
+    )
+    assert result.exit_code == 0, result.output
+    assert "wrong frames: 4" in result.output
+    assert "0:00.10        3  no ball chosen, the detector did not find it" in result.output
+    assert "the detector had it (ball selection)" in result.output
+    result = CliRunner().invoke(
+        main, ["eval", str(tmp_path / "g.mp4.tracks.analysis.jsonl"), "--frames", "--json"]
+    )
+    assert len(json.loads(result.output)["errors"]) == 4
+    result = CliRunner().invoke(
+        main, ["eval", str(tmp_path / "g.mp4.tracks.analysis.jsonl"), "--json"]
+    )
+    assert "errors" not in json.loads(result.output)

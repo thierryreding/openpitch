@@ -12,14 +12,20 @@ candidates (was the ball among them at all: the most ball selection can find). T
 detector is scored on real detections only; the chosen ball is scored as a whole and,
 separately, where it was detected and where tracking filled it in across a gap
 (``interpolated``): a label there tells whether the filled-in position was on the ball.
+
+With ``frames``, the scores also list each frame the chosen ball got wrong (``errors``),
+so that the frames can be looked at: was the label right, and what went wrong.
 """
 
 from __future__ import annotations
 
+from fractions import Fraction
+from typing import Literal
+
 import numpy as np
 from pydantic import BaseModel, Field
 
-from openpitch.core.schema.analysis import Analysis, Detection
+from openpitch.core.schema.analysis import Analysis, Detection, Frame
 from openpitch.core.schema.annotations import in_periods
 from openpitch.core.schema.labels import BALL, Label, Labels
 
@@ -35,6 +41,29 @@ class ChosenScores(BaseModel):
     precision: float = 0.0
     #: Correct ones of this part over all frames with a ball: the parts add up.
     recall: float = 0.0
+
+
+class FrameError(BaseModel):
+    """A labeled frame where the chosen ball was wrong."""
+
+    frame: int
+    pts: int
+    #: Seconds from the first frame, as Studio shows the time.
+    time: float
+    #: ``elsewhere`` (a ball is labeled, the chosen one is not on it), ``no_ball`` (chosen
+    #: while the frame has no ball), ``missed`` (a ball is labeled, none chosen).
+    kind: Literal["elsewhere", "no_ball", "missed"]
+    #: Centres of the labeled ball and of the chosen one, where there is one.
+    label: tuple[float, float] | None = None
+    chosen: tuple[float, float] | None = None
+    #: Distance between the two (source pixels).
+    distance: float | None = None
+    interpolated: bool = False
+    #: Whether one of the detector's candidates was on the labeled ball: if so, ball
+    #: selection picked the wrong one; if not, the detector missed it.
+    candidate_on_ball: bool = False
+    #: The chosen ball is on a box labeled "not a ball".
+    on_negative: bool = False
 
 
 class BallScores(BaseModel):
@@ -60,6 +89,8 @@ class BallScores(BaseModel):
     #: The chosen ball where it was detected, and where it was interpolated.
     detected: ChosenScores = Field(default_factory=ChosenScores)
     interpolated: ChosenScores = Field(default_factory=ChosenScores)
+    #: With ``frames``: the frames the chosen ball got wrong, in order.
+    errors: list[FrameError] = []
 
 
 def _center(det: Detection) -> tuple[float, float]:
@@ -72,46 +103,88 @@ def _on(det: Detection, label: Label, tolerance: float) -> bool:
     return float(np.hypot(x - lx, y - ly)) <= max(3.0, tolerance * label.size)
 
 
+def _error(
+    frame: Frame,
+    time: float,
+    kind: str,
+    balls: list[Label],
+    hit: bool,
+    det: Detection | None = None,
+    negative: bool = False,
+) -> FrameError:
+    label = balls[-1].center if balls else None
+    at = _center(det) if det is not None else None
+    far = None
+    if label is not None and at is not None:
+        far = float(np.hypot(at[0] - label[0], at[1] - label[1]))
+    return FrameError(
+        frame=frame.frame,
+        pts=frame.pts,
+        time=time,
+        kind=kind,
+        label=label,
+        chosen=at,
+        distance=far,
+        interpolated=det is not None and det.interpolated,
+        candidate_on_ball=hit,
+        on_negative=negative,
+    )
+
+
 def score_ball(
     analysis: Analysis,
     labels: Labels,
     tolerance: float = 1.0,
     periods: list[tuple[int, int]] | None = None,
+    frames: bool = False,
 ) -> BallScores:
     if analysis.header.video.content_hash != labels.header.video.content_hash:
         raise ValueError("the analysis and the labels belong to different videos")
     chosen_scored = "ball" in analysis.header.params
-    frames = with_ball = without_ball = 0
+    time_base = Fraction(analysis.header.video.time_base)
+    first = analysis.frames.get(0)
+    start = first.pts if first is not None else 0  # times as Studio shows them
+    errors: list[FrameError] = []
+    n_frames = with_ball = without_ball = 0
     candidate_hits = 0
     parts = {False: ChosenScores(), True: ChosenScores()}  # by interpolated
     for f in labels.done_frames(BALL):
         frame = analysis.frames.get(f)
         if frame is None or not in_periods(frame.pts, periods):
             continue
-        frames += 1
+        n_frames += 1
         here = labels.at(f, BALL)
         balls = [label for label in here if label.verdict == "object"]
         negatives = [label for label in here if label.verdict == "not"]
         balls_here = [d for d in frame.detections if d.cls == BALL]
         candidates = [d for d in balls_here if not d.interpolated]  # the detector's
         picked = [d for d in balls_here if d.track_id is not None] if chosen_scored else []
+        hit = any(_on(d, b, tolerance) for d in candidates for b in balls)
+        t = float((frame.pts - start) * time_base)
         if balls:
             with_ball += 1
-            if any(_on(d, b, tolerance) for d in candidates for b in balls):
-                candidate_hits += 1
+            candidate_hits += hit
         else:
             without_ball += 1
+
         for d in picked:
             part = parts[d.interpolated]
             part.chosen += 1
+            negative = any(_on(d, n, tolerance) for n in negatives)
+            part.on_negatives += negative
             if any(_on(d, b, tolerance) for b in balls):
                 part.correct += 1
-            elif balls:
+                continue
+            if balls:
                 part.wrong_place += 1
             else:
                 part.when_none += 1
-            if any(_on(d, n, tolerance) for n in negatives):
-                part.on_negatives += 1
+            if frames:
+                errors.append(
+                    _error(frame, t, "elsewhere" if balls else "no_ball", balls, hit, d, negative)
+                )
+        if frames and chosen_scored and balls and not picked:
+            errors.append(_error(frame, t, "missed", balls, hit))
     for part in parts.values():
         part.precision = part.correct / part.chosen if part.chosen else 0.0
         part.recall = part.correct / with_ball if with_ball else 0.0
@@ -122,7 +195,7 @@ def score_ball(
 
     chosen, correct = total("chosen"), total("correct")
     return BallScores(
-        frames=frames,
+        frames=n_frames,
         with_ball=with_ball,
         without_ball=without_ball,
         chosen_scored=chosen_scored,
@@ -137,4 +210,5 @@ def score_ball(
         detector_recall=candidate_hits / with_ball if with_ball else 0.0,
         detected=detected,
         interpolated=interpolated,
+        errors=errors,
     )
