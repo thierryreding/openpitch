@@ -221,7 +221,7 @@ with little motion; a match will be more). About 5 GB per 30 minute half.
 - If a recording cannot be stitched (no shared picture or sound, a knocked camera, too
   much parallax, no GPU), each camera is analyzed on its own and the analyses are
   merged, with one camera's recording as the timeline and the other next to it in
-  Studio ([0017](../decisions/0017-per-camera-analysis-as-a-fallback.md), proposed).
+  Studio ([0017](../decisions/0017-per-camera-analysis-as-a-fallback.md), accepted).
   Per-camera analysis works today; the merge is not built yet.
 
 ## Open

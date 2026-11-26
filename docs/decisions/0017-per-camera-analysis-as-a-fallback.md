@@ -1,6 +1,6 @@
 # 0017: Each camera can be analyzed on its own, and the results merged
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-11-26
 
 ## Context
