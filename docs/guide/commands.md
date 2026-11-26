@@ -80,13 +80,13 @@ See [design/pipeline.md](../design/pipeline.md), "Comparing two analyses".
 ## Look at a panorama through a virtual camera
 ```sh
 uv run openpitch view pano.mp4 --at 12:30 -o view.jpg                  # straight ahead
-uv run openpitch view pano.mp4 --at 12:30 --yaw -50 --yaw 0 --yaw 50 --pitch -8 -o view.jpg
+uv run openpitch view pano.mp4 --at 12:30 --yaw -50 --yaw 0 --yaw 50 -o view.jpg
 uv run openpitch view pano.mp4 --at 12:30 --panini -o overview.jpg     # the whole width
 ```
 A panorama watched whole bends the near touchline into a V. `openpitch view` writes a
 still of it as a normal camera would show it: `--yaw` degrees to the right of straight
 ahead (negative: left; 0 is halfway between the two cameras), `--pitch` degrees up
-(about −8 frames the pitch from a mast), `--fov` the width of the view in degrees
+(default −8, as in Studio, which frames the pitch from a mast), `--fov` the width of the view in degrees
 (default 80), `--size` the picture size (default 1920x1080). Several `--yaw` write one
 still each, named `view_yaw-50.jpg` and so on. `--panini` shows the whole width at
 once in a projection that keeps the touchlines and people natural.
@@ -97,3 +97,26 @@ inside it; the still's line says the view used. Studio shows the same views whil
 playing: View > Virtual camera ([studio.md](studio.md), "Watch a panorama").
 
 See [design/panorama.md](../design/panorama.md), "Virtual camera".
+
+## Let the camera follow the action in clips of a panorama
+```sh
+uv run openpitch follow pano.mp4 --all                 # every clip (not playing time)
+uv run openpitch follow pano.mp4 --clip "Goal" --clip 3
+```
+Gives clips of a panorama a camera path that follows the ball, from the panorama's
+tracking (`openpitch detect` then `openpitch track`; `--analysis` picks another tracked
+file). Where the ball is lost, the camera follows the players near where it was last
+seen, and after 2 s all players on the pitch. It zooms from 50 to 90 degrees with how
+spread out those players are, and only moves when the action leaves the middle of the
+picture, so it does not wobble. `--clip` takes a clip's title, its number in time order
+or the start of its id. `--dead-zone` (default 0.3 of half the picture) and `--smooth`
+(default 1 s) change how calm the camera is.
+
+The paths are saved in the panorama's annotations file as suggestions: review them in
+Studio ([studio.md](studio.md), "Camera paths on clips"). Running it again replaces only
+paths nobody reviewed; a confirmed or hand-made path stays.
+
+To export clips marked in Studio, `openpitch clip pano.mp4 --clip "Goal" --clip 3`
+(title, number in time order or the start of the id). A clip with a camera path is
+rendered through it as a normal 1920x1080 H.264 video (`--size` for another size,
+`--no-render` to copy the whole panorama instead); the others are copied as usual.

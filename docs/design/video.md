@@ -314,6 +314,15 @@ audio sync (offset and drift), and `geometry` holds the rig geometry, the panora
 layout and the gains. Image coordinates map back through that geometry, not by a scale.
 Readers that do not know `stitch` see no lineage (an unknown `op` fails validation).
 
+A clip of a panorama rendered through its camera path
+([0016](../decisions/0016-virtual-camera-paths-for-panoramas.md), [panorama.md](panorama.md),
+"Rendering clips") has a `view` step: `source` is the panorama, the offset is the pts
+of the first rendered frame (as for `clip`), and `view` holds the picture size, the
+projection and the camera path (keyframes in the panorama's pts). Image coordinates map
+back through the path and the layout of the `stitch` step before it, not by a scale.
+`find_layout` stops at a `view` step, so the rendered clip is not taken for a panorama.
+Readers that do not know `view` see no lineage.
+
 ## Encoder comparison
 Measured with `tools/benchmarks/encoder_matrix.py` and `bdrate.py` on a 2 minute excerpt
 of real Falcon footage (a match, lots of motion), converted to a lossless 1080p

@@ -26,7 +26,8 @@ by stream copy. Analysis views come later ([architecture.md](architecture.md)).
   the last one instead). Esc cancels a pending In and deselects. Delete or Backspace deletes the selected clips. Ctrl+E exports the
   selected clips (all if none is selected). W and Shift+W go to the next and previous
   referee whistle. V toggles the virtual camera and Shift+V the overview of a
-  panorama ("Virtual camera").
+  panorama ("Virtual camera"). K sets a camera keyframe of the clip at the playhead
+  and Shift+K deletes one ("Camera paths").
 - Whistles (the video's whistles file, [schema.md](schema.md)) are ticks in a thin lane
   at the bottom of the timeline: the referee's orange, those long enough to end a half
   (`RefereeSpec.end_seconds`) full height. Other whistle-like sounds are hidden unless
@@ -237,7 +238,44 @@ without OpenCV, the View menu's entries are disabled.
   through the view, its edges cut finely so they bend, and clipped behind the camera.
   Drawing or editing the area and labeling the ball click on the panorama, so starting
   them leaves the virtual camera, and turning the virtual camera on ends them.
-- The view is not saved; camera paths on clips are a later step (0016).
+- The view itself is not saved; clips keep camera paths (below).
+
+### Camera paths
+A clip of a panorama can carry a camera path ([panorama.md](panorama.md), "Camera
+paths"; `camera_path` in [schema.md](schema.md)).
+- **The clip.** Keyframe actions work on the clip at the playhead: the selected clip if
+  it covers the playhead, else the last clip that does. They need the virtual camera
+  (not the overview); outside a clip the status bar says so.
+- **K** (Clips > Set camera keyframe) stores the current view (yaw, pitch, fov) at the
+  playhead's pts. Within one frame interval of an existing keyframe it replaces that
+  keyframe's view and keeps its time. The first keyframe records the panorama's layout
+  digest. **Shift+K** deletes the keyframe within a frame of the playhead; deleting the
+  last one removes the path.
+- **Following.** Whenever a frame is shown (playing, scrubbing, stepping, entering the
+  virtual camera) inside a clip with a path, the view is set from the path at that
+  frame's pts before the frame is remapped, so picture, overlays and the label agree.
+  A drag or wheel step on the view pauses following, so the user can look around and
+  set a keyframe; a seek of any kind except playback's own frame requests, Play, K and
+  Shift+K resume it. The pause is simple state, not saved.
+- **Timeline.** Keyframes are small triangles on the clip's lower edge, filled for a
+  reviewed or hand-made path, hollow for a suggested one. The clip list's last column
+  says "camera path, N keyframes", "suggested, C confirms" and "made for another
+  stitch" when the path's layout digest is not the open panorama's (it still plays,
+  and the status bar warns once per clip when it does).
+- **Review.** A followed path is a suggestion (0005): Confirm suggestion (C) confirms
+  the selected clips' suggested events and paths (all of them if none is selected); K
+  or Shift+K on it confirms it too (an adjustment reviews a suggestion).
+- **Following.** Analysis > Follow the action in the clip (enabled for a panorama with
+  an annotations file) runs `openpitch.core.stitch.follow.follow_clips` as a job for
+  the selected clips, else the clip at the playhead, on the tracked analysis on screen,
+  else the video's newest tracked file. The job only computes; Studio puts the paths
+  into the annotations it holds (`apply_paths`: a reviewed or hand-made path stays),
+  then follows the new path at the playhead.
+- **Export.** In a panorama, Export clips renders a clip with a camera path through it
+  (`ClipRequest.camera_path`, `openpitch.core.stitch.render`, 1920x1080 H.264) over the
+  same keyframe-snapped range a copy would have; clips without a path are copied as
+  before. The status bar says how many were rendered, and whether a path was made for
+  another stitch.
 
 ## Jobs
 Export, proxy generation, the second camera's audio sync, detection, tracking, camera

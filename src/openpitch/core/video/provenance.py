@@ -28,6 +28,12 @@ for the other steps. ``inputs`` lists every part in order with ``start``, where 
 first frame is on the joined timeline (pts in the joined file's video time base, which
 is the first part's ``source.time_base``), and ``part_start``, that frame's pts in the
 part. ``ProvenanceStep.part_at`` maps a joined time to the part and its pts.
+
+A ``view`` step (docs/decisions/0016) rendered a clip of a panorama through a virtual
+camera. Time maps back as for a ``clip`` step (``pts_offset`` is the pts of its first
+frame). Image coordinates map back through ``view``: the picture size and the camera
+path, evaluated at the source pts, then the panorama layout of the ``stitch`` step
+before it. Since a view is no longer a panorama, ``find_layout`` stops at this step.
 """
 
 from __future__ import annotations
@@ -86,7 +92,7 @@ StitchInput = StepInput
 class ProvenanceStep(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    op: Literal["clip", "recode", "stitch", "join"]
+    op: Literal["clip", "recode", "stitch", "join", "view"]
     source: SourceRef
     #: Added to a time converted to source pts (see the module docstring).
     pts_offset: int
@@ -97,6 +103,10 @@ class ProvenanceStep(BaseModel):
     #: every part in order (the first is ``source``), with where it starts.
     inputs: list[StepInput] | None = None
     geometry: dict | None = None
+    #: ``view``: the virtual camera the file was rendered through from a panorama
+    #: (docs/decisions/0016): ``width``, ``height``, ``projection`` and ``camera_path``
+    #: (keyframes in pts of the source, as in the annotations).
+    view: dict | None = None
 
     def source_pts(self, seconds: Fraction | float) -> int:
         """pts in the source of a time (seconds on the made file's timeline)."""
@@ -136,7 +146,7 @@ def read_provenance(metadata: dict[str, str]) -> list[ProvenanceStep]:
 
 
 def make_step(
-    op: Literal["clip", "recode", "stitch", "join"],
+    op: Literal["clip", "recode", "stitch", "join", "view"],
     src: Path,
     content_hash: str,
     width: int,

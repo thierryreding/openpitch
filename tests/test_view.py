@@ -257,7 +257,9 @@ def test_view_cli(pano_video, tmp_path, texture):
     out = tmp_path / "still.jpg"
     args = ["view", str(pano_video), "--at", "0:01", "--size", "320x240", "--no-hwdec"]
     fov = math.degrees(2 * math.atan(160 / 160))
-    res = CliRunner().invoke(main, [*args, "--yaw", "35", "--fov", str(fov), "-o", str(out)])
+    res = CliRunner().invoke(
+        main, [*args, "--yaw", "35", "--pitch", "0", "--fov", str(fov), "-o", str(out)]
+    )
     assert res.exit_code == 0, res.output
     assert "320x240" in res.output and "at 1.000 s" in res.output
     got = cv2.cvtColor(cv2.imread(str(out)), cv2.COLOR_BGR2RGB).astype(np.float32)

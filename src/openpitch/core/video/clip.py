@@ -27,6 +27,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import av
 from pydantic import BaseModel
@@ -35,6 +36,9 @@ from openpitch.core.fingerprint import fingerprint
 from openpitch.core.video.index import FrameIndex, load_frame_index
 from openpitch.core.video.provenance import add_step, make_step
 from openpitch.core.video.snap import SnappedRange, snap_pts
+
+if TYPE_CHECKING:  # the annotations import this package
+    from openpitch.core.schema.annotations import CameraPath
 
 #: Called with the fraction done (0.0 .. 1.0). It may raise to cancel.
 ProgressCallback = Callable[[float], None]
@@ -366,11 +370,14 @@ def default_output(
 
 @dataclass(frozen=True)
 class ClipRequest:
-    """One clip of a batch: markers ``[pts_in, pts_out)`` and the output file."""
+    """One clip of a batch: markers ``[pts_in, pts_out)`` and the output file. With a
+    ``camera_path`` (a clip of a panorama, docs/decisions/0016), the clip is rendered
+    through it (``openpitch.core.stitch.render``) instead of copied."""
 
     dst: Path
     pts_in: int
     pts_out: int
+    camera_path: CameraPath | None = None
 
 
 def unique_outputs(
@@ -399,10 +406,13 @@ def export_clips(
     clips: list[ClipRequest],
     *,
     audio: bool = True,
+    render_settings=None,
     progress: ProgressCallback | None = None,
     cancel=None,
-) -> list[ClipResult]:
+) -> list:
     """Export several clips of one file in turn (a job, see ``openpitch.core.jobs``).
+    Clips with a camera path are rendered through it (``RenderResult``), the others
+    copied (``ClipResult``).
 
     Progress is weighted by the snapped length of each clip. A cancel stops the clip
     being written (no partial file is left) and keeps the ones already finished.
@@ -421,11 +431,34 @@ def export_clips(
         def step(fraction: float, done=done, size=size) -> None:
             report((done + fraction * size) / total)
 
-        results.append(
-            export_clip(
-                src, clip.dst, clip.pts_in, clip.pts_out, index=index, audio=audio, progress=step
+        if clip.camera_path is not None:
+            from openpitch.core.stitch.render import RenderSettings, render_clip
+
+            render = render_settings or RenderSettings(audio=audio)
+            results.append(
+                render_clip(
+                    src,
+                    clip.dst,
+                    clip.pts_in,
+                    clip.pts_out,
+                    clip.camera_path,
+                    render,
+                    index=index,
+                    progress=step,
+                )
             )
-        )
+        else:
+            results.append(
+                export_clip(
+                    src,
+                    clip.dst,
+                    clip.pts_in,
+                    clip.pts_out,
+                    index=index,
+                    audio=audio,
+                    progress=step,
+                )
+            )
         done += size
     report(1.0)
     return results

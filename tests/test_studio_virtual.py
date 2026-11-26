@@ -202,3 +202,170 @@ def test_plain_video_has_no_virtual_camera(app, window, videos):
     assert not window.virtual_action.isEnabled()
     window.toggle_virtual()
     assert not window.virtual_on
+
+
+def _drag(app, window, dx):
+    cx, cy = window.view.width() / 2, window.view.height() / 2
+    _mouse(window.view, "press", (cx, cy))
+    _mouse(window.view, "move", (cx + dx, cy))
+    _mouse(window.view, "release", (cx + dx, cy))
+    app.processEvents()
+
+
+def _show(app, window, frame):
+    window.seek(frame)
+    _until(app, lambda: window.shown == frame)
+
+
+def test_camera_keyframes_on_a_clip(app, window):
+    """K sets a keyframe from the view, playing and scrubbing follow the path until the
+    user drags, Shift+K deletes, C confirms a suggested path."""
+    from openpitch.core.schema.annotations import CameraKey, CameraPath, Event, Generator
+    from openpitch.core.stitch.camerapath import layout_id
+
+    index = window.index
+    clip = window.annotations.put(Event(pts_start=index.pts_of(2), pts_end=index.pts_of(18)))
+    window._refresh_clips()
+    window.set_camera_key()  # not in the virtual camera
+    assert window.annotations.get(clip.id).camera_path is None
+
+    window.virtual_action.trigger()
+    _show(app, window, 1)
+    window.set_key_action.trigger()  # outside the clip
+    assert window.annotations.get(clip.id).camera_path is None
+
+    _show(app, window, 4)
+    _drag(app, window, 200)
+    left = window.virtual.camera
+    window.set_key_action.trigger()
+    path = window.annotations.get(clip.id).camera_path
+    assert path is not None and path.layout == layout_id(LAYOUT) and path.source == "manual"
+    assert path.keys[0].pts == index.pts_of(4) and path.keys[0].yaw == pytest.approx(left.yaw)
+
+    _show(app, window, 14)
+    _drag(app, window, -400)
+    right = window.virtual.camera
+    assert right.yaw > left.yaw + 10
+    window.set_key_action.trigger()
+    assert len(window.annotations.get(clip.id).camera_path.keys) == 2
+    assert window.timeline.clips[0].keys == (4, 14)
+
+    # Scrubbing follows the path: between the keyframes, between their yaws.
+    _show(app, window, 9)
+    middle = window.virtual.camera.yaw
+    assert left.yaw < middle < right.yaw
+    # Before the first keyframe the camera holds still.
+    _show(app, window, 2)
+    assert window.virtual.camera.yaw == pytest.approx(left.yaw)
+
+    # Dragging pauses following: the next frame shown keeps the dragged view...
+    _show(app, window, 9)
+    _drag(app, window, 100)
+    dragged = window.virtual.camera.yaw
+    assert dragged != pytest.approx(middle)
+    window.server.request(10, "play")
+    _until(app, lambda: window.shown == 10)
+    assert window.virtual.camera.yaw == pytest.approx(dragged)
+    # ...until the next seek.
+    _show(app, window, 9)
+    assert window.virtual.camera.yaw == pytest.approx(middle)
+
+    # K at a keyframe (within a frame) moves it instead of adding one.
+    _show(app, window, 14)
+    _drag(app, window, 50)
+    window.set_key_action.trigger()
+    path = window.annotations.get(clip.id).camera_path
+    assert [k.pts for k in path.keys] == [index.pts_of(4), index.pts_of(14)]
+    assert path.keys[1].yaw == pytest.approx(window.virtual.camera.yaw)
+
+    window.delete_key_action.trigger()
+    assert [k.pts for k in window.annotations.get(clip.id).camera_path.keys] == [index.pts_of(4)]
+    _show(app, window, 10)
+    window.delete_key_action.trigger()  # no keyframe here
+    assert len(window.annotations.get(clip.id).camera_path.keys) == 1
+
+    # A suggested path: hollow marks, C confirms it; one for another stitch is flagged.
+    suggested = CameraPath(
+        keys=[CameraKey(pts=index.pts_of(5), yaw=0.0, pitch=-8.0, fov=70.0)],
+        layout="000000000000",
+        source="auto",
+        status="suggested",
+        generator=Generator(stage="follow"),
+    )
+    window.annotations.put_path(clip.id, None)
+    assert window.annotations.suggest_path(clip.id, suggested)
+    window._refresh_clips()
+    assert window.timeline.clips[0].path_suggested
+    text = window.clip_list.topLevelItem(0).text(4)
+    assert "suggested" in text and "another stitch" in text
+    window.selected = clip.id
+    window.confirm_action.trigger()
+    assert window.annotations.get(clip.id).camera_path.status == "confirmed"
+    assert not window.timeline.clips[0].path_suggested
+
+
+def test_follow_the_action_job(app, window, tmp_path, monkeypatch):
+    """Analysis > Follow the action runs as a job and suggests a path on the clip at the
+    playhead, which the view then follows."""
+    from openpitch.core.schema.analysis import (
+        AnalysisVideo,
+        AnalysisWriter,
+        Detection,
+        Frame,
+        Header,
+    )
+    from openpitch.core.schema.annotations import Event
+
+    index = window.index
+    header = Header(
+        video=AnalysisVideo(
+            content_hash=window.annotations.header.video.content_hash,
+            width=LAYOUT.width,
+            height=LAYOUT.height,
+            time_base=str(index.time_base),
+            frame_count=len(index),
+        ),
+        params={"stage": "track", "ball": {}},
+    )
+    tracking = tmp_path / "tracks.analysis.jsonl"
+    with AnalysisWriter.open(tracking, header) as writer:
+        for i in range(len(index)):
+            yaw = np.radians(-30 + 3 * i)
+            x = (yaw - LAYOUT.theta0) * LAYOUT.focal
+            y = (np.tan(np.radians(10)) - LAYOUT.h0) * LAYOUT.focal
+            ball = Detection(track_id=1, cls="ball", conf=0.6, bbox=(x - 2, y - 2, x + 2, y + 2))
+            writer.write(Frame(frame=i, pts=index.pts_of(i), detections=[ball]))
+    monkeypatch.setattr(window, "_tracking_file", lambda: tracking)
+    errors = []
+    monkeypatch.setattr(
+        "openpitch.studio.window.QMessageBox.critical", lambda *a: errors.append(a[-1])
+    )
+    clip = window.annotations.put(Event(pts_start=index.pts_of(0), pts_end=index.pts_of(19)))
+    window.selected = clip.id  # the clip of the earlier test is in the same file
+    window._refresh_clips()
+    window.virtual_action.trigger()
+    _show(app, window, 15)
+    assert window.follow_action.isEnabled()
+    job = window.follow_action_job()
+    assert job is not None
+    _until(app, lambda: window.job is None, timeout=60)
+    assert not errors, errors[0]
+    path = window.annotations.get(clip.id).camera_path
+    assert path is not None and path.suggested
+    assert "suggested" in window.statusBar().currentMessage()
+    assert next(c for c in window.timeline.clips if c.id == clip.id).path_suggested
+    assert window.virtual.camera.yaw > -10  # following the ball to the right
+
+    # Export renders a clip with a path through it, 1080p.
+    import av
+
+    out = tmp_path / "export"
+    out.mkdir()
+    window.export([window.annotations.get(clip.id)], out)
+    _until(app, lambda: window.job is None, timeout=120)
+    assert not errors, errors[0]
+    assert "rendered through their camera path" in window.statusBar().currentMessage()
+    (rendered,) = out.iterdir()
+    with av.open(str(rendered)) as c:
+        cc = c.streams.video[0].codec_context
+        assert (cc.width, cc.height, cc.name) == (1920, 1080, "h264")

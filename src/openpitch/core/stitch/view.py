@@ -44,6 +44,9 @@ from openpitch.core.stitch.panorama import PanoramaLayout
 #: Limits of a rectilinear view's horizontal field of view (degrees).
 MIN_FOV = 20.0
 MAX_FOV = 120.0
+#: The default pitch (degrees): a little down, so a view from a rig on a mast frames the
+#: pitch rather than the sky (Studio and ``openpitch view`` start there).
+DEFAULT_PITCH = -8.0
 #: The part of a view's width that may lie outside the panorama when yaw is clamped.
 OUTSIDE = 0.1
 #: Panorama files' suffix (``openpitch.core.stitch.run.SUFFIX``, not imported: run pulls
@@ -132,6 +135,8 @@ def find_layout(
         except Exception:  # not a video (a still), unreadable: no lineage
             return None
     for step in reversed(steps):
+        if step.op == "view":
+            return None  # rendered through a virtual camera: a normal video now
         if step.op == "stitch" and step.geometry:
             try:
                 return _LayoutOnly.model_validate(step.geometry).layout
@@ -275,6 +280,21 @@ def view_to_panorama(
     return (theta - layout.theta0) * layout.focal * sx, (h - layout.h0) * layout.focal * sy
 
 
+def panorama_to_angles(
+    layout: PanoramaLayout,
+    x: np.ndarray,
+    y: np.ndarray,
+    size: tuple[int, int] | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """The (yaw, pitch) in degrees a view needs to look at continuous panorama positions
+    (x, y) in an image of ``size`` (default: the layout's): the centre of a rectilinear
+    view with that yaw and pitch sees them."""
+    sx, sy = _scale(layout, size)
+    theta = layout.theta0 + np.asarray(x, np.float64) / (layout.focal * sx)
+    h = layout.h0 + np.asarray(y, np.float64) / (layout.focal * sy)
+    return np.degrees(theta), -np.degrees(np.arctan(h))
+
+
 def panorama_to_view(
     layout: PanoramaLayout,
     view: View,
@@ -384,6 +404,30 @@ def view_maps(
     uu, vv = np.meshgrid(u, v)
     x, y = view_to_panorama(layout, view, uu, vv, size)
     return (x - 0.5).astype(np.float32), (y - 0.5).astype(np.float32)
+
+
+def coarse_view_maps(
+    layout: PanoramaLayout, view: View, size: tuple[int, int] | None = None, step: int = 8
+) -> tuple[np.ndarray, np.ndarray]:
+    """``view_maps`` computed every ``step`` pixels and interpolated bilinearly (OpenCV
+    ``resize``): for a view that changes every frame. The coarse samples sit at the
+    centres of ``step`` x ``step`` blocks, with one more block on each side, so the
+    interpolation never extrapolates at the edges. Needs OpenCV."""
+    import cv2
+
+    if view.projection == "panini" or step <= 1:
+        return view_maps(layout, view, size)
+    nx = -(-view.width // step) + 2
+    ny = -(-view.height // step) + 2
+    u = ((np.arange(nx) - 1 + 0.5) * step).astype(np.float32)
+    v = ((np.arange(ny) - 1 + 0.5) * step).astype(np.float32)
+    uu, vv = np.meshgrid(u, v)
+    x, y = view_to_panorama(layout, view, uu, vv, size)
+    full = (nx * step, ny * step)
+    crop = (slice(step, step + view.height), slice(step, step + view.width))
+    map_x = cv2.resize((x - 0.5).astype(np.float32), full, interpolation=cv2.INTER_LINEAR)
+    map_y = cv2.resize((y - 0.5).astype(np.float32), full, interpolation=cv2.INTER_LINEAR)
+    return np.ascontiguousarray(map_x[crop]), np.ascontiguousarray(map_y[crop])
 
 
 def remap(image: np.ndarray, maps: tuple[np.ndarray, np.ndarray]) -> np.ndarray:

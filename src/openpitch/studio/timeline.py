@@ -31,6 +31,7 @@ from PySide6.QtGui import (
     QPainter,
     QPaintEvent,
     QPen,
+    QPolygonF,
     QWheelEvent,
 )
 from PySide6.QtWidgets import QSizePolicy, QToolTip, QWidget
@@ -86,6 +87,10 @@ class ClipMark:
     period: bool = False
     #: A machine suggestion nobody reviewed yet: drawn hatched.
     suggested: bool = False
+    #: Frames of the keyframes of its camera path (docs/decisions/0016), drawn as small
+    #: marks inside the clip; hollow while the path is a suggestion.
+    keys: tuple[int, ...] = ()
+    path_suggested: bool = False
 
 
 @dataclass(frozen=True)
@@ -343,6 +348,23 @@ class Timeline(QWidget):
 
     # -- painting ---------------------------------------------------------------------
 
+    def _draw_keys(self, p: QPainter, clip: ClipMark, inner: QRectF) -> None:
+        """The camera path's keyframes: small triangles on the clip's lower edge."""
+        if not clip.keys:
+            return
+        mark = QColor("#ffffff")
+        p.setPen(QPen(QColor("#202020"), 1))
+        p.setBrush(Qt.BrushStyle.NoBrush if clip.path_suggested else QBrush(mark))
+        size = min(5.0, inner.height() / 2)
+        bottom = inner.bottom()
+        for frame in clip.keys:
+            x = self.x_of(self.time_of(min(frame, len(self._times) - 1)))
+            if not inner.left() - 1 <= x <= inner.right() + 1:
+                continue
+            tip, left, right = (x, bottom - size), (x - size, bottom), (x + size, bottom)
+            p.drawPolygon(QPolygonF([QPointF(*tip), QPointF(*left), QPointF(*right)]))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+
     def paintEvent(self, event: QPaintEvent) -> None:
         p = QPainter(self)
         pal = self.palette()
@@ -426,6 +448,7 @@ class Timeline(QWidget):
             if selected:
                 p.setPen(QPen(text, 1))
                 p.drawRect(inner)
+            self._draw_keys(p, clip, inner)
 
         # Whistles: the referee's in a strong colour (long ones taller), others faint.
         top = self.whistle_top

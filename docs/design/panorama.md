@@ -233,8 +233,9 @@ through a virtual camera instead
 panorama stays the master for clipping and analysis.
 
 **Built: viewing** (`openpitch.core.stitch.view`, `openpitch view`, Studio's View >
-Virtual camera, [studio.md](studio.md)). Camera paths on clips, following the action
-from tracking and rendering clips through the view are later steps.
+Virtual camera, [studio.md](studio.md)), camera paths on clips, following the action
+and rendering clips from the panorama (below). Rendering from the cameras' originals is
+a later step.
 - **Layout.** A view needs the panorama's layout (`PanoramaLayout`: `focal` px per
   radian, `theta0` and `h0` of the top-left corner), from `<panorama>.stitch.json`, else
   from the `stitch` step of the file's lineage, which holds the whole stitch file and
@@ -279,14 +280,102 @@ thread for the maps):
 | 1280x390 overview from a 1280x504 preview | 1 ms | 0.4 ms |
 
 So Studio recomputes the maps only when the view changes and remaps every preview
-frame; a later rendered export pays the remap per frame and the maps once per change
-of view (per frame along a moving path: 50 ms at 1080p would then dominate, so a
-path will need coarser maps interpolated, or the remap on the GPU).
+frame. A rendered clip changes its view every frame, so it makes its maps per frame,
+coarsely or on the GPU ("Rendering clips").
 
 A view at pitch 0 shows a lot of sky; about −8° frames the pitch from a rig on a
-mast. Seen on the training: an 80° view at 1920x1080 is about as sharp as the
+mast, so Studio and `openpitch view` start there (`DEFAULT_PITCH`). Seen on the training: an 80° view at 1920x1080 is about as sharp as the
 panorama (1515 px per radian there against 1144 in the view's centre), wider views
 soften the edges.
+
+### Camera paths
+`openpitch.core.stitch.camerapath`; the record is `camera_path` of a clip
+([schema.md](schema.md)).
+- **Keyframes** of pts, yaw, pitch and fov (degrees, the frame above). Between them,
+  yaw and pitch follow a monotone cubic (Fritsch-Carlson tangents, as in PCHIP): it
+  passes through each keyframe, is smooth (C1) and never overshoots, so a camera that
+  stops at a keyframe does not swing past it and back, and a run of keyframes in one
+  direction pans one way only. The fov is interpolated the same way in
+  log(tan(fov/2)), where a zoom by a steady factor looks steady. Before the first and
+  after the last keyframe the camera holds still. Catmull-Rom was not used: it
+  overshoots wherever the camera stops.
+- **Layout.** A path records `layout`, a 12-character digest of the panorama layout it
+  was made for (size, focal, edges and the cylinder's basis, rounded). A re-stitch that
+  changes the layout (another levelling, geometry, size) makes the same angles look
+  elsewhere; `fits` then says no, and Studio and the CLI warn but still play the path.
+  A recode or proxy keeps the layout of its lineage, so the path fits it.
+- **Editing** (`with_key`, `without_key`): a keyframe set within a tolerance (a frame)
+  of an existing one replaces it at that keyframe's time; editing a followed path
+  makes it `confirmed`, as adjusting any suggestion does (0005).
+
+### Following the action
+`openpitch.core.stitch.follow`, `openpitch follow`, Studio's Analysis > Follow the
+action in the clip. Settings are a `FollowSpec`, whose digest is the path's
+`generator.params`.
+- **Target** per analyzed frame of a tracked analysis, in yaw and pitch (degrees,
+  `panorama_to_angles`, the inverse of the view's centre ray): the chosen ball (a
+  candidate with a track id from the ball selection, score at least 0.1); else, for
+  2 s after the ball was last seen, the players within 15° of where it was (their
+  centre weighted by score); else all players, only the tracked ones when the tracking
+  had a pitch area (it leaves people outside it without an id). Ball candidates of an
+  analysis without a ball selection are ignored. Frames with nobody keep the last
+  target. Box centres are aimed at, players are `player`, `goalkeeper` and `person`
+  (not referees).
+- **Zoom** from the spread of those players: their yaw between the 10% and 90%
+  quantiles times 1.4, clamped to 50° to 90° (50° when only one player is there).
+- **Smoothing** on a 0.1 s grid: the targets binned to it, then a Gaussian-weighted
+  mean (sigma 0.5 s, so about 1 s of targets counts), which also bridges gaps. Binning
+  keeps a whole half linear in its length.
+- **Dead zone**: the camera stays still while the smoothed target is in the middle 30%
+  of half the view's width (and of half its height for the pitch), and otherwise moves
+  just enough to keep it at that edge; the fov moves only by more than 6°. A 0.15 s
+  Gaussian then rounds off the starts and stops.
+- **Keyframes** every 0.5 s from the clip's In to its last frame, each clamped to the
+  panorama for a 16:9 picture, stored as a suggested path (`Annotations.suggest_path`:
+  a confirmed or hand-made path is kept).
+- The job (`follow_clips`) returns the paths and the caller puts them in (`apply_paths`),
+  so Studio, which holds the annotations open, stays the only writer.
+
+Measured on synthetic tracks (22 players and a ball, development laptop): 90 µs per
+analyzed frame for the targets and 25 ms for the path of 10 minutes, so a whole half
+takes a few seconds besides reading its analysis file.
+
+### Rendering clips
+`openpitch.core.stitch.render`; Studio's Export clips and `openpitch clip --clip` use it
+for clips with a camera path.
+- **Range.** The same keyframe-snapped frames a stream copy would export
+  ([0006](../decisions/0006-clip-markers-snap-to-keyframes.md)), so Studio's preview of
+  the clip matches the file, although a render could cut anywhere.
+- **Per frame**: the path's view at the frame's pts (clamped to the panorama like
+  Studio's view), the panorama frame seen through it, encoded. 1920x1080 H.264 by
+  default with the recode encoders (NVENC when it works here, quality "normal",
+  keyframes every 5 s), BT.709 limited range; the panorama is decoded on the GPU when it
+  can be. Encoding runs on the main thread, interleaved with the copied audio;
+  decoding runs ahead on a thread of its own.
+- **Maps per frame.** On a CUDA GPU (`TorchViews`): every pixel's ray, its panorama
+  position and `grid_sample` on the GPU, then yuv420p there (the conversion the stitch
+  uses). Else (`coarse_view_maps`): the maps at the centres of 8x8 blocks, with one
+  block more on each side so nothing is extrapolated, scaled up with OpenCV's bilinear
+  `resize`, and `remap`. They are off by at most 0.01 px against the full maps.
+- **Lineage**: a `view` step ([video.md](video.md), "Provenance") with the picture size
+  and the path. `find_layout` stops there, so a rendered clip is not a panorama.
+- **Layout.** A path made for another layout still renders; the result says so (`fits`)
+  and Studio and the CLI warn.
+
+Measured on the 4892x1926 training panorama (90 frames/s, development laptop with an
+RTX 3080 laptop GPU and 16 threads), 1920x1080 output:
+
+| | maps per frame | render |
+|---|---|---|
+| GPU maps, NVDEC, NVENC | 0.9 ms | 68 frames/s |
+| coarse maps, NVDEC, NVENC | 12 ms | 68 frames/s |
+| coarse maps, software decode and x264 | 12 ms | 39 frames/s |
+| full maps (for comparison) | 56 ms | |
+
+With hardware decoding both map paths run at the same speed: decoding the large
+panorama and converting it to RGB is what limits them. Without the GPU, a 30 s
+highlight of this 90 frames/s footage takes about 70 s on the development laptop, and
+longer on a coach's laptop.
 
 ## Open
 - Whether audio sync works in a real match (wind, distance to the action, a whole half).

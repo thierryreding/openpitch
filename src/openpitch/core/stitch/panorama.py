@@ -379,21 +379,28 @@ class TorchWarper:
 
     def warp_yuv420(self, left: np.ndarray, right: np.ndarray | None) -> np.ndarray:
         """The panorama as one yuv420p array ``(H * 3 / 2, W)`` (BT.709 limited range)."""
-        torch = self.torch
-        t = self.warp_tensor(left, right)[0] / 255.0
-        r, g, b = t[0], t[1], t[2]
-        y = 0.2126 * r + 0.7152 * g + 0.0722 * b
-        cb = (b - y) / 1.8556
-        cr = (r - y) / 1.5748
-        h, w = y.shape
-        y8 = (16 + 219 * y).round_().clamp_(0, 255).to(torch.uint8)
-        pool = torch.nn.functional.avg_pool2d
-        cb = pool(cb[None, None], 2)[0, 0]
-        cr = pool(cr[None, None], 2)[0, 0]
-        u8 = (128 + 224 * cb).round_().clamp_(0, 255).to(torch.uint8)
-        v8 = (128 + 224 * cr).round_().clamp_(0, 255).to(torch.uint8)
-        out = torch.cat([y8.reshape(-1), u8.reshape(-1), v8.reshape(-1)])
-        return out.cpu().numpy().reshape(h * 3 // 2, w)
+        return tensor_yuv420(self.warp_tensor(left, right)[0])
+
+
+def tensor_yuv420(t) -> np.ndarray:
+    """A torch RGB tensor ``(3, H, W)`` (0..255, even size) as one yuv420p array
+    ``(H * 3 / 2, W)``, BT.709 limited range, converted on its device."""
+    import torch
+
+    t = t / 255.0
+    r, g, b = t[0], t[1], t[2]
+    y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    cb = (b - y) / 1.8556
+    cr = (r - y) / 1.5748
+    h, w = y.shape
+    y8 = (16 + 219 * y).round_().clamp_(0, 255).to(torch.uint8)
+    pool = torch.nn.functional.avg_pool2d
+    cb = pool(cb[None, None], 2)[0, 0]
+    cr = pool(cr[None, None], 2)[0, 0]
+    u8 = (128 + 224 * cb).round_().clamp_(0, 255).to(torch.uint8)
+    v8 = (128 + 224 * cr).round_().clamp_(0, 255).to(torch.uint8)
+    out = torch.cat([y8.reshape(-1), u8.reshape(-1), v8.reshape(-1)])
+    return out.cpu().numpy().reshape(h * 3 // 2, w)
 
 
 def torch_available() -> bool:

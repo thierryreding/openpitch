@@ -188,8 +188,34 @@ pointed at part of the pitch instead:
 Playing, stepping, the timeline and clips work as usual; the view stays where you put it
 while the video plays. Detections and the pitch area are drawn in the view. Drawing or
 editing the pitch area and labeling the ball go back to the panorama, since they work on
-it. The view is not saved, and clips export the whole panorama for now; camera
-movements that follow the play and clips exported through the view come later.
+it.
+
+### Camera paths on clips
+A clip can remember where the camera looks, so that it pans and zooms with the play:
+1. In the virtual camera, go inside a clip (select it, or move the playhead into it).
+2. Look where the clip should start and press K (Clips > Set camera keyframe).
+3. Move on in the clip, look somewhere else, press K again. Between keyframes the
+   camera moves smoothly from one to the next; before the first and after the last it
+   holds still.
+
+Keyframes are small triangles on the clip in the timeline. While the video plays or you
+scrub inside the clip, the camera follows its path. Dragging or zooming the view by hand
+stops following until you move the playhead, press Play or set a keyframe, so you can
+look around and then press K. K on a keyframe (within a frame) moves it; Shift+K
+deletes the keyframe at the playhead.
+
+To let Studio make the path: select the clips (or move the playhead into one) and choose
+Analysis > Follow the action in the clip. It needs the panorama's tracking (Detect
+players, then Track players). The camera follows the ball, else the players near where
+it was last seen, else all players, zooms with how spread out they are, and only moves
+when the action leaves the middle of the picture. The same is `openpitch follow`
+([commands.md](commands.md)).
+
+Such a path is a suggestion: hollow triangles, "suggested" in the clip list. Clips >
+Confirm suggestion (C) keeps it; setting or deleting a keyframe confirms it too.
+Following again replaces only a path that is still a suggestion. A path made for an
+earlier stitch of the panorama (stitched again with other settings) is marked "made for
+another stitch" and may look elsewhere than intended; it still plays.
 
 Studio offers it for a panorama with its `.stitch.json` next to it, and for clips and
 recodes of one. It needs OpenCV (`uv sync --extra cv`). `openpitch view` writes the same
@@ -201,6 +227,11 @@ selected (playing time only when selected). Choose the folder to export to; Stud
 exported to. Files are named after the video and their times, for example
 `game_001230-001315.mp4` for 12:30 to 13:15, and existing files are never
 overwritten.
+
+In a panorama, a clip with a camera path ("Camera paths on clips") is exported as a
+normal 1080p video that pans and zooms along the path, ready to send to players. That
+takes longer than copying: with an NVIDIA GPU about as long as the clip, without one
+about two to three times as long. Clips without a path are copied as before.
 
 Progress and a Cancel button are in the status bar, and Studio stays usable while it
 runs. Cancelling keeps the clips that are already finished.
