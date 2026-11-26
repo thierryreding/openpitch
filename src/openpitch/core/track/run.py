@@ -14,7 +14,10 @@ stay in the file, without a track id.
 The ball is not tracked like the players: of the ball candidates, one path over the
 whole file is chosen first (``openpitch.core.track.ball``), and the chosen candidates
 get a track id per segment of that path, 1 to n; player ids follow. Other candidates
-stay without an id.
+stay without an id. Analyzed frames within a short gap of a segment (``BallSpec.fill_gap``)
+get one more ball detection, ``interpolated``, with the segment's id: the detector
+misses a small, blurred ball now and then. Its score is the lower of the two detections
+it lies between, so a consumer with a score threshold treats it like its neighbours.
 """
 
 from __future__ import annotations
@@ -30,6 +33,7 @@ from openpitch.core.schema.analysis import (
     SUFFIX,
     AnalysisError,
     AnalysisWriter,
+    Detection,
     Frame,
     Header,
     ModelRef,
@@ -37,7 +41,7 @@ from openpitch.core.schema.analysis import (
     read_header,
 )
 from openpitch.core.schema.annotations import in_periods
-from openpitch.core.track.ball import BallSpec, select_ball
+from openpitch.core.track.ball import BallSpec, fill, gaps, select_ball
 from openpitch.core.track.bytetrack import ByteTracker, TrackerSpec
 
 #: Classes that the player tracker leaves alone (the ball has its own selection).
@@ -51,8 +55,10 @@ class TrackResult(BaseModel):
     frames: int
     tracks: int
     seconds: float
-    #: Frames with a chosen ball, and the number of ball segments.
+    #: Frames with a chosen ball (detected or interpolated), of them interpolated across
+    #: a gap, and the number of ball segments.
     ball_frames: int = 0
+    ball_interpolated: int = 0
     ball_segments: int = 0
 
 
@@ -145,10 +151,10 @@ def track_analysis(
     if stale and not existing.same_run(header):  # type: ignore[union-attr]
         out.unlink()  # other settings: derived data, track again
     started = time.perf_counter()
-    ball_ids = (
+    ball_ids, ball_fills = (
         _ball_ids(detections, source, ball, pitch, total, periods, track)
         if ball is not None
-        else {}
+        else ({}, {})
     )
     segments = len({t for ids in ball_ids.values() for t in ids.values()})
     bt = ByteTracker(tracker, first_id=segments + 1, fps=_fps(detections, source))
@@ -196,6 +202,8 @@ def track_analysis(
                     new[i] = dets[i].model_copy(update={"track_id": int(track_id)})
             for i, track_id in ball_ids.get(record.frame, {}).items():
                 new[i] = dets[i].model_copy(update={"track_id": track_id})
+            if record.frame in ball_fills:
+                new.append(ball_fills[record.frame])
             writer.write(record.model_copy(update={"detections": new}))
             report(frames / max(1, total))
     report(1.0)
@@ -204,7 +212,8 @@ def track_analysis(
         frames=frames,
         tracks=len(seen),
         seconds=time.perf_counter() - started,
-        ball_frames=len(ball_ids),
+        ball_frames=len(ball_ids) + len(ball_fills),
+        ball_interpolated=len(ball_fills),
         ball_segments=segments,
     )
 
@@ -217,18 +226,24 @@ def _ball_ids(
     total: int,
     periods: list[tuple[int, int]] | None = None,
     track=None,
-) -> dict[int, dict[int, int]]:
-    """The chosen ball candidates: frame -> {detection index: track id (segment + 1)}.
-    With ``track`` (a ``MotionTrack``), candidates are seen in the reference picture,
-    where leaves and lights stay put while the camera sways."""
+) -> tuple[dict[int, dict[int, int]], dict[int, Detection]]:
+    """The chosen ball candidates: frame -> {detection index: track id (segment + 1)},
+    and the balls filled in across short gaps of a segment: frame -> an interpolated
+    detection. With ``track`` (a ``MotionTrack``), candidates are seen in the reference
+    picture, where leaves and lights stay put while the camera sways, and gaps are
+    interpolated there too: a swaying camera moves the picture, not the ball."""
     from fractions import Fraction
 
-    from openpitch.core.motion import map_boxes
+    from openpitch.core.motion import apply, map_boxes
 
     time_base = Fraction(header.video.time_base)
     keys: list[tuple[int, list[int]]] = []
     times: list[float] = []
     candidates: list[np.ndarray] = []
+    period: list[int] = []
+    boxes_of: list[list[tuple[float, float, float, float]]] = []
+    confs: list[list[float]] = []
+    spans = sorted(periods) if periods else []
     read = 0
     for record in iter_records(detections):
         if not isinstance(record, Frame):
@@ -236,7 +251,7 @@ def _ball_ids(
         if read == total:
             break
         read += 1
-        if not in_periods(record.pts, periods):
+        if not in_periods(record.pts, spans):
             continue  # no ball chosen outside the playing time
         index = [i for i, d in enumerate(record.detections) if d.cls == BALL]
         rows = []
@@ -248,13 +263,42 @@ def _ball_ids(
         keys.append((record.frame, index))
         times.append(float(record.pts * time_base))
         candidates.append(np.array(rows, np.float64).reshape(-1, 4))
+        period.append(next((k for k, (a, b) in enumerate(spans) if a <= record.pts < b), 0))
+        boxes_of.append([record.detections[i].bbox for i in index])
+        confs.append([record.detections[i].conf for i in index])
     if not any(len(c) for c in candidates):
-        return {}
-    chosen, segment = select_ball(np.array(times), candidates, spec, pitch)
-    return {
+        return {}, {}
+    t = np.array(times)
+    chosen, segment = select_ball(t, candidates, spec, pitch)
+    ids = {
         keys[f][0]: {keys[f][1][int(chosen[f])]: int(segment[f]) + 1}
         for f in np.flatnonzero(chosen >= 0)
     }
+
+    def warp_of(f: int) -> np.ndarray:
+        h = track.at(keys[f][0]) if track is not None else None
+        return np.eye(3) if h is None else np.asarray(h, np.float64)
+
+    fills: dict[int, Detection] = {}
+    for a, b in gaps(t, segment, spec.fill_gap, np.array(period)):
+        ka, kb = int(chosen[a]), int(chosen[b])
+        # Centres in the reference picture (the candidate rows), sizes in the image.
+        ca, cb = candidates[a][ka, :2], candidates[b][kb, :2]
+        ba, bb = np.array(boxes_of[a][ka]), np.array(boxes_of[b][kb])
+        sa, sb = ba[2:] - ba[:2], bb[2:] - bb[:2]
+        conf = min(confs[a][ka], confs[b][kb])
+        for f in range(a + 1, b):
+            centre = fill(t[f], t[a], t[b], ca, cb)
+            x, y = apply(np.linalg.inv(warp_of(f)), centre[None])[0]
+            w, h = fill(t[f], t[a], t[b], sa, sb) / 2
+            fills[keys[f][0]] = Detection(
+                track_id=int(segment[a]) + 1,
+                cls=BALL,
+                conf=conf,
+                bbox=(float(x - w), float(y - h), float(x + w), float(y + h)),
+                interpolated=True,
+            )
+    return ids, fills
 
 
 def _fps(detections: Path, header: Header) -> float:

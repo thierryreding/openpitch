@@ -299,8 +299,27 @@ real ball among them (`openpitch.core.track.ball`).
   Whole-frame detection lost the ball as soon as it was on the far side (it is about 4
   px at the network's resolution), so the ball needs tiled detection on this camera.
 - Stored in the tracked analysis: the chosen candidates get a track id per segment, 1
-  to n, ahead of the player ids; all other candidates stay without one. Gaps are not
-  filled in the file; interpolating across them is left to readers (Studio, later).
+  to n, ahead of the player ids; all other candidates stay without one.
+- Gaps: on a real 4K60 half (tiled, every 2nd frame) the chosen ball covered 74% of the
+  analyzed frames, but in about 5700 short runs (median 2 frames on, 2 off): 24% of all
+  frames were gaps of at most 15 analyzed frames, nearly always with the same segment on
+  both sides, and in only 1% of their frames was there any candidate within 20 px of
+  the straight line between the two ends. The detector really misses the 8 to 12 px,
+  blurred ball now and then; on screen it blinked, and following lost it. So tracking
+  fills gaps of at most `fill_gap` (0.5 s by default, `openpitch track --fill-gap`, 0
+  turns it off) between two chosen candidates of one segment, inside one playing time
+  period, never across a segment or period boundary. The time is the ball's absence (the
+  two ends less one frame interval), so 0.5 s fills up to 15 missed frames at 30
+  analyzed frames per second. A segment already ends at a gap longer than the path
+  links (0.27 s or 8 analyzed frames), so in practice that limit applies first. Every
+  analyzed frame in the gap gets one more ball detection with the segment's id and
+  `interpolated: true`: the centre moves linearly in time, in the reference picture when
+  there is a motion file (both ends mapped there, interpolated, mapped back through the
+  frame's own motion), else in the picture, and the box's width and height are
+  interpolated too. Its score is the lower of its two ends: consumers with a score
+  threshold (following) then treat it like its neighbours, and the flag tells the
+  others it was not detected (evaluation scores the detector on real detections only,
+  Studio draws it dashed).
 - Static camera only: on a panning camera static spots move in the picture (camera-
   motion compensation, phase 4). A football-trained ball model would help on both.
 - Detection files grow with the candidates: about 1.7 MB per 10 s tiled at 30
