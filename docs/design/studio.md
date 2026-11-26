@@ -27,7 +27,38 @@ by stream copy. Analysis views come later ([architecture.md](architecture.md)).
   selected clips (all if none is selected). W and Shift+W go to the next and previous
   referee whistle. V toggles the virtual camera and Shift+V the overview of a
   panorama ("Virtual camera"). K sets a camera keyframe of the clip at the playhead
-  and Shift+K deletes one ("Camera paths").
+  and Shift+K deletes one ("Camera paths"). Ctrl+= (or Ctrl++), Ctrl+- and Ctrl+0
+  zoom the picture in, out and back to fit ("Zoom").
+
+## Zoom
+A far ball is 8-12 source pixels of 4K footage, 3-4 pixels of the fitted preview: too
+small to see, let alone click. The picture zooms (`studio/zoom.py`, without Qt, and
+`VideoView`), outside the virtual camera (which has its own wheel and drag, unchanged)
+and the seam view.
+- **Zoom.** The wheel over the picture zooms about the pointer (1.25x per notch), the
+  keys about the middle (1.5x), from fit up to 8 screen pixels per source pixel (a 10
+  pixel ball 80 pixels wide), at least 4x for small videos. A corner of the picture
+  shows the factor over fit ("4x").
+- **Pan.** Middle-drag or right-drag, and left-drag when no tool is on (labeling,
+  drawing or editing the area use left clicks). While editing the area, a right-click
+  on a point still deletes it; right-drag elsewhere pans. Space is play/pause, so it
+  does not pan.
+- The zoom and the source pixel in the middle stay across steps, seeks and playback,
+  and are clamped so the picture always fills the view; opening a video and entering
+  the virtual camera fit it again.
+- Every mapping between screen and source pixels goes through the zoomed picture's
+  rectangle (`VideoView._target`): clicks for labeling and the area, hit-testing of
+  area points and edges, detections, the area, the label and the ball ring.
+- **Detail.** Zoomed in past the preview's own pixels, a frame server of its own
+  (`FrameServer(box=None)`, full size, no frames kept on the way) decodes the frame on
+  screen at full resolution once the playhead and the view have rested for 200 ms,
+  never while playing. Until it arrives (and while playing) the scaled preview is drawn,
+  soft. Only the visible part of the image is drawn (`QPainter.drawImage` with a source
+  rectangle: well under 1 ms for a crop of a 4K frame), without smoothing once a pixel
+  is two screen pixels or more, so the ball's pixels stay crisp.
+- **Labeling.** Zoomed in, a click on the ball (or Enter) centres the view on the label
+  as labeling moves on half a second, so a ball that moves slowly stays in view; N
+  leaves the view where it is, and a pan after the click is kept until the next one.
 - Whistles (the video's whistles file, [schema.md](schema.md)) are ticks in a thin lane
   at the bottom of the timeline: the referee's orange, those long enough to end a half
   (`RefereeSpec.end_seconds`) full height. Other whistle-like sounds are hidden unless
@@ -82,7 +113,8 @@ The UI thread never decodes. A frame server (`studio/frames.py`) owns one
 `VideoDecoder` on a `QThread` of its own. The UI posts requests and the server always
 serves the newest one, dropping the rest, so neither scrubbing nor playback queue up
 behind a slow decode. Frames are decoded at most 1280x960 (the conversion to RGB is much
-cheaper than at 4K), with hardware decoding when it works.
+cheaper than at 4K), with hardware decoding when it works; only the zoomed-in view's
+detail is decoded at full size ("Zoom").
 - Modes: `keyframe` (the keyframe at or before, while dragging), `exact` (stepping,
   after a drag) and `play` (exact, without caching the frames decoded on the way).
 - The decoder keeps the 8 frames before a requested one (`keep_before`), so stepping

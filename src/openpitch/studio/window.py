@@ -80,6 +80,7 @@ from openpitch.studio.second import SecondCamera, camera_name, describe_sync
 from openpitch.studio.timeline import ClipMark, Timeline, WhistleMark, format_time
 from openpitch.studio.virtual import VirtualCamera
 from openpitch.studio.watch import DiskWatch
+from openpitch.studio.zoom import KEY_STEP, WHEEL_STEP, Zoom
 
 VIDEO_FILTER = "Videos (*.mp4 *.MP4 *.m4v *.mov *.MOV *.mkv *.LRF *.lrf);;All files (*)"
 STITCH_FILTER = "Stitch files (*.stitch.json);;All files (*)"
@@ -108,7 +109,14 @@ class VideoView(QWidget):
     not None), clicks are emitted as ``areaClicked`` in source pixels. While it is
     edited (``editing_area``), its points can be dragged, inserted on an edge
     (double-click) and deleted (right-click, or Delete over a point); each change is
-    emitted as ``areaEdited`` with all points in source pixels of the frame on screen."""
+    emitted as ``areaEdited`` with all points in source pixels of the frame on screen.
+
+    A ``zoomable`` view zooms (the wheel, about the pointer) and pans (middle- or
+    right-drag, or left-drag when no tool is on) outside the virtual camera
+    (``openpitch.studio.zoom``). Every mapping between widget and source pixels goes
+    through ``_target``, the zoomed picture's rectangle. Zoomed in, the visible part of
+    ``detail`` (the full-resolution frame on screen, when the window has it) is drawn
+    instead of the preview."""
 
     #: Box colors by detection class.
     COLORS = {"ball": "#ffd400", "referee": "#ff40ff", "goalkeeper": "#ff8c00"}
@@ -129,6 +137,8 @@ class VideoView(QWidget):
     #: by wheel notches (negative: out).
     viewDragged = Signal(float, float)
     viewZoomed = Signal(float)
+    #: The plain view's zoom or pan changed.
+    zoomChanged = Signal()
     #: How close (widget pixels) the pointer must be to a point or an edge to edit it.
     GRAB_DISTANCE = 8.0
     LABEL_COLOR = "#40ff40"
@@ -175,11 +185,26 @@ class VideoView(QWidget):
         self.virtual = False
         self.area_map = None
         self._pan_from: QPointF | None = None
+        #: Zoom and pan of the plain view (not the virtual camera, not a cropped
+        #: picture); the full-resolution frame on screen; a drag panning the zoomed
+        #: view (its button and last position); the fitted picture's rectangle.
+        self.zoomable = False
+        self.zoom = Zoom()
+        self.detail: QImage | None = None
+        self._zoom_pan: tuple[Qt.MouseButton, QPointF] | None = None
+        self._cursor_before = None
+        self._fit: QRectF | None = None
         self.setMouseTracking(True)
 
     def set_image(self, image: QImage | None) -> None:
         self.image = image
         self.update()
+
+    def set_detail(self, image: QImage | None) -> None:
+        """The full-resolution frame on screen (None: not decoded, or another frame)."""
+        if image is not self.detail:
+            self.detail = image
+            self.update()
 
     def set_crop(self, crop: tuple[float, float], align: str = "center") -> None:
         """Show part of the picture (fractions of its width), placed in the middle of
@@ -266,6 +291,134 @@ class VideoView(QWidget):
         self.areaEdited.emit(points)
         return True
 
+    # -- zoom ---------------------------------------------------------------------------
+
+    def _size(self) -> tuple[int, int] | None:
+        if self.source_size is not None:
+            return self.source_size
+        if self.image is not None and not self.image.isNull():
+            return self.image.width(), self.image.height()
+        return None
+
+    @property
+    def zooms(self) -> bool:
+        """Whether zoom applies now: the plain, uncropped view of a picture."""
+        return (
+            self.zoomable
+            and not self.virtual
+            and self.crop == (0.0, 1.0)
+            and self.image is not None
+            and not self.image.isNull()
+            and self._size() is not None
+        )
+
+    def _layout(self) -> None:
+        """Where the picture goes: ``_fit`` (whole, fitted), ``_visible`` (the part of
+        the widget it shows in) and ``_target`` (the whole picture, zoomed)."""
+        if self.image is None or self.image.isNull():
+            return
+        w, h = self.width(), self.height()
+        x0, x1 = self.crop
+        iw, ih = self.image.width(), self.image.height()
+        scale = min(w / ((x1 - x0) * iw), h / ih)
+        dw, dh = (x1 - x0) * iw * scale, ih * scale
+        left = {"left": 0.0, "right": w - dw}.get(self.align, (w - dw) / 2)
+        visible = QRectF(left, (h - dh) / 2, dw, dh)
+        # The whole picture's rectangle: source pixels map through it, crop or not.
+        fit = QRectF(visible.left() - x0 * iw * scale, visible.top(), iw * scale, dh)
+        self._fit, self._visible, self._target = fit, visible, fit
+        size = self._size()
+        if self.zooms and size is not None:
+            self._target = QRectF(*self.zoom.target(_rect(fit), _rect(visible), size))
+
+    def _zoom_args(self):
+        self._layout()
+        assert self._fit is not None and self._visible is not None
+        return _rect(self._fit), _rect(self._visible), self._size()
+
+    def _zoomed(self) -> None:
+        self._layout()
+        self.update()
+        self.zoomChanged.emit()
+
+    def zoom_by(self, step: float, pos: QPointF | None = None) -> bool:
+        """Zoom in by ``step`` (out below 1) about ``pos`` (widget; None: the middle)."""
+        if not self.zooms:
+            return False
+        fit, visible, size = self._zoom_args()
+        if pos is None:
+            pos = QRectF(*visible).center()
+        if not self.zoom.zoom_at(fit, visible, size, (pos.x(), pos.y()), step):
+            return False
+        self._zoomed()
+        return True
+
+    def zoom_fit(self) -> None:
+        if self.zoom.zoomed:
+            self.zoom.reset()
+            self._zoomed()
+
+    def pan_by(self, dx: float, dy: float) -> None:
+        """Move the zoomed picture by (dx, dy) widget pixels."""
+        if self.zooms and self.zoom.zoomed:
+            self.zoom.pan(*self._zoom_args(), dx, dy)
+            self._zoomed()
+
+    def center_on(self, x: float, y: float) -> None:
+        """Show the source pixel (x, y) in the middle of the zoomed view."""
+        if self.zooms and self.zoom.zoomed:
+            self.zoom.center_on(*self._zoom_args(), x, y)
+            self._zoomed()
+
+    def wants_detail(self) -> bool:
+        """Whether the preview is drawn larger than its own pixels: the full-resolution
+        frame would show more."""
+        size = self._size()
+        if not self.zooms or not self.zoom.zoomed or self.image is None or size is None:
+            return False
+        self._layout()
+        assert self._target is not None
+        return size[0] > self.image.width() and self._target.width() > self.image.width()
+
+    def paint_source(self) -> tuple[QImage, QRectF] | None:
+        """The image drawn and the part of it that is visible, in its own pixels: the
+        full-resolution frame when zoomed in and it is there, else the preview."""
+        if self.image is None or self.image.isNull():
+            return None
+        self._layout()
+        t, visible = self._target, self._visible
+        assert t is not None and visible is not None
+        image = self.image
+        if self.detail is not None and self.zooms and self.zoom.zoomed:
+            image = self.detail
+        sx, sy = image.width() / t.width(), image.height() / t.height()
+        return image, QRectF(
+            (visible.left() - t.left()) * sx,
+            (visible.top() - t.top()) * sy,
+            visible.width() * sx,
+            visible.height() * sy,
+        )
+
+    def _start_zoom_pan(self, event: QMouseEvent) -> bool:
+        """Middle- or right-drag pans the zoomed view, and left-drag with no tool on."""
+        if not self.zooms or not self.zoom.zoomed:
+            return False
+        button, pos = event.button(), event.position()
+        if button == Qt.MouseButton.RightButton:
+            if self.editing_area and self.point_at(pos) is not None:
+                return False  # deletes the point
+        elif button == Qt.MouseButton.LeftButton:
+            if self.editing_area or self.labeling or self.area_draft is not None:
+                return False
+        elif button != Qt.MouseButton.MiddleButton:
+            return False
+        self._zoom_pan = (button, pos)
+        self._cursor_before = (
+            self.cursor() if self.testAttribute(Qt.WidgetAttribute.WA_SetCursor) else None
+        )
+        self.setCursor(Qt.CursorShape.ClosedHandCursor)
+        return True
+
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
         if self.editing_area and event.button() == Qt.MouseButton.LeftButton:
             pos = event.position()
@@ -280,6 +433,13 @@ class VideoView(QWidget):
         super().mouseDoubleClickEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if self._zoom_pan is not None and event.button() == self._zoom_pan[0]:
+            self._zoom_pan = None
+            if self._cursor_before is not None:
+                self.setCursor(self._cursor_before)
+            else:
+                self.unsetCursor()
+            return
         if self._pan_from is not None and event.button() == Qt.MouseButton.LeftButton:
             self._pan_from = None
             self.unsetCursor()
@@ -308,6 +468,8 @@ class VideoView(QWidget):
         if self.virtual and event.button() == Qt.MouseButton.LeftButton:
             self._pan_from = event.position()
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            return
+        if self._start_zoom_pan(event):
             return
         if self.editing_area:
             i = self.point_at(event.position())
@@ -344,6 +506,12 @@ class VideoView(QWidget):
                 scale = image.width() / t.width()  # picture pixels per widget pixel
                 self.viewDragged.emit(delta.x() * scale, delta.y() * scale)
             return
+        if self._zoom_pan is not None:
+            button, last = self._zoom_pan
+            pos = event.position()
+            self._zoom_pan = (button, pos)
+            self.pan_by(pos.x() - last.x(), pos.y() - last.y())
+            return
         if self.area_draft is not None:
             self._hover = event.position()
             self.update()
@@ -367,6 +535,12 @@ class VideoView(QWidget):
             self.viewZoomed.emit(event.angleDelta().y() / 120)
             event.accept()
             return
+        if self.zooms:
+            notches = event.angleDelta().y() / 120
+            if notches:
+                self.zoom_by(WHEEL_STEP**notches, event.position())
+            event.accept()
+            return
         super().wheelEvent(event)
 
     def paintEvent(self, event: QPaintEvent) -> None:
@@ -377,19 +551,15 @@ class VideoView(QWidget):
             p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.placeholder)
             self._paint_caption(p)
             return
-        w, h = self.width(), self.height()
-        x0, x1 = self.crop
-        iw, ih = self.image.width(), self.image.height()
-        part = QRectF(x0 * iw, 0, (x1 - x0) * iw, ih)
-        scale = min(w / part.width(), h / ih)
-        dw, dh = part.width() * scale, ih * scale
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        left = {"left": 0.0, "right": w - dw}.get(self.align, (w - dw) / 2)
-        visible = QRectF(left, (h - dh) / 2, dw, dh)
-        p.drawImage(visible, self.image, part)
-        # The whole picture's rectangle: source pixels map through it, crop or not.
-        target = QRectF(visible.left() - x0 * iw * scale, visible.top(), iw * scale, dh)
-        self._target, self._visible = target, visible
+        drawn = self.paint_source()
+        assert drawn is not None
+        image, part = drawn
+        target, visible = self._target, self._visible
+        assert target is not None and visible is not None
+        # Zoomed far in, every pixel crisp: smoothing would blur the few pixels of a ball.
+        if visible.width() < 2 * part.width():
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        p.drawImage(visible, image, part)
         p.setClipRect(visible)
         if self.detections and self.source_size is not None:
             self._paint_detections(p, target)
@@ -397,8 +567,20 @@ class VideoView(QWidget):
             self._paint_area(p)
         if self.labeling and self.source_size is not None:
             self._paint_label(p, target)
+        if self.zooms and self.zoom.zoomed:
+            self._paint_zoom(p, visible)
         p.setClipping(False)
         self._paint_caption(p)
+
+    def _paint_zoom(self, p: QPainter, visible: QRectF) -> None:
+        """The zoom factor in the visible part's lower right corner."""
+        text = self.zoom.describe()
+        metrics = p.fontMetrics()
+        box = QRectF(0, 0, metrics.horizontalAdvance(text) + 12, metrics.height() + 6)
+        box.moveBottomRight(visible.bottomRight() - QPointF(6, 6))
+        p.fillRect(box, QColor(0, 0, 0, 160))
+        p.setPen(QColor("white"))
+        p.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
 
     def _paint_caption(self, p: QPainter) -> None:
         if not self.caption:
@@ -421,9 +603,10 @@ class VideoView(QWidget):
             p.drawEllipse(center, radius, radius)
         if self.label_caption:
             metrics = p.fontMetrics()
+            visible = self._visible if self._visible is not None else target
             box = QRectF(
-                target.left() + 6,
-                target.top() + 6,
+                visible.left() + 6,
+                visible.top() + 6,
                 metrics.horizontalAdvance(self.label_caption) + 12,
                 metrics.height() + 6,
             )
@@ -512,6 +695,10 @@ class VideoView(QWidget):
                 p.drawText(
                     QPointF(target.left() + x1 * sx, target.top() + y1 * sy - 2), str(det.track_id)
                 )
+
+
+def _rect(r: QRectF) -> tuple[float, float, float, float]:
+    return r.left(), r.top(), r.width(), r.height()
 
 
 class ClipList(QTreeWidget):
@@ -619,8 +806,20 @@ class MainWindow(QMainWindow):
         self.loader.start()
         self.exact_timer = QTimer(self, singleShot=True, interval=EXACT_AFTER_MS)
         self.exact_timer.timeout.connect(self._request_exact)
+        # Zoomed in, the frame at full resolution (the preview servers decode at most
+        # PREVIEW_BOX), once the playhead and the view have rested, on a thread of its own.
+        self.detail = FrameServer(hwaccel=hwaccel, name="detail", box=None)
+        self.detail.frameReady.connect(self._detail_ready)
+        self.detail.start()
+        self.detail_timer = QTimer(self, singleShot=True, interval=EXACT_AFTER_MS)
+        self.detail_timer.timeout.connect(self._request_detail)
+        #: The video the detail server decodes, and the frame its image is of.
+        self._detail_path: Path | None = None
+        self._detail_for: int | None = None
 
         self.view = VideoView()
+        self.view.zoomable = True
+        self.view.zoomChanged.connect(self._zoom_changed)
         # The second camera of a rig, view only, next to the main picture.
         self.second = SecondCamera(hwaccel=hwaccel)
         self.second.opened.connect(self._second_opened)
@@ -951,6 +1150,10 @@ class MainWindow(QMainWindow):
         second.setToolTipsVisible(True)
 
         view = bar.addMenu("&View")
+        self._action(view, "Zoom in on the picture", ["Ctrl+=", "Ctrl++"], self.zoom_in)
+        self._action(view, "Zoom out of the picture", "Ctrl+-", self.zoom_out)
+        self._action(view, "Fit the picture", "Ctrl+0", self.view.zoom_fit)
+        view.addSeparator()
         self._action(view, "Zoom in", ["+", "="], lambda: self.timeline.zoom(2.0))
         self._action(view, "Zoom out", "-", lambda: self.timeline.zoom(0.5))
         self._action(view, "Whole video", "0", self.timeline.fit)
@@ -1111,6 +1314,9 @@ class MainWindow(QMainWindow):
         self._stop_labeling()
         self._exact_for = None
         self.exact_timer.stop()
+        self.view.zoom.reset()
+        self._clear_detail()
+        self._detail_path = None
         self._show_saved_location()
         self._refresh_clips()
         self._update_enabled()
@@ -1348,7 +1554,16 @@ class MainWindow(QMainWindow):
             return
         frame = self.current
         self.labeler.click(frame, self._pts(frame), x, y, self._analyzed(frame))
+        self._center_on_label(frame)
         self._label_step()
+
+    def _center_on_label(self, frame: int) -> None:
+        """Zoomed in, keep the ball just labeled in the middle while labeling moves on."""
+        assert self.labeler is not None
+        label = self.labeler.ball(frame)
+        if label is not None:
+            x1, y1, x2, y2 = label.bbox
+            self.view.center_on((x1 + x2) / 2, (y1 + y2) / 2)
 
     def label_no_ball(self) -> None:
         if self.labeler is None or self.video is None:
@@ -1365,6 +1580,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("No chosen ball in this frame: click the ball or N")
             return
         self.labeler.accept(frame, self._pts(frame), chosen[0])
+        self._center_on_label(frame)
         self._label_step()
 
     def clear_ball_label(self) -> None:
@@ -1588,6 +1804,12 @@ class MainWindow(QMainWindow):
             self._path_paused = False
         self.timeline.set_playhead(frame)
         self._update_time_label()
+        if frame != self._detail_for:
+            self._clear_detail()
+        if mode != "keyframe" and not self.playing:
+            self._zoom_changed()
+        else:
+            self.detail_timer.stop()
         self.server.request(frame, mode)  # type: ignore[arg-type]
         if self.second.active:
             self.second.follow(self.index, frame, mode)  # type: ignore[arg-type]
@@ -1600,6 +1822,45 @@ class MainWindow(QMainWindow):
     def _request_exact(self) -> None:
         if self.showing_proxy and not self.playing:
             self.full.request(self.current, "exact")
+
+    # -- zoom -------------------------------------------------------------------------
+
+    def zoom_in(self) -> None:
+        self.view.zoom_by(KEY_STEP)
+
+    def zoom_out(self) -> None:
+        self.view.zoom_by(1 / KEY_STEP)
+
+    def _clear_detail(self) -> None:
+        self._detail_for = None
+        self.detail_timer.stop()
+        self.view.set_detail(None)
+
+    def _zoom_changed(self) -> None:
+        """Ask for the full-resolution frame once the view and the playhead rest."""
+        if self.view.wants_detail() and not self.playing and self._detail_for != self.current:
+            self.detail_timer.start()
+
+    def _request_detail(self) -> None:
+        video = self.video
+        if video is None or self.playing or not self.view.wants_detail():
+            return
+        if self._detail_path != video.path:
+            self.detail.attach(video.path, video.index)
+            self._detail_path = video.path
+        self.detail.request(self.current, "exact")
+
+    def _detail_ready(self, shown: Shown) -> None:
+        if (
+            self.video is None
+            or shown.generation != self.detail.generation
+            or shown.requested != self.current
+            or not shown.exact
+            or self.playing
+        ):
+            return
+        self._detail_for = shown.frame
+        self.view.set_detail(shown.image)
 
     def step(self, delta: int) -> None:
         self.pause()
@@ -1696,6 +1957,7 @@ class MainWindow(QMainWindow):
             if self.current >= self._frames() - 1:
                 self.seek(0)
             self._play_from = (time.monotonic(), self.timeline.time_of(self.current))
+            self.detail_timer.stop()
             self._path_paused = False
             self._slowdowns = 0
             self.play_button.setText("Pause")
@@ -2524,6 +2786,7 @@ class MainWindow(QMainWindow):
         if self.view.editing_area:
             self._stop_editing_area()
         self._stop_labeling()
+        self.view.zoom_fit()
         self.virtual.set_panini(panini)
         self.virtual_on = True
         self._path_paused = False
@@ -2991,6 +3254,7 @@ class MainWindow(QMainWindow):
                 self.job.terminate()
         self.server.stop()
         self.full.stop()
+        self.detail.stop()
         self.second.stop()
         self.loader.stop()
         super().closeEvent(event)
