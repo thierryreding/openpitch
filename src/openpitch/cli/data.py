@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import click
@@ -62,3 +63,109 @@ def compact_cmd(targets: tuple[Path, ...], no_backup: bool) -> None:
         click.echo(f"{path}: {result.before} -> {result.after} lines{kept}")
     if failed:
         raise SystemExit(1)
+
+
+def _table(rows: list[list[str]]) -> list[str]:
+    widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
+    return ["  ".join(c.ljust(w) for c, w in zip(r, widths, strict=True)).rstrip() for r in rows]
+
+
+def _name(f, status) -> str:
+    """A file's name as shown: its name next to the video, else where it is below the
+    data directory or cache, with the fingerprint shortened."""
+    path = Path(f.path)
+    if f.where == "beside":
+        return path.name
+    root = Path(status.data_dir if f.where == "data" else status.cache_dir)
+    try:
+        rel = path.relative_to(root)
+    except ValueError:
+        return str(path)
+    name = re.sub(r"^(\w+-[0-9a-f]{12})[0-9a-f]{20,}", r"\1…", rel.name)
+    return f"<{f.where}>/{rel.parent.as_posix()}/{name}"
+
+
+def _row(f, status) -> list[str]:
+    use = "in use" if f.in_use else "not used"
+    if f.kind in ("backup", "partial"):
+        use = ""
+    detail = []
+    if f.lines is not None:
+        detail.append(f"{f.lines} lines, {f.history} history")
+    if f.run:
+        detail.append(f.run)
+    if f.cleanable:
+        detail.append("can be cleaned")
+    detail += f.notes
+    return [f.kind, _name(f, status), _size(f.size), use, "; ".join(detail)]
+
+
+def _paths_argument():
+    return click.argument(
+        "paths", nargs=-1, required=True, type=click.Path(exists=True, path_type=Path)
+    )
+
+
+@data_cmd.command("status")
+@_paths_argument()
+@click.option("--json", "as_json", is_flag=True, help="Print the full result as JSON.")
+def status_cmd(paths: tuple[Path, ...], as_json: bool) -> None:
+    """List the files of the videos in PATHS (files or folders, searched recursively).
+
+    Per video: its files next to it, in the data directory and in the cache, with
+    sizes; which copy is in use and which copies are stale (behind the one in use, or in
+    conflict with it); how many lines of annotations and labels are history (`data
+    compact` drops them); and machine output that can be cleaned (`data clean`), for
+    example the analyses of the parts of a joined file. Files in the data directory
+    whose video is not in PATHS are listed as "video not found here": the video may be
+    elsewhere. Nothing is written.
+    """
+    from openpitch.core.data.status import status
+
+    result = status(paths)
+    if as_json:
+        click.echo(result.model_dump_json(indent=2))
+        return
+    if not result.videos:
+        click.echo("no videos found")
+    for v in result.videos:
+        flags = []
+        if not v.writable:
+            flags.append("folder read-only")
+        if v.joined_into:
+            flags.append(f"a part of {Path(v.joined_into).name}")
+        click.echo(v.video + (f"  ({', '.join(flags)})" if flags else ""))
+        if v.error:
+            click.echo(f"  cannot be read: {v.error}")
+            continue
+        if not v.files:
+            click.echo("  no files")
+            continue
+        for line in _table([_row(f, result) for f in v.files]):
+            click.echo(f"  {line}")
+    files = [f for v in result.videos for f in v.files]
+    user = sum(f.size for f in files if f.user)
+    history = sum(f.history or 0 for f in files)
+    machine = sum(f.size for f in files if not f.user)
+    clean = result.cleanable()
+    movable = result.movable()
+    click.echo("")
+    click.echo(f"user files: {_size(user)}, {history} lines of history (`data compact`)")
+    click.echo(f"machine output and caches: {_size(machine)}")
+    if clean:
+        size = _size(sum(f.size for f in clean))
+        click.echo(f"can be cleaned: {len(clean)} files, {size} (`openpitch data clean`)")
+    if movable:
+        click.echo(
+            f"can move next to their videos: {len(movable)} files (`openpitch data move-back`)"
+        )
+    if result.elsewhere:
+        size = _size(sum(f.size for f in result.elsewhere))
+        click.echo(
+            f"in the data directory, video not found here: {len(result.elsewhere)} files, {size}"
+        )
+        for line in _table([_row(f, result)[:3] for f in result.elsewhere]):
+            click.echo(f"  {line}")
+    count, size = result.other_cache
+    if count:
+        click.echo(f"cache entries of videos not found here: {count}, {_size(size)}")

@@ -20,6 +20,36 @@ the frame index (`frame-index/<scheme>-<digest>-v<version>.npz`) and a made prox
 (`proxies/<scheme>-<digest>.mp4`). User files (annotations, labels; the overlay of 0004
 when it exists) cannot be rebuilt. Everything else is machine output.
 
+## Status
+`openpitch data status PATHS` (`openpitch.core.data.status`) finds the videos among
+PATHS (files or folders, recursively, like `openpitch footage`), fingerprints each, and
+lists per video its files next to it (named after it; analyses only if their header
+names the video), in the data directory and in the cache (by fingerprint), with sizes.
+It writes nothing. Per file:
+
+- **in use**: whether OpenPitch reads it for this video (the table above).
+- **stale copies**: a copy next to the video shadowed by one in the data directory is
+  `same`, `behind` (a strict prefix of the data copy: that one only has more lines) or
+  `conflict` (they differ otherwise). A data directory copy whose video's folder is
+  writable can be moved back (below).
+- **history**: of annotations and labels, the lines `data compact` would drop.
+- **can be cleaned**: machine output certain to be no longer needed:
+  - the analyses, motion, whistles, frame index and proxy of a video that is a part of a
+    joined file ([0015](../decisions/0015-split-recordings-are-joined-into-one-file.md))
+    found among PATHS in the same folder (same camera, named in its lineage);
+  - copies that are not read: a motion file in the data directory when one next to the
+    video wins, an analysis in the data directory identical to the one of the same name
+    next to the video;
+  - a frame index of an older index version.
+
+  Several analysis runs of one video (other settings, detect and track) are listed and
+  never cleaned: whether one supersedes another is the user's call (tracking reads the
+  detection run). Backups (`.bak`) and leftovers of interrupted writes (`.partial`) are
+  listed, never cleaned.
+- Files in the data directory whose video is not among PATHS are listed as "video not
+  found here", never as orphans: the video may be on a disk that is not mounted. Cache
+  entries of other videos are only counted.
+
 ## Compacting
 `openpitch data compact FILE|VIDEO` rewrites an annotations or labels file to its
 current state; nothing does it automatically. It keeps, byte for byte:

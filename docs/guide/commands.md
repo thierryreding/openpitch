@@ -100,9 +100,17 @@ See [design/panorama.md](../design/panorama.md), "Virtual camera".
 
 ## Tidy up the files of a video
 ```sh
+uv run openpitch data status "path/to/session"                  # what there is; writes nothing
 uv run openpitch data compact "path/game.mp4"                    # its annotations and labels
 uv run openpitch data compact "path/game.mp4.annotations.jsonl"  # one file
 ```
+`data status` lists, per video, its files next to it, in the data directory and in the
+cache, with sizes: which copy is used, copies next to the video that are behind the one
+in the data directory or differ from it, how many lines of the annotations and labels
+are history, and what can be cleaned (for example the analyses of the parts of a joined
+file). Files in the data directory whose video is not in the folder are listed as
+"video not found here": the video may be on another disk, so they are never cleaned.
+
 Annotations and labels files keep every change: each move of a clip, each pitch area,
 each suggestion a later run replaced. `data compact` rewrites them to what they say now
 and keeps the old file as `game.mp4.annotations.jsonl.bak` (`--no-backup`: don't).
