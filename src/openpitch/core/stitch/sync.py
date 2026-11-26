@@ -397,8 +397,9 @@ class StartEstimate(BaseModel):
     """The offset the files' own times suggest (same convention as ``SyncResult``)."""
 
     offset: float | None
-    #: "file times" (modification time minus duration, agreeing with the creation
-    #: times when both have them), "creation times", or None.
+    #: Where the two starts came from: "file times" (both from the modification time
+    #: minus the duration), "creation times" (both), "file and creation times" (one
+    #: each), or None.
     source: str | None
     from_creation: float | None = None
     from_file_times: float | None = None
@@ -408,15 +409,32 @@ class StartEstimate(BaseModel):
 AGREE = 3.0
 
 
+def recording_start(
+    created: _dt.datetime | None, end: float | None, duration: float | None
+) -> tuple[float | None, str | None]:
+    """When one file's recording started (POSIX s), and from what: its modification
+    time (``end``) minus its ``duration`` ("file times", finer) when that agrees with
+    its creation time within ``AGREE`` or it has none, else the creation time ("creation
+    time"). A copy or a later ``openpitch join`` resets the modification time, which the
+    creation time then catches. A creation time without a time zone is not used."""
+    created_s = created.timestamp() if created is not None and created.tzinfo else None
+    from_files = end - duration if end is not None and duration is not None else None
+    if from_files is not None and (created_s is None or abs(from_files - created_s) <= AGREE):
+        return from_files, "file times"
+    if created_s is not None:
+        return created_s, "creation time"
+    return None, None
+
+
 def estimate_offset(
     created: tuple[_dt.datetime | None, _dt.datetime | None],
     ends: tuple[float | None, float | None],
     durations: tuple[float | None, float | None],
 ) -> StartEstimate:
-    """The start offset from the creation times (``created``) and from the modification
-    times (``ends``, POSIX seconds) minus the ``durations``. File times are finer (the
-    creation time has whole seconds) but are reset by some copies, so they are used
-    when they agree with the creation times or when there are no creation times."""
+    """The start offset from the files' times: each file's start from
+    ``recording_start`` (its creation time in ``created``, its modification time in
+    ``ends`` minus its duration), so that a file whose modification time was reset does
+    not count, also when the other file has no creation time."""
     from_creation = None
     if created[0] is not None and created[1] is not None:
         try:
@@ -426,23 +444,22 @@ def estimate_offset(
     from_files = None
     if None not in ends and None not in durations:
         from_files = (ends[1] - durations[1]) - (ends[0] - durations[0])  # type: ignore[operator]
-    if from_files is not None and (
-        from_creation is None or abs(from_files - from_creation) <= AGREE
-    ):
+    (a, how_a), (b, how_b) = (
+        recording_start(c, e, d) for c, e, d in zip(created, ends, durations, strict=True)
+    )
+    if a is None or b is None:
         return StartEstimate(
-            offset=from_files,
-            source="file times",
-            from_creation=from_creation,
-            from_file_times=from_files,
+            offset=None, source=None, from_creation=from_creation, from_file_times=from_files
         )
-    if from_creation is not None:
-        return StartEstimate(
-            offset=from_creation,
-            source="creation times",
-            from_creation=from_creation,
-            from_file_times=from_files,
-        )
-    return StartEstimate(offset=None, source=None, from_file_times=from_files)
+    if how_a == how_b == "file times":
+        source = "file times"
+    elif how_a == how_b:
+        source = "creation times"
+    else:
+        source = "file and creation times"
+    return StartEstimate(
+        offset=b - a, source=source, from_creation=from_creation, from_file_times=from_files
+    )
 
 
 def file_times(path) -> tuple[float | None, float | None]:

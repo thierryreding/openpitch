@@ -193,24 +193,11 @@ def _proxy(path: Path) -> str | None:
     return None
 
 
-def _start(
-    created: _dt.datetime | None, from_files: float | None
-) -> tuple[float | None, str | None]:
-    from openpitch.core.stitch.sync import AGREE
-
-    created_s = created.timestamp() if created is not None and created.tzinfo else None
-    if from_files is not None and (created_s is None or abs(from_files - created_s) <= AGREE):
-        return from_files, "file times"
-    if created_s is not None:
-        return created_s, "creation time"
-    return None, None
-
-
 def read_file(path: str | os.PathLike[str]) -> FootageFile:
     """The facts of one video file. Raises ``ValueError`` or ``OSError`` if it cannot
     be read."""
     from openpitch.core.audio import creation_time
-    from openpitch.core.stitch.sync import file_times
+    from openpitch.core.stitch.sync import file_times, recording_start
     from openpitch.core.video.dji import read_header
     from openpitch.core.video.probe import probe
 
@@ -225,7 +212,7 @@ def read_file(path: str | os.PathLike[str]) -> FootageFile:
         raise ValueError(f"{path}: {e}") from e
     modified, duration = file_times(path)
     from_files = modified - duration if modified is not None and duration is not None else None
-    start, start_from = _start(created, from_files)
+    start, start_from = recording_start(created, modified, duration)
     serial = header.serial if header is not None else None
     fps = info.fps_avg or info.fps_nominal
     joins = [step for step in info.provenance if step.op == "join" and step.inputs]

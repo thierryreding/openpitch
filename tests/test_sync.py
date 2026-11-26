@@ -187,18 +187,29 @@ def test_estimate_offset():
     from openpitch.core.stitch.sync import estimate_offset
 
     t = dt.datetime(2026, 1, 1, 10, tzinfo=dt.UTC)
-    created = (t, t + dt.timedelta(seconds=83))
+    t0 = t.timestamp()
+    created = (t, t + dt.timedelta(seconds=82))  # whole seconds
+    durations = (300.0, 268.42)
+    ends = (t0 + 300.2, t0 + 81.78 + 268.42)  # started at +0.2 and +81.78 s
     # File times agree with the creation times: the finer file times win.
-    e = estimate_offset(created, (1000.0, 1050.0), (300.0, 268.42))
-    assert e.source == "file times" and abs(e.offset - 81.58) < 1e-9
-    assert e.from_creation == 83.0
-    # A copy reset one modification time: the creation times win.
-    e = estimate_offset(created, (1000.0, 9000.0), (300.0, 268.42))
-    assert e.source == "creation times" and e.offset == 83.0
+    e = estimate_offset(created, ends, durations)
+    assert e.source == "file times" and abs(e.offset - 81.58) < 1e-6
+    assert e.from_creation == 82.0
+    # A copy (or a join) reset one modification time: that file's creation time counts.
+    e = estimate_offset(created, (ends[0], ends[1] + 11 * 86400), durations)
+    assert e.source == "file and creation times" and abs(e.offset - 81.8) < 1e-6
+    e = estimate_offset(created, (ends[0] + 9000, ends[1] + 9000), durations)
+    assert e.source == "creation times" and e.offset == 82.0
     # No creation times: the file times alone.
-    e = estimate_offset((None, None), (1000.0, 1050.0), (300.0, 268.42))
-    assert e.source == "file times"
-    e = estimate_offset((t, None), (None, 1050.0), (None, 268.42))
+    e = estimate_offset((None, None), ends, durations)
+    assert e.source == "file times" and abs(e.offset - 81.58) < 1e-6
+    # One camera without a creation time, the other's file reset days later: the reset
+    # one still falls back to its own creation time.
+    e = estimate_offset((None, created[1]), (ends[0], ends[1] + 11 * 86400), durations)
+    assert e.source == "file and creation times" and abs(e.offset - 81.8) < 1e-6
+    e = estimate_offset((t, None), (None, ends[1]), (None, 268.42))
+    assert e.source == "file and creation times" and abs(e.offset - 81.78) < 1e-6
+    e = estimate_offset((None, None), (None, ends[1]), (None, 268.42))
     assert e.offset is None and e.source is None
 
 

@@ -40,9 +40,10 @@ hand, the same on both cameras, so that the two pictures match at the seam.
    cross-correlates their log energy in 10 ms hops (slow changes over 1 s removed) over
    the lags within 10 s of the offset the files' own times suggest, or over every lag
    with at least 30 s of overlap without them or when the narrow search finds no sync.
-   The estimate is the difference of the modification times minus the durations (the
-   cameras write a file when the recording stops), when it agrees within 3 s with the
-   creation times (whole seconds); else the creation times, since some copies reset
+   The estimate is the difference of the two files' starts. Each file's start is its
+   modification time minus its duration (the cameras write a file when the recording
+   stops) when that agrees within 3 s with its own creation time (whole seconds) or it
+   has none; else its creation time, since copies and `openpitch join` reset
    modification times. The command prints the estimate next to the result, so a camera
    clock that is off shows. A fine stage searches 10 s windows of the left track
    (every 30 s, at least 10) within ±1 s of the coarse offset in the right track by
