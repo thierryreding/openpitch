@@ -546,7 +546,73 @@ export, which for a crop means a re-encode.
 - Lens distortion affects homography. The header `source.lens` records the profile.
 
 ## Team assignment
-- Stored per player detection (decided).
-- Proposed: assign per track (not per frame), using the clicked players as color
-  prototypes. Overrides can carry a frame range, since track ids can switch.
-- How it is computed (e.g. jersey color clustering) is still open (issue).
+Proposed in [0020](../decisions/0020-team-assignment-from-shirt-colours.md); built as a
+prototype (`openpitch.core.teams`, `openpitch teams`). Who a tracked person is: a player
+or the goalkeeper of team 0 or 1, a referee, or other (coaches, substitutes, spectators).
+
+**Colour samples** (`teams sample`, `openpitch.core.teams.sample`), machine output in
+`<video>.colors.jsonl` ([schema.md](schema.md)):
+- Only keyframes of the playing time are decoded, at most one per second (`--every`):
+  seeking to a keyframe decodes nothing else. A keyframe the detection run did not
+  analyze (a stride that misses it) is replaced by the next analyzed frame of its GOP.
+- Every person detection of a sampled frame at least 24 px tall, and whose shirt is not
+  more than a quarter covered by someone in front (a box ending lower in the picture),
+  gets a sample.
+- The shirt is the upper body below the head and inside the arms: from 17% to 50% of
+  the box's height, the middle half of its width. The grass is the median colour of two
+  strips beside the lower half of the box; shirt pixels within 14 (CIELAB delta E) of
+  it are dropped, and a sample keeps what is left if that is at least a quarter.
+- What is left becomes three dominant colours in CIELAB (k-means from lightness
+  quantiles; colours under 8% dropped), with their weights: a striped kit gives two.
+- Samples belong to detections (frame, index, box), so tracking again reuses them.
+
+**Assignment** (`openpitch.core.teams.assign`), derived on load, never stored:
+- A sample's colours become a vector: a soft histogram over a CIELAB grid (6 lightness x
+  7 x 7 chroma cells, Gaussian spread), square-rooted so that Euclidean distance is the
+  Hellinger distance. A track's vector is the mean of its samples'.
+- Marks (person input in the annotations, below) are found on the analysis by their box
+  at the nearest analyzed frame (IoU above 0.3). A marked class's prototype is the mean
+  of its marked tracks' samples within 20 s of the marks.
+- Teams without marks: a weighted k-means of the tracks with at least 3 samples (weight:
+  the sample count, up to 30), started from the densest track and then the densest track
+  far from the prototypes there are; marks stay in their class's prototype with the
+  weight of a long track. Tracks further from their prototype than the members' median
+  distance plus 3 robust standard deviations are outliers. Without marks, the larger
+  cluster is team 0; goalkeepers and referees come out as other until marked.
+- Every sample votes for its nearest class, or other when it is an outlier by the same
+  rule on the samples' distances. Votes along a track are smoothed (majority of 5), and
+  a run of another class shorter than 4 samples is merged into its neighbour; longer
+  runs split the track into segments (identity switches), with the boundary halfway
+  between samples. A segment's confidence is its majority's share of its votes, lower
+  for fewer than 3 samples.
+- A mark sets its segment's class (source `manual`, confidence 1); two marks of
+  different classes on one segment split it halfway between them.
+- `TeamModel` keeps the embedded samples, so a new mark is assigned again quickly.
+
+**Marks and team names** live in the annotations file ([schema.md](schema.md)):
+`teams mark`, `teams unmark`, `teams name`, and Studio.
+
+On a real night match half (4K HEVC at 60 frames/s, one camera on the side, two clearly
+different kits under yellowish floodlights: one white with dark stripes, one dark;
+990 tracks, 1.23 million tracked detections):
+- Sampling decoded 1851 keyframes in 374 s on the development laptop's CPU (0.2 s each,
+  decoding included), 59181 samples; the colour file is 8.3 MB (the tracked analysis is
+  330 MB). Building the model takes 7 s (reading the tracked analysis 5 s); an
+  assignment 0.3 s.
+- 893 tracks (99.9% of tracked detections) have samples. Without marks the two clusters
+  were the two kits: spot-checked on crops of 31 random players (tracks of 10 s or
+  more, a random sampled frame each), 28 were right (90%); per sample, 25 of 30 votes.
+  The errors: a light kit under the yellow light that shows its dark stripes, blur, and
+  an identity switch close to the end of a track (absorbed by the smoothing).
+- With five marks (one player of each team, each goalkeeper, the referee) the players
+  stayed at 28 of 31. The referee's class held the referee in 12 of 13 spot-checked
+  crops (the other: a light shirt under the yellow light), the goalkeepers' classes
+  their goalkeepers in 16 of 17 (the other: a blurred dark player), and coaches in long
+  dark coats came out as other. Before the second goalkeeper was marked, it went into
+  the first one's class (the nearest small class).
+- Identity switches are many: 332 of the 893 tracks were split into two or more
+  segments.
+
+Still open: goalkeepers suggested from their positions, kits that change between
+halves, twin mode, a texture feature for stripes, and an appearance model learned from
+marks instead of colours.

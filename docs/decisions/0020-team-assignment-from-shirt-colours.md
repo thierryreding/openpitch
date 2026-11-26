@@ -70,8 +70,8 @@ What earlier records say, and what changed:
 - **Every step is a command (0014):** `openpitch teams sample ANALYSIS` (the decoding
   job: progress, cancel, resume), `openpitch teams show ANALYSIS [--csv]` (classes,
   per-track teams with confidence), `openpitch teams mark VIDEO --frame N (--track ID |
-  --box X1,Y1,X2,Y2) --team 0|1 [--role ...]`, `openpitch teams name VIDEO --team 0
-  --label ... --color ...`; `openpitch pitch positions` fills its `team` column and adds
+  --box X1,Y1,X2,Y2) --team 0|1 [--role ...]`, `openpitch teams unmark VIDEO ID`,
+  `openpitch teams name VIDEO --team 0 --label ... --color ...`; `openpitch pitch positions` fills its `team` column and adds
   the role. Studio colours boxes and the pitch view by team and lets the user mark a box.
 
 ## Relation to earlier records

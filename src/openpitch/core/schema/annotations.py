@@ -201,6 +201,55 @@ class AreaSource(BaseModel):
     error: float
 
 
+#: Roles of a person on the pitch (docs/decisions/0020).
+Role = Literal["player", "goalkeeper", "referee", "other"]
+
+
+class TeamInfo(BaseModel):
+    """A team of a view: its id (0 or 1, what marks and assignments use), and how it
+    is called and shown."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: int
+    label: str | None = None
+    #: Display colour, ``#rrggbb`` (None: the colour found for its shirts).
+    color: str | None = None
+
+
+class TeamMark(BaseModel):
+    """A person's statement about who is in a box (docs/decisions/0020): "the person in
+    ``bbox`` at ``frame`` is a player of team 0" (or its goalkeeper, a referee, other).
+
+    A mark is a seed (its colours are a prototype of its class) and a correction (the
+    track segment it lies on gets its class). It refers to a frame and pixels, never to
+    a track id, so it outlives tracking or detecting again.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    type: Literal["team_mark"] = "team_mark"
+    id: str = Field(default_factory=lambda: uuid.uuid4().hex)
+    view_id: str = DEFAULT_VIEW
+    frame: int
+    pts: int
+    #: ``[x1, y1, x2, y2]`` in source pixels: the detection that was marked.
+    bbox: tuple[float, float, float, float]
+    #: 0 or 1; None for referees and others.
+    team: int | None = None
+    role: Role = "player"
+    author: str | None = None
+    created_at: str = Field(default_factory=_now)
+
+    @model_validator(mode="after")
+    def _team(self) -> TeamMark:
+        if self.role in ("player", "goalkeeper") and self.team not in (0, 1):
+            raise ValueError("players and goalkeepers need team 0 or 1")
+        if self.role in ("referee", "other") and self.team is not None:
+            raise ValueError("referees and others have no team")
+        return self
+
+
 class View(BaseModel):
     """A view of the video (docs/decisions/0003): its pitch area, its pitch and the
     pitch calibration.
@@ -227,6 +276,8 @@ class View(BaseModel):
     pitch: PitchDims | None = None
     #: The pitch calibration (docs/decisions/0019).
     calibration: PitchCalibration | None = None
+    #: Names and colours of the teams (docs/decisions/0020); empty: not named.
+    teams: list[TeamInfo] = []
     author: str | None = None
     created_at: str = Field(default_factory=_now)
 
@@ -251,16 +302,16 @@ class Delete(BaseModel):
     created_at: str = Field(default_factory=_now)
 
 
-Record = Annotated[Header | Event | View | Delete, Field(discriminator="type")]
+Record = Annotated[Header | Event | View | TeamMark | Delete, Field(discriminator="type")]
 _RECORD = TypeAdapter(Record)
 
 
-def dump_record(record: Header | Event | View | Delete) -> str:
+def dump_record(record: Header | Event | View | TeamMark | Delete) -> str:
     """One JSON line (without the newline). Unset optional fields are left out."""
     return record.model_dump_json(exclude_none=True)
 
 
-def parse_record(line: str) -> Header | Event | View | Delete:
+def parse_record(line: str) -> Header | Event | View | TeamMark | Delete:
     return _RECORD.validate_json(line)
 
 
@@ -441,11 +492,13 @@ class Annotations:
         header: Header,
         events: dict[str, Event],
         views: dict[str, View] | None = None,
+        marks: dict[str, TeamMark] | None = None,
     ) -> None:
         self.path = path
         self.header = header
         self._events = events
         self._views = views or {}
+        self._marks = marks or {}
         #: Suggestions a person deleted (rejected), by id.
         self.rejected: dict[str, Event] = {}
         #: Lines that could not be read (a torn last line after a crash).
@@ -583,7 +636,30 @@ class Annotations:
         self._views[view.id] = view
         return view
 
-    def _append(self, record: Event | View | Delete) -> None:
+    @property
+    def marks(self) -> list[TeamMark]:
+        """The live team marks (docs/decisions/0020), in file order."""
+        return list(self._marks.values())
+
+    def team_marks(self, view_id: str = DEFAULT_VIEW) -> list[TeamMark]:
+        return [m for m in self._marks.values() if m.view_id == view_id]
+
+    def put_mark(self, mark: TeamMark) -> TeamMark:
+        """Add a team mark, or supersede the one with the same ``id``."""
+        self.refresh()
+        self._append(mark)
+        self._marks.pop(mark.id, None)
+        self._marks[mark.id] = mark
+        return mark
+
+    def delete_mark(self, mark_id: str, author: str | None = None) -> None:
+        self.refresh()
+        if mark_id not in self._marks:
+            raise KeyError(mark_id)
+        self._append(Delete(id=mark_id, author=author))
+        del self._marks[mark_id]
+
+    def _append(self, record: Event | View | TeamMark | Delete) -> None:
         self._log.append(dump_record(record))
 
     # -- changes on disk (docs/decisions/0018) ----------------------------------------
@@ -600,6 +676,7 @@ class Annotations:
         if fresh.header.video.content_hash != self.header.video.content_hash:
             raise AnnotationsError(f"{self.path} now belongs to another video")
         self.header, self._events, self._views = fresh.header, fresh._events, fresh._views
+        self._marks = fresh._marks
         self.rejected, self.skipped, self._log = fresh.rejected, fresh.skipped, fresh._log
 
     def refresh(self) -> bool:
@@ -621,6 +698,7 @@ class Annotations:
         header: Header | None = None
         events: dict[str, Event] = {}
         views: dict[str, View] = {}
+        marks: dict[str, TeamMark] = {}
         rejected: dict[str, Event] = {}
         for number, record in lines:
             if header is None:
@@ -634,9 +712,13 @@ class Annotations:
                 events[record.id] = record
             elif isinstance(record, View):
                 views[record.id] = record
+            elif isinstance(record, TeamMark):
+                marks.pop(record.id, None)
+                marks[record.id] = record
             else:
                 gone = events.pop(record.id, None)
                 views.pop(record.id, None)
+                marks.pop(record.id, None)
                 if gone is not None and gone.source == "auto" and record.reason is None:
                     rejected[record.id] = gone
         if header is None:
@@ -646,7 +728,7 @@ class Annotations:
                 f"{path}: schema version {header.schema_version} is newer than this"
                 f" OpenPitch ({SCHEMA_VERSION})"
             )
-        result = cls(path, header, events, views)
+        result = cls(path, header, events, views, marks)
         result.rejected = rejected
         result.skipped = lines.skipped
         # Bytes of a write that never finished are cut on the next append.

@@ -56,6 +56,8 @@ class Position:
     outside: bool
     #: Filled in between detections (the chosen ball across a gap).
     interpolated: bool = False
+    #: player, goalkeeper, referee, other, from the team assignment (None: unknown).
+    role: str | None = None
 
     @property
     def valid(self) -> bool:
@@ -226,9 +228,14 @@ def positions(
     analysis: str | os.PathLike[str],
     projector: Projector | None = None,
     progress: Callable[[float], None] | None = None,
+    teams=None,
 ) -> Iterator[Position]:
     """Every detection of an analysis file on the pitch, frame by frame (read as it
-    goes, so a half needs little memory)."""
+    goes, so a half needs little memory). ``teams``: a team assignment
+    (``openpitch.core.teams.assign.TeamAssignment``) that gives the team and role of
+    tracked people (docs/decisions/0020)."""
+    from dataclasses import replace
+
     from openpitch.core.schema.analysis import Frame, Header, iter_records
 
     projector = projector or projector_for_analysis(analysis)
@@ -238,7 +245,12 @@ def positions(
         if isinstance(record, Header):
             total = record.video.frame_count or None
         elif isinstance(record, Frame):
-            yield from projector.frame(record)
+            for p in projector.frame(record):
+                if teams is not None and p.cls != "ball":
+                    segment = teams.at(p.track_id, p.frame)
+                    if segment is not None and segment.role is not None:
+                        p = replace(p, team=segment.team, role=segment.role)
+                yield p
             done += 1
             if progress is not None and total and done % 500 == 0:
                 progress(min(1.0, record.frame / total))
@@ -253,6 +265,7 @@ CSV_FIELDS = [
     "track_id",
     "cls",
     "team",
+    "role",
     "x",
     "y",
     "approximate",
@@ -275,6 +288,7 @@ def write_csv(rows: Iterator[Position], out: io.TextIOBase, time_base: Fraction)
                 "" if p.track_id is None else p.track_id,
                 p.cls,
                 "" if p.team is None else p.team,
+                p.role or "",
                 f"{p.x:.2f}" if p.valid else "",
                 f"{p.y:.2f}" if p.valid else "",
                 int(p.approximate),

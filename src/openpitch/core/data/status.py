@@ -51,6 +51,7 @@ KINDS = (
     Kind("whistles", ".whistles.jsonl", "whistles", False, "data"),
     Kind("motion", ".motion.jsonl", "motion", False, "beside"),
     Kind("analysis", ".analysis.jsonl", "analyses", False, "all"),
+    Kind("colors", ".colors.jsonl", "analyses", False, "all"),
 )
 KIND = {k.name: k for k in KINDS}
 
@@ -376,7 +377,7 @@ def _joined(videos: list[Path]) -> dict[Path, Path]:
 
 
 #: Kinds a part of a joined file no longer needs.
-PART_CLEANABLE = {"analysis", "motion", "whistles", "frame-index", "proxy"}
+PART_CLEANABLE = {"analysis", "colors", "motion", "whistles", "frame-index", "proxy"}
 
 
 def video_status(video: str | os.PathLike[str], content_hash: str) -> DataStatus:

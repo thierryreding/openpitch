@@ -91,7 +91,11 @@ Phase 1 was accepted on 2026-11-08. Phases 2-6 are still proposed.
    field of view, `openpitch camera`, a full-screen board in Studio; see
    [camera.md](camera.md)), which pitch calibration builds on.
 4. Falcon PTZ homography propagation, team assignment (click-to-seed), twin-mode views,
-   auto-calibration.
+   auto-calibration. Team assignment is proposed in
+   [0020](../decisions/0020-team-assignment-from-shirt-colours.md) and built as a
+   prototype: shirt colours of sampled keyframes, clustered per track, seeded and
+   corrected by marks (`openpitch teams`; [pipeline.md](pipeline.md), "Team
+   assignment").
 5. Event suggestions (proposed). The pipeline suggests events, people decide:
    - Whistles from the audio track (a steady tone around 2 to 4 kHz): kick-off,
      half-time and full-time suggest the playing time (periods); other whistles mark
