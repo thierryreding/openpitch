@@ -412,8 +412,13 @@ skipped before projecting, so a few minutes take about 20 s on a half, mostly th
 team assignment; the whole half about 80 s. The result shows:
 - a heatmap per class (each team's players, each goalkeeper), drawn by core's
   `heat_image`, far touchline at the top like the pitch view;
-- per team: players seen on average, mean width, depth and centroid, the side it
-  defends and its time in its own, the middle and the attacking third.
+- per team: players seen on average, mean width, depth, hull area and spread, the
+  share of time with a hull under 300 m², the centroid, the side it defends and its
+  time in its own, the middle and the attacking third;
+- the shape over time: hull area, spread, width or depth per team in its colour, as a
+  running mean of 5 s (`ShapeTimeline`), the ranges one after the other with their
+  breaks marked and the 300 m² line on the hull. The frame on screen is marked; a
+  click goes there.
 
 Until it can compute, the panel says why (no tracked analysis, no calibration, no
 team colours, a job running). A result belongs to the analysis it was computed on; it

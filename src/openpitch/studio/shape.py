@@ -91,8 +91,167 @@ class ImageView(QWidget):
         painter.end()
 
 
+#: The shape over time: what can be plotted, its unit, and how to get it from a series.
+METRICS = {
+    "Hull area": ("m²", lambda s: s.hull),
+    "Spread": ("m", lambda s: s.spread),
+    "Width": ("m", lambda s: s.width),
+    "Depth": ("m", lambda s: s.depth),
+}
+#: The plotted lines are a running mean over this many seconds.
+PLOT_MEAN_S = 5.0
+
+
+def running_mean(values: np.ndarray, n: int) -> np.ndarray:
+    """The mean of each ``n`` samples around each one, ignoring NaN; NaN where all are."""
+    v = np.asarray(values, np.float64)
+    if n <= 1 or len(v) == 0:
+        return v.copy()
+    ok = np.isfinite(v)
+    kernel = np.ones(n)
+    total = np.convolve(np.where(ok, v, 0.0), kernel, "same")
+    count = np.convolve(ok.astype(float), kernel, "same")
+    with np.errstate(invalid="ignore", divide="ignore"):
+        out = total / count
+    out[~ok] = np.nan  # no line where there is no shape
+    return out
+
+
+def _ticks(top: float) -> list[float]:
+    """Round values for gridlines between 0 and ``top``: steps of 1, 2 or 5 times a
+    power of ten, three or four of them."""
+    raw = top / 4
+    power = 10 ** math.floor(math.log10(raw)) if raw > 0 else 1
+    step = next(m * power for m in (1, 2, 5, 10) if m * power >= raw)
+    return [step * k for k in range(1, int(top // step) + 1) if step * k < top]
+
+
+class ShapeTimeline(QWidget):
+    """A metric of each team over the instants of the range, one after the other (the
+    ranges' breaks marked); a click asks to go there (``clicked``: seconds)."""
+
+    clicked = Signal(float)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.times = np.zeros(0)
+        self.lines: list[tuple[str, np.ndarray]] = []  # (colour, values)
+        self.unit = ""
+        self.threshold: float | None = None
+        self.breaks: list[int] = []
+        self.cursor: int | None = None
+        self.setMinimumHeight(120)
+        self.setMouseTracking(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip("Click to go there in the video")
+
+    def sizeHint(self) -> QSize:
+        return QSize(420, 150)
+
+    def set_data(self, times, lines, unit: str, threshold: float | None, step: float):
+        self.times = np.asarray(times, np.float64)
+        self.lines, self.unit, self.threshold = lines, unit, threshold
+        gaps = np.flatnonzero(np.diff(self.times) > 1.5 * step) + 1 if len(times) > 1 else []
+        self.breaks = [int(g) for g in gaps]
+        self.update()
+
+    def set_cursor(self, t: float | None) -> None:
+        """Mark the instant nearest ``t`` (seconds), if it is in the range."""
+        cursor = None
+        if t is not None and len(self.times):
+            i = int(np.clip(np.searchsorted(self.times, t), 0, len(self.times) - 1))
+            if abs(self.times[i] - t) < 1.0:
+                cursor = i
+        if cursor != self.cursor:
+            self.cursor = cursor
+            self.update()
+
+    def _plot_rect(self) -> QRectF:
+        return QRectF(44, 8, max(1, self.width() - 52), max(1, self.height() - 26))
+
+    def _top(self) -> float:
+        values = [v[np.isfinite(v)] for _, v in self.lines]
+        values = [v for v in values if len(v)]
+        top = max((float(np.percentile(v, 99)) for v in values), default=1.0)
+        if self.threshold is not None:
+            top = max(top, self.threshold * 1.2)
+        return top * 1.1 or 1.0
+
+    def paintEvent(self, event) -> None:
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QColor, QPen, QPolygonF
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = self._plot_rect()
+        painter.fillRect(rect, QColor("#ffffff"))
+        n = len(self.times)
+        if n < 2 or not self.lines:
+            painter.end()
+            return
+        top = self._top()
+
+        def x_of(i: float) -> float:
+            return rect.left() + rect.width() * i / (n - 1)
+
+        def y_of(v: float) -> float:
+            return rect.bottom() - rect.height() * min(v, top) / top
+
+        grid = QPen(QColor("#dddddd"))
+        painter.setPen(grid)
+        text = QColor("#555555")
+        for v in _ticks(top):
+            painter.setPen(grid)
+            painter.drawLine(QPointF(rect.left(), y_of(v)), QPointF(rect.right(), y_of(v)))
+            painter.setPen(text)
+            painter.drawText(QRectF(0, y_of(v) - 8, 40, 16), Qt.AlignmentFlag.AlignRight,
+                             f"{v:.0f}")  # fmt: skip
+        painter.setPen(QPen(QColor("#999999"), 1, Qt.PenStyle.DashLine))
+        for b in self.breaks:
+            painter.drawLine(
+                QPointF(x_of(b - 0.5), rect.top()), QPointF(x_of(b - 0.5), rect.bottom())
+            )
+        if self.threshold is not None:
+            painter.setPen(QPen(QColor("#b35c00"), 1, Qt.PenStyle.DotLine))
+            y = y_of(self.threshold)
+            painter.drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y))
+        for color, values in self.lines:
+            painter.setPen(QPen(QColor(color), 1.6))
+            run: list = []
+            for i, v in enumerate(values):
+                if np.isfinite(v) and i not in self.breaks:
+                    run.append(QPointF(x_of(i), y_of(float(v))))
+                    continue
+                if len(run) > 1:
+                    painter.drawPolyline(QPolygonF(run))
+                run = [QPointF(x_of(i), y_of(float(v)))] if np.isfinite(v) else []
+            if len(run) > 1:
+                painter.drawPolyline(QPolygonF(run))
+        if self.cursor is not None:
+            painter.setPen(QPen(QColor("#d00000"), 1))
+            x = x_of(self.cursor)
+            painter.drawLine(QPointF(x, rect.top()), QPointF(x, rect.bottom()))
+        painter.setPen(text)
+        painter.drawText(QRectF(rect.left(), rect.bottom() + 2, rect.width(), 16),
+                         Qt.AlignmentFlag.AlignLeft, self.unit)  # fmt: skip
+        painter.end()
+
+    def mousePressEvent(self, event) -> None:
+        n = len(self.times)
+        rect = self._plot_rect()
+        if n < 2 or event.button() != Qt.MouseButton.LeftButton:
+            return
+        f = (event.position().x() - rect.left()) / rect.width()
+        i = int(round(np.clip(f, 0.0, 1.0) * (n - 1)))
+        self.clicked.emit(float(self.times[i]))
+
+
 def _m(v: float) -> str:
     return "–" if v is None or math.isnan(v) else f"{v:.1f} m"
+
+
+def _m2(v: float) -> str:
+    return "–" if v is None or math.isnan(v) else f"{v:.0f} m²"
 
 
 def _pct(v: float) -> str:
@@ -103,11 +262,13 @@ class ShapePanel(QWidget):
     """Pick a time range, compute, see the heatmaps and the numbers."""
 
     computeRequested = Signal(object)  # RangeChoice
+    seekRequested = Signal(float)  # seconds (pts times the time base)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._result = None
         self._names: dict[str, str] = {}
+        self._colors: dict[str, str] = {}
         self.range_combo = QComboBox()
         self.range_combo.setToolTip("The time to look at")
         self.compute_button = QPushButton("Compute")
@@ -133,6 +294,8 @@ class ShapePanel(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
+        self.table.setWordWrap(False)
+        self.table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
         content = QWidget()
         inner = QVBoxLayout(content)
@@ -142,6 +305,18 @@ class ShapePanel(QWidget):
         inner.addWidget(self.heat_view)
         inner.addWidget(self.heat_caption)
         inner.addWidget(self.table)
+        self.metric_combo = QComboBox()
+        self.metric_combo.addItems(list(METRICS))
+        self.metric_combo.setToolTip(
+            "Over time, a running mean of 5 s per team. Hull area: the area inside the"
+            " outermost players, small when they bunch up (the dotted line). Spread: their"
+            " mean distance from the team's centre."
+        )
+        self.metric_combo.currentIndexChanged.connect(self._show_timeline)
+        self.timeline = ShapeTimeline()
+        self.timeline.clicked.connect(self.seekRequested)
+        inner.addWidget(self.metric_combo)
+        inner.addWidget(self.timeline)
         inner.addStretch(1)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -189,13 +364,24 @@ class ShapePanel(QWidget):
         self._set_shown(False)
 
     def _set_shown(self, shown: bool) -> None:
-        for widget in (self.class_combo, self.heat_view, self.heat_caption, self.table):
+        for widget in (
+            self.class_combo,
+            self.heat_view,
+            self.heat_caption,
+            self.table,
+            self.metric_combo,
+            self.timeline,
+        ):
             widget.setVisible(shown)
 
-    def show_result(self, result, what: str, names: dict[str, str]) -> None:
+    def show_result(
+        self, result, what: str, names: dict[str, str], colors: dict[str, str] | None = None
+    ) -> None:
         """``result``: a ``ShapeResult``; ``what``: the range it covers; ``names``: the
-        name of each class key (a team's name, "... goalkeeper")."""
+        name of each class key (a team's name, "... goalkeeper"); ``colors``: the colour
+        of each, for the lines over time."""
         self._result, self._names = result, names
+        self._colors = colors or {}
         seconds = sum(b - a for a, b in result.ranges)
         self.status.setText(f"{what[:1].upper()}{what[1:]}: {seconds / 60:.1f} min")
         key = self.class_combo.currentData()
@@ -211,6 +397,24 @@ class ShapePanel(QWidget):
         self._fill_table()
         self._set_shown(True)
         self._show_heat()
+        self._show_timeline()
+
+    def _show_timeline(self) -> None:
+        result = self._result
+        if result is None:
+            return
+        metric = self.metric_combo.currentText()
+        unit, get = METRICS[metric]
+        n = max(1, round(PLOT_MEAN_S / result.spec.step))
+        fallback = {0: "#1f77b4", 1: "#d62728"}
+        lines = [
+            (self._colors.get(str(t)) or fallback.get(t, "#333333"),
+             running_mean(get(result.series[t]), n))
+            for t in sorted(result.series)
+        ]  # fmt: skip
+        threshold = result.spec.small_hull if metric == "Hull area" else None
+        self.timeline.set_data(result.times, lines, f"{metric} ({unit})", threshold,
+                               result.spec.step)  # fmt: skip
 
     def _show_heat(self) -> None:
         from openpitch.core.pitch.shape import heat_image
@@ -236,7 +440,7 @@ class ShapePanel(QWidget):
         self.table.setColumnCount(len(teams))
         self.table.setHorizontalHeaderLabels([self._names.get(str(t), str(t)) for t in teams])
         rows: list[tuple[str, list[str]]] = []
-        summaries = {t: result.series[t].summary() for t in teams}
+        summaries = {t: result.series[t].summary(result.spec.small_hull) for t in teams}
         players = {
             t: float(np.nanmean(result.series[t].players)) if len(result.series[t].players) else 0
             for t in teams
@@ -244,12 +448,20 @@ class ShapePanel(QWidget):
         rows.append(("Players seen (mean)", [f"{players[t]:.1f}" for t in teams]))
         rows.append(("Width (mean)", [_m(summaries[t]["width"]) for t in teams]))
         rows.append(("Depth (mean)", [_m(summaries[t]["depth"]) for t in teams]))
+        rows.append(("Hull area (mean)", [_m2(summaries[t]["hull"]) for t in teams]))
         rows.append(
             (
-                "Centroid",
+                f"Hull under {result.spec.small_hull:.0f} m²",
+                ["–" if math.isnan(summaries[t]["small"]) else _pct(summaries[t]["small"])
+                 for t in teams],
+            )
+        )  # fmt: skip
+        rows.append(("Spread (mean)", [_m(summaries[t]["spread"]) for t in teams]))
+        rows.append(
+            (
+                "Centroid (along, across)",
                 [
-                    f"{_m(summaries[t]['centroid_x'])} along, {_m(summaries[t]['centroid_y'])}"
-                    " across"
+                    f"{summaries[t]['centroid_x']:+.1f}, {summaries[t]['centroid_y']:+.1f} m"
                     if summaries[t]["instants"]
                     else "–"
                     for t in teams
@@ -264,10 +476,12 @@ class ShapePanel(QWidget):
         for row, (_, values) in enumerate(rows):
             for col, value in enumerate(values):
                 self.table.setItem(row, col, QTableWidgetItem(value))
+        self.table.resizeRowsToContents()
         self.table.setFixedHeight(
-            self.table.horizontalHeader().height()
-            + sum(self.table.rowHeight(r) for r in range(len(rows)))
+            self.table.horizontalHeader().sizeHint().height()
+            + self.table.verticalHeader().length()
             + 2 * self.table.frameWidth()
+            + 2
         )
 
     def _third(self, team: int, which: int) -> str:
@@ -300,6 +514,7 @@ class ShapeTools:
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.shape_dock)
         self.shape_dock.visibilityChanged.connect(self._shape_dock_shown)
         self.shape_panel.computeRequested.connect(self.compute_shape)
+        self.shape_panel.seekRequested.connect(self._shape_seek)
         #: The analysis the result on show is of.
         self._shape_of = None
 
@@ -374,6 +589,20 @@ class ShapeTools:
         self.shape_panel.set_ranges(choices)
         self.shape_panel.set_available(self._shape_reason())
 
+    def _shape_seek(self, seconds: float) -> None:
+        """Go to ``seconds`` (pts times the time base), from the shape's timeline."""
+        if self.video is None:
+            return
+        pts = round(seconds / float(self.video.index.time_base))
+        self.seek(min(self._frame_of(pts), len(self.video.index) - 1))
+
+    def _shape_cursor(self, frame: int) -> None:
+        """Mark the frame on screen on the shape's timeline."""
+        if self.video is None or self._shape_of is None or not self.shape_dock.isVisible():
+            return
+        t = float(self._pts(frame) * self.video.index.time_base)
+        self.shape_panel.timeline.set_cursor(t)
+
     def compute_shape(self, choice: RangeChoice):
         from openpitch.core.jobs import Job
         from openpitch.core.pitch.shape import shape_job
@@ -397,8 +626,10 @@ class ShapeTools:
                 return  # another analysis meanwhile
             result, what = outcome
             names = {k: self._class_name(k) for k in HEAT_CLASSES}
+            colors = {k: self._class_color(k) for k in HEAT_CLASSES}
             self._shape_of = path
-            self.shape_panel.show_result(result, what, names)
+            self.shape_panel.show_result(result, what, names, colors)
+            self._shape_cursor(self.shown if self.shown is not None else self.current)
 
         def failed(message: str) -> None:
             self.shape_panel.show_message(message.split("\n\n", 1)[0])

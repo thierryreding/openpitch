@@ -436,8 +436,16 @@ teams (above).
      the wrong team);
    - the mean width (across the pitch) and depth (along it) of its shape, and its
      centroid;
+   - the hull area: the area inside the outermost players, and how often it was under
+     300 m² (a circle about 20 m across), that is, how often the team bunched up; and
+     the spread, the players' mean distance from their centre;
    - the side it defends, from where its goalkeeper was, and its time in its own, the
      middle and the attacking third.
+
+Below, a plot shows the hull area (or the spread, width or depth) of both teams over the
+chosen time, in their colours, with the 300 m² line. A red line marks where the
+playhead is; click the plot to go to that moment and watch it. Players hidden in a
+crowd are sometimes missed, so when a team bunches up its hull reads a little small.
 
 The numbers are about the team, not single players: a player's track is lost whenever
 players cross, so who ran how far needs more work. On the command line:

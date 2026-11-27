@@ -81,6 +81,35 @@ def test_panel_shows_a_result(app):
     assert table["Defends"] == ["left", "right"]
     assert table["Own third"] == ["70%", "70%"]  # mirrored
     assert table["Attacking third"] == ["0%", "0%"]
+    assert table["Hull area (mean)"][0].endswith(" m²")
+    assert table["Hull under 300 m²"] == ["0%", "0%"]
+    assert table["Spread (mean)"][0].endswith(" m")
+
+    # The shape over time: a line per team, hull area first, a click asks to go there.
+    timeline = panel.timeline
+    assert timeline.isVisibleTo(panel) and len(timeline.lines) == 2
+    assert timeline.threshold == 300.0 and timeline.unit == "Hull area (m²)"
+    assert np.nanmax(timeline.lines[0][1]) > 300
+    panel.metric_combo.setCurrentText("Width")
+    assert timeline.threshold is None and timeline.unit == "Width (m)"
+    timeline.resize(400, 150)
+    timeline.grab()  # paints
+    asked = []
+    panel.seekRequested.connect(asked.append)
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+
+    rect = timeline._plot_rect()
+    middle = QPointF(rect.center().x(), rect.center().y())
+    press = QMouseEvent(QMouseEvent.Type.MouseButtonPress, middle, middle,
+                        Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton,
+                        Qt.KeyboardModifier.NoModifier)  # fmt: skip
+    timeline.mousePressEvent(press)
+    assert asked and abs(asked[0] - 5.0) <= 0.5
+    timeline.set_cursor(5.0)
+    assert timeline.cursor is not None
+    timeline.set_cursor(99.0)
+    assert timeline.cursor is None
     panel.class_combo.setCurrentIndex(1)
     assert "right 70%" in panel.heat_caption.text()
     panel.clear()
@@ -135,5 +164,7 @@ def test_window_shows_the_computed_result(app, window, monkeypatch):
     calls["done"]((_result(), "period 1"))
     assert window.shape_panel.table.isVisibleTo(window.shape_panel)
     assert window.shape_panel.class_combo.itemText(0) == "Team A"
+    window._shape_seek(2.0)
+    _until(app, lambda: window.shown is not None and abs(window.current - 60) <= 1)
     calls["failed"]("ValueError: no team assignment\n\nTraceback ...")
     assert window.shape_panel.status.text() == "ValueError: no team assignment"

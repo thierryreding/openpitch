@@ -1700,6 +1700,7 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
     def _update_overlay(self) -> None:
         show = self.overlay is not None and self.show_detections_action.isChecked()
         frame = self.shown if self.shown is not None else self.current
+        self._shape_cursor(frame)
         detections = self.overlay.at(frame) if show and self.overlay else []
         detections = self._ball_shown(detections)
         warp = self._warp(frame)
