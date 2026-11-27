@@ -383,6 +383,12 @@ team's color once teams are assigned, see Teams below, with their track number) 
 playhead; people outside the pitch are faint. The ball's position is approximate: it is
 right while the ball rolls, and too far away when it is in the air.
 
+Positions from the video jitter, by a metre or more on the far side. When the pitch
+view is open, Studio smooths every track in the background (about a minute for a half;
+the status bar shows how far it is), and from then on shows the players where their
+smoothed track was. Until then the caption says "raw positions until smoothed".
+Changing the calibration smooths again.
+
 On the command line: `uv run openpitch pitch calibrate`, `check` and `positions`
 ([commands.md](commands.md), "Calibrate the pitch and export positions").
 

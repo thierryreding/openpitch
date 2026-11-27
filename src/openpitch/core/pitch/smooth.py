@@ -292,3 +292,65 @@ def smooth_positions(
             meta, items, smoothed, strict=True
         )
     ]
+
+
+@dataclass
+class SmoothedTracks:
+    """The smoothed segments of a whole analysis, by track, for looking up where a
+    tracked person was at a time (Studio's pitch view)."""
+
+    #: Per track id: its segments' times (seconds) and smoothed positions (meters).
+    segments: dict[int, list[tuple[np.ndarray, np.ndarray]]]
+
+    @classmethod
+    def of(cls, tracks: Iterable[SmoothTrack]) -> SmoothedTracks:
+        segments: dict[int, list[tuple[np.ndarray, np.ndarray]]] = {}
+        for track in tracks:
+            if track.track_id is not None:
+                segments.setdefault(track.track_id, []).append((track.t, track.xy))
+        for parts in segments.values():
+            parts.sort(key=lambda part: part[0][0])
+        return cls(segments)
+
+    def at(self, track_id: int | None, t: float) -> tuple[float, float] | None:
+        """The smoothed position of ``track_id`` at ``t`` (seconds), linear between its
+        detections; None outside its segments."""
+        for times, xy in self.segments.get(track_id, ()) if track_id is not None else ():
+            if times[0] <= t <= times[-1]:
+                i = int(np.searchsorted(times, t))
+                if i < len(times) and times[i] == t:
+                    return float(xy[i, 0]), float(xy[i, 1])
+                w = (t - times[i - 1]) / (times[i] - times[i - 1])
+                p = xy[i - 1] * (1 - w) + xy[i] * w
+                return float(p[0]), float(p[1])
+        return None
+
+
+def smooth_job(
+    analysis: str,
+    calibration,
+    dims,
+    motion: str | None = None,
+    *,
+    spec: SmoothSpec | None = None,
+    progress=None,
+    cancel=None,
+) -> SmoothedTracks:
+    """Every track of a tracked analysis smoothed, as a job (``openpitch.core.jobs``),
+    with the calibration and pitch given (Studio's, which may be newer than the saved
+    one) and the motion file ``motion`` (None: the camera does not move). Segments end
+    at track ends and gaps only: teams are left to the caller, so marks do not need it
+    again."""
+    from openpitch.core.jobs import checked_progress
+    from openpitch.core.pitch.project import Projector, positions
+    from openpitch.core.schema.analysis import read_header
+    from openpitch.core.schema.motion import MotionTrack
+
+    header = read_header(analysis)
+    if header is None:
+        raise ValueError(f"{analysis}: not an analysis file")
+    track = MotionTrack.load(motion) if motion else None
+    projector = Projector(calibration, dims, track)
+    rows = positions(analysis, projector, checked_progress(progress, cancel), jacobian=True)
+    tracks = smooth_positions(rows, Fraction(header.video.time_base), spec)
+    return SmoothedTracks.of(tracks)

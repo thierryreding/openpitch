@@ -251,3 +251,58 @@ def test_measure_pitch_on_a_map_picture(app, tmp_path):
     panel._library_picked(panel.library.currentIndex())
     assert got and got[-1].length == 60.1
     assert panel.dims().width == 40
+
+
+def test_pitch_view_smooths_positions(app, window):
+    from openpitch.core.pitch.calibration import CalibrationPoint
+    from openpitch.core.schema.analysis import (
+        AnalysisVideo,
+        AnalysisWriter,
+        Detection,
+        Frame,
+        Header,
+        default_analysis_path,
+    )
+
+    window.smoother._settle.setInterval(0)
+    window.pitch_dims = DIMS
+    lm = landmarks(DIMS)
+    window._save_calibration([CalibrationPoint(name=n, image=_pixel(lm[n])) for n in NAMES])
+    index = window.video.index
+    video = AnalysisVideo(
+        content_hash=index.content_hash,
+        width=64,
+        height=48,
+        time_base=str(index.time_base),
+        frame_count=90,
+    )
+    path = default_analysis_path(window.video.path, index.content_hash)
+    x, y = _pixel((5.0, 5.0))
+    with AnalysisWriter.open(path, Header(video=video, params={"stage": "track"})) as w:
+        for f in range(90):
+            dy = 0.6 if f % 2 else -0.6  # the box's bottom jitters by a pixel
+            box = (x - 1, y - 3 + dy, x + 1, y + dy)
+            det = Detection(track_id=1, cls="player", conf=0.9, bbox=box)
+            w.write(Frame(frame=f, pts=index.pts_of(f), detections=[det]))
+    window.pitch_view_action.trigger()
+    window.loader.load(path)
+    _until(app, lambda: window.overlay is not None)
+
+    def shown_at(frame):
+        window.seek(frame)
+        _until(app, lambda: window.shown == frame)
+        return window.pitch_panel.diagram.markers[0]
+
+    raw = [shown_at(f) for f in (40, 41)]
+    raw_jump = abs(raw[0].x - raw[1].x) + abs(raw[0].y - raw[1].y)
+    assert raw_jump > 0.3  # the jitter is visible, raw
+    _until(app, lambda: window._smoothed is not None, timeout=60)
+    assert not window.waits.waiting("smooth")
+    smooth = [shown_at(f) for f in (40, 41)]
+    smooth_jump = abs(smooth[0].x - smooth[1].x) + abs(smooth[0].y - smooth[1].y)
+    assert smooth_jump < raw_jump / 4
+    assert abs(smooth[0].x - 5.0) < 0.5 and abs(smooth[0].y - 5.0) < 0.5
+
+    # A new calibration drops the smoothed positions and smooths again.
+    window._save_calibration([CalibrationPoint(name=n, image=_pixel(lm[n])) for n in NAMES[:-1]])
+    assert window._smoothed is None

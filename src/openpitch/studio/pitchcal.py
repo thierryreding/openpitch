@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 )
 
 from openpitch.core.pitch.model import LANDMARK_NAMES, PitchDims, landmarks, lines
+from openpitch.studio.smoothing import BackgroundSmoother
 
 GRASS = "#2e6b34"
 LINE = "#f2f2f2"
@@ -449,6 +450,18 @@ class PitchViewPanel(QWidget):
         return QRectF(a, b)
 
 
+def _smoothed_at(position, smoothed, t: float):
+    """``position`` moved to where its track was smoothed to at ``t``, if it was."""
+    from dataclasses import replace
+
+    if position.track_id is None:
+        return position
+    xy = smoothed.at(position.track_id, t)
+    if xy is None:
+        return position
+    return replace(position, x=xy[0], y=xy[1])
+
+
 class PitchTools:
     """Pitch calibration and the pitch view of the main window (a mixin of
     ``openpitch.studio.window.MainWindow``, which provides ``view``, ``video``,
@@ -464,6 +477,13 @@ class PitchTools:
         #: The pitch lines in pixels of the reference picture, for the fitted camera.
         self._pitch_lines: list = []
         self._projector = None
+        #: Smoothed positions for the pitch view (docs/decisions/0023), and what they
+        #: were made from; None until done.
+        self.smoother = BackgroundSmoother(self)
+        self.smoother.progress.connect(self._smooth_progress)
+        self.smoother.ready.connect(self._smooth_ready)
+        self.smoother.failed.connect(self._smooth_failed)
+        self._smoothed = None
         self.calibrate_panel = CalibrationPanel()
         self.calibrate_dock = QDockWidget("Calibrate pitch", self)
         self.calibrate_dock.setObjectName("calibrate_pitch")
@@ -561,6 +581,54 @@ class PitchTools:
         self.calibrate_panel.show_calibration(calibration, self._camera_text())
         self.pitch_panel.diagram.set_dims(self.pitch_dims)
         self.pitch_panel.diagram.camera = self.calibrate_panel.diagram.camera
+        self._want_smoothing()
+
+    # -- smoothed positions for the pitch view -------------------------------------------
+
+    def _smoothing_key(self):
+        """What smoothed positions depend on, or None when there can be none."""
+        path = self._tracked_path() if hasattr(self, "team_loader") else None
+        calibration = self.calibration
+        if path is None or calibration is None or not calibration.ready:
+            return None
+        motion = str(self.motion_path) if getattr(self, "motion_path", None) else None
+        return (str(path), calibration.model_dump_json(), self.pitch_dims, motion)
+
+    def _want_smoothing(self) -> None:
+        """Smooth the analysis on screen in the background while the pitch view is
+        shown, unless that is done or running; drop a result that no longer holds."""
+        if not hasattr(self, "pitch_dock"):
+            return
+        key = self._smoothing_key()
+        if self._smoothed is not None and self._smoothed[0] != key:
+            self._smoothed = None
+        if key is None:
+            self.smoother.cancel()
+            self.waits.end("smooth")
+            return
+        if self._smoothed is not None or not self.pitch_dock.isVisible():
+            return
+        path, _, _, motion = key
+        if self.smoother.request(key, path, self.calibration, self.pitch_dims, motion):
+            self.waits.begin("smooth", "Smoothing the positions…")
+
+    def _smooth_progress(self, fraction: float) -> None:
+        self.waits.begin("smooth", f"Smoothing the positions… {fraction:.0%}")
+
+    def _smooth_ready(self, smoothed) -> None:
+        self.waits.end("smooth")
+        self._smoothed = (self.smoother.key, smoothed)
+        if self.video is not None:
+            self._update_overlay()
+
+    def _smooth_failed(self, message: str) -> None:
+        self.waits.end("smooth")
+        self.statusBar().showMessage(f"Could not smooth the positions: {message}")
+
+    def _cancel_smoothing(self) -> None:
+        self.smoother.cancel()
+        self._smoothed = None
+        self.waits.end("smooth")
 
     def _camera_text(self) -> str:
         calibration = self.calibration
@@ -830,10 +898,16 @@ class PitchTools:
         detections = self._ball_shown(self.overlay.at(frame))
         pts = self.video.index.pts_of(frame) if self.video is not None else 0
         positions = self._projector.detections(detections, frame, pts, warp)
+        smoothed = self._smoothed[1] if self._smoothed is not None else None
+        if smoothed is not None and self.video is not None:
+            t = float(pts * self.video.index.time_base)
+            positions = [_smoothed_at(p, smoothed, t) for p in positions]
         positions, colors = self.team_positions(positions, frame)
         people = sum(1 for p in positions if p.cls != "ball" and p.valid and not p.outside)
         ball = any(p.cls == "ball" and p.valid for p in positions)
         caption = f"{people} on the pitch" + (", ball (approximate)" if ball else "")
+        if smoothed is None and self.smoother.running:
+            caption += "; raw positions until smoothed"
         self.pitch_panel.show_positions(self.pitch_dims, positions, caption, colors)
 
     def toggle_pitch_view(self) -> None:
@@ -846,4 +920,5 @@ class PitchTools:
         if hasattr(self, "pitch_view_action"):
             self.pitch_view_action.setChecked(visible)
         if visible and self.video is not None:
+            self._want_smoothing()
             self._update_overlay()

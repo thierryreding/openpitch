@@ -243,6 +243,20 @@ and the calibration, in team colors (grey without a team) with track numbers, th
 in yellow, and people further than 3 m outside the pitch faint; a caption counts the
 people on the pitch. Without a calibration or an analysis it says so.
 
+Tracked people are drawn where their track was smoothed to
+([0023](../decisions/0023-smoothed-positions-and-team-shape.md); pipeline.md,
+"Smoothed positions"). Smoothing needs a track's detections before and after the
+frame, so while the pitch view is shown, the whole analysis is smoothed once in the
+background (`openpitch.studio.smoothing.BackgroundSmoother`, core's `smooth_job`):
+about a minute for a match half, in a worker process beside the window's jobs, so
+Studio and its jobs stay usable. The status bar shows its progress, and until it is
+done the pitch view shows raw positions and says so. It runs again when the analysis,
+the calibration (1.5 s after the last change, so dragging a landmark does not start it
+over and over), the pitch or the camera motion change, and stops a run no longer
+wanted. Segments end at track ends and gaps only, not at team changes, so marks do not
+need it again. On a real half, five minutes of raw positions add up to 9.6 m/s per
+person; smoothed, 2.1 m/s.
+
 ## Teams
 [0020](../decisions/0020-team-assignment-from-shirt-colours.md);
 [pipeline.md](pipeline.md), "Team assignment". The window side is a mixin

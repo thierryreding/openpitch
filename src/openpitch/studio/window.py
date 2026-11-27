@@ -1579,6 +1579,7 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         self.waits.begin("video", f"Opening {path.name}…")
         self.timeline.set_index(None)
         self.overlay = None
+        self._cancel_smoothing()
         self._found_detections = None
         self._set_loading_analysis(None)
         self._reset_teams()
@@ -1682,6 +1683,7 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         self.overlay = Overlay(analysis)
         self.overlay_path = path
         self._team_analysis_loaded(path, analysis)
+        self._want_smoothing()
         self.disk.analysis_loaded(path)
         self._update_overlay()
         self._update_enabled()
@@ -2814,6 +2816,7 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
             self.motion, self.motion_path = MotionTrack.load(path), path
         except (MotionError, OSError) as exc:
             self.statusBar().showMessage(f"Could not read the camera motion: {exc}")
+        self._want_smoothing()
 
     def _warp(self, frame: int):
         """The frame's picture mapped to the reference picture, if the camera moved."""
@@ -3620,4 +3623,5 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         self.second.stop()
         self.loader.stop()
         self.team_loader.stop()
+        self.smoother.cancel()
         super().closeEvent(event)
