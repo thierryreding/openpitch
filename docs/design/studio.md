@@ -385,6 +385,18 @@ paths"; `camera_path` in [schema.md](schema.md)).
   before. The status bar says how many were rendered, and whether a path was made for
   another stitch.
 
+## Feedback
+- **Why an action is unavailable.** Every menu action that can be greyed out says
+  why in its tooltip, after what it does (`openpitch.studio.feedback.set_available`):
+  no video open, a job running, the file still loading, a step to do first ("Mark a
+  clip first", "Track players first", "Sample shirt colours first"), or another mode
+  to finish first (drawing or editing the pitch area, labeling the ball, calibrating).
+  Menus show tooltips, so hovering a greyed-out entry tells.
+- **What Studio waits for.** Work on Studio's own threads shows in the status bar
+  until it is done (`WaitLabel`): opening a video (with its indexing progress), an
+  analysis loading, the tracks being sorted into teams. Jobs have their progress bar
+  and Cancel instead (below).
+
 ## Jobs
 Export, proxy generation, the second camera's audio sync, detection, tracking, camera
 motion and the whistles run as jobs in a worker process (`openpitch.core.jobs`, [architecture.md](architecture.md)).
@@ -412,11 +424,9 @@ pitch area made from the calibration, trails or heat maps in the pitch view, aud
 playback, point events with a sport vocabulary (issue 09), multi-file recordings
 as one timeline (video.md).
 
-Feedback while Studio waits needs polishing throughout: Track players says why it is
-unavailable and the status bar shows an analysis loading, but other actions are
-greyed out without a reason, and other slow steps (opening a large video, team
-colours, the pitch library) show nothing while they run. Every disabled action should
-say why, and every wait longer than about a second should show that something runs.
+Feedback while Studio waits still needs polish in places: dialogs that read files
+(the whistles dialog's headers, the pitch library) and the pitch view show nothing
+while they read, and a menu entry that is unavailable only shows why when hovered.
 
 ## Dragging points
 `openpitch.studio.drag.PointDrag` is shared by every draggable point of the video view:

@@ -511,11 +511,25 @@ class PitchTools:
         )
 
     def _update_pitch_actions(self, has_video: bool, blocked: bool) -> None:
-        self.calibrate_action.setEnabled(
-            has_video and self.annotations is not None and (self.calibrating or not blocked)
+        """``blocked``: the pitch area is being drawn or edited, or the ball labeled."""
+        from openpitch.studio.feedback import first_reason, set_available
+
+        set_available(
+            self.calibrate_action,
+            first_reason(
+                (not has_video, "Open a video first."),
+                (
+                    self.annotations is None,
+                    "Nothing can be saved for this video (the warning when it opened says why).",
+                ),
+                (
+                    blocked and not self.calibrating,
+                    "Finish the pitch area or the ball labeling first.",
+                ),
+            ),
         )
         self.calibrate_action.setChecked(self.calibrating)
-        self.pitch_view_action.setEnabled(has_video)
+        set_available(self.pitch_view_action, first_reason((not has_video, "Open a video first.")))
         self.pitch_view_action.setChecked(self.pitch_dock.isVisible())
 
     @property

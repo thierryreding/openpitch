@@ -109,13 +109,39 @@ class TeamTools:
             " goalkeeper than can be on at once: a mark there settles it"
         )
 
-    def _update_team_actions(self, has_video: bool, busy: bool) -> None:
-        tracked = self._tracked_path() is not None
-        self.sample_colors_action.setEnabled(has_video and not busy and tracked)
-        self.mark_teams_action.setEnabled(has_video and self.team_model is not None)
+    def _update_team_actions(self, has_video: bool, busy: tuple[bool, str]) -> None:
+        """``busy``: whether a job runs, and the reason to give then."""
+        from openpitch.studio.feedback import first_reason, set_available
+
+        no_video = (not has_video, "Open a video first.")
+        if self.waits.waiting("analysis"):
+            untracked = (True, "Waits for the analysis to load.")
+        else:
+            untracked = (
+                self._tracked_path() is None,
+                "Only with a tracked analysis on screen: Track players first.",
+            )
+        set_available(self.sample_colors_action, first_reason(no_video, busy, untracked))
+        if self.waits.waiting("teams"):
+            no_model = (True, "Waits for the tracks to be sorted into teams.")
+        else:
+            no_model = (
+                self.team_model is None,
+                "Sample shirt colours first." if self._tracked_path() else untracked[1],
+            )
+        set_available(self.mark_teams_action, first_reason(no_video, untracked, no_model))
         self.mark_teams_action.setChecked(self.marking_teams)
-        self.next_conflict_action.setEnabled(
-            has_video and self.teams is not None and bool(self.teams.conflicts)
+        set_available(
+            self.next_conflict_action,
+            first_reason(
+                no_video,
+                untracked,
+                no_model,
+                (
+                    self.teams is None or not self.teams.conflicts,
+                    "No conflicts: never more referees or goalkeepers at once than allowed.",
+                ),
+            ),
         )
 
     def _tracked_path(self) -> Path | None:
@@ -130,6 +156,7 @@ class TeamTools:
     def _reset_teams(self) -> None:
         self.team_model = None
         self.teams = None
+        self.waits.end("teams")
         self._stop_marking_teams()
 
     # -- the model ----------------------------------------------------------------------------
@@ -137,16 +164,20 @@ class TeamTools:
     def _team_analysis_loaded(self, path: Path, analysis: Analysis) -> None:
         self._reset_teams()
         if analysis.header.params.get("stage") == "track":
+            self.waits.begin("teams", "Sorting the tracks into teams…")
             self.team_loader.build(path, analysis)
 
     def _team_model_ready(self, path: Path, model: TeamModel | None) -> None:
         if path != self.overlay_path:
             return  # another analysis was loaded meanwhile
+        self.waits.end("teams")
         self.team_model = model
         self._assign_teams()
         self._update_enabled()
 
     def _team_model_failed(self, message: str) -> None:
+        self.waits.end("teams")
+        self._update_enabled()
         self.statusBar().showMessage(f"Teams: {message}")
 
     def _team_marks(self) -> list:
@@ -241,6 +272,7 @@ class TeamTools:
             self.statusBar().showMessage(
                 f"{result.samples} shirt colours from {result.frames} frames"
             )
+            self.waits.begin("teams", "Sorting the tracks into teams…")
             self.team_loader.build(path, self.overlay.analysis)
 
         job = Job(sample_colors, path, video=video)

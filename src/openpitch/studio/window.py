@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QProgressBar,
     QSplitter,
@@ -73,6 +74,7 @@ from openpitch.core.video import FrameIndex, plan_clip, snap_frames
 from openpitch.core.video.clip import ClipRequest, export_clips, unique_outputs
 from openpitch.core.video.proxy import camera_original, make_proxy
 from openpitch.studio.drag import PointDrag
+from openpitch.studio.feedback import WaitLabel, first_reason, set_available
 from openpitch.studio.frames import FrameServer, OpenedVideo, Shown
 from openpitch.studio.labeling import BallLabeler
 from openpitch.studio.overlay import AnalysisLoader, Overlay
@@ -1100,10 +1102,10 @@ class MainWindow(PitchTools, TeamTools, QMainWindow):
         for widget in (self.job_label, self.progress, self.cancel_button):
             self.statusBar().addPermanentWidget(widget)
             widget.hide()
-        # While an analysis file loads: a match's is hundreds of MB and takes a while.
-        self.analysis_label = QLabel()
-        self.statusBar().addPermanentWidget(self.analysis_label)
-        self.analysis_label.hide()
+        # What Studio waits for on threads of its own: an analysis file loading (a
+        # match's is hundreds of MB and takes a while), the teams being sorted.
+        self.waits = WaitLabel()
+        self.statusBar().addPermanentWidget(self.waits)
         # Stays visible while clips are saved away from the video (docs/decisions/0011):
         # whoever copies the footage on must know the clips are not next to it.
         self.saved_label = QLabel()
@@ -1203,8 +1205,10 @@ class MainWindow(PitchTools, TeamTools, QMainWindow):
         analysis = bar.addMenu("&Analysis")
         self.detect_action = self._action(analysis, "&Detect players", None, self.detect)
         self.detect_reason = detection_unavailable()
-        if self.detect_reason:
-            self.detect_action.setToolTip(self.detect_reason)
+        self.detect_action.setToolTip(
+            "Find the people and the ball in every frame (or every 2nd), with the detection"
+            " settings below; tracking follows"
+        )
         self.track_action = self._action(analysis, "&Track players", None, self.track)
         self.track_action.setToolTip(TRACK_ABOUT)
         self.motion_action = self._action(
@@ -1214,8 +1218,7 @@ class MainWindow(PitchTools, TeamTools, QMainWindow):
 
         self.motion_reason = motion_unavailable()
         self.motion_action.setToolTip(
-            self.motion_reason
-            or "For a camera swaying on a mast: keeps the pitch area in place in every frame"
+            "For a camera swaying on a mast: keeps the pitch area in place in every frame"
         )
         # Whole frames: near real time, finds the players on both cameras. Tiles: the
         # ball on the far side too, at about 3 frames/s (docs/design/pipeline.md).
@@ -1269,8 +1272,7 @@ class MainWindow(PitchTools, TeamTools, QMainWindow):
 
         self.take_area_reason = matching_unavailable()
         self.take_area_action.setToolTip(
-            self.take_area_reason
-            or "For a camera stopped and started again: match the pictures, map the area"
+            "For a camera stopped and started again: match the pictures, map the area"
         )
         self.clear_area_action = self._action(analysis, "Clear pitch area", None, self.clear_area)
         analysis.addSeparator()
@@ -1284,6 +1286,13 @@ class MainWindow(PitchTools, TeamTools, QMainWindow):
         )
         self.review_action = self._action(
             analysis, "&Review the chosen ball…", None, self.review_ball
+        )
+        self.label_action.setToolTip(
+            "Click the ball in frames to label it, to score the ball tracking against"
+            " (openpitch eval)"
+        )
+        self.review_action.setToolTip(
+            "Go through the chosen ball frame by frame, as crops, and mark the wrong ones"
         )
         analysis.setToolTipsVisible(True)
 
@@ -1371,6 +1380,9 @@ class MainWindow(PitchTools, TeamTools, QMainWindow):
         view.addSeparator()
         self.virtual_action = self._action(view, "&Virtual camera", "V", self.toggle_virtual)
         self.virtual_action.setCheckable(True)
+        self.virtual_action.setToolTip(
+            "A panorama seen like a normal camera: drag to pan and tilt, the wheel zooms"
+        )
         self.panini_action = self._action(view, "Panorama &overview", "Shift+V", self.toggle_panini)
         self.panini_action.setCheckable(True)
         self.panini_action.setToolTip("The whole width of a panorama at once, undistorted")
@@ -1386,6 +1398,9 @@ class MainWindow(PitchTools, TeamTools, QMainWindow):
         analysis.addSeparator()
         self._make_pitch_actions(analysis, view)
         self._make_team_actions(analysis)
+        # Tooltips say why an action is unavailable, so every menu shows them.
+        for menu in bar.findChildren(QMenu):
+            menu.setToolTipsVisible(True)
 
     def toggle_clip_list(self) -> None:
         self.show_clip_list(not self.clip_list.isVisible())
@@ -1395,88 +1410,128 @@ class MainWindow(PitchTools, TeamTools, QMainWindow):
         self.clip_list_action.setChecked(visible)
 
     def _update_enabled(self) -> None:
+        """Enable what can be done now; what cannot says why in its tooltip."""
         has_video = self.video is not None
+        no_video = (not has_video, "Open a video first.")
         for action in self.actions():
             if action.property("needs_video"):
-                action.setEnabled(has_video)
+                set_available(action, first_reason(no_video))
         self.play_button.setEnabled(has_video)
-        busy = self.job is not None
-        self.export_action.setEnabled(
-            has_video
-            and not busy
-            and bool(_exportable(self.annotations) or self.clip_list.selected_ids())
-        )
-        self.proxy_action.setEnabled(has_video and not busy)
-        self.detect_action.setEnabled(has_video and not busy and not self.detect_reason)
-        track_reason = self._track_reason()
-        self.track_action.setEnabled(track_reason is None)
-        self.track_action.setToolTip(
-            TRACK_ABOUT if track_reason is None else f"{TRACK_ABOUT}\n\n{track_reason}"
-        )
-        self._update_team_actions(has_video, busy)
-        self.motion_action.setEnabled(has_video and not busy and not self.motion_reason)
-        self.whistles_action.setEnabled(has_video and not busy and self.annotations is not None)
-        self.follow_action.setEnabled(
-            has_video and not busy and self.annotations is not None and self.virtual is not None
+        busy = (self.job is not None, f"Waits for {self._job_title.lower()} to finish.")
+        no_clips = (
+            self.annotations is None,
+            "Nothing can be saved for this video (the warning when it opened says why).",
         )
         drawing = self.drawing_area
         labeling = self.labeler is not None
         calibrating = self.calibrating
-        self.label_action.setEnabled(has_video and not drawing and not calibrating)
-        self.label_action.setChecked(labeling)
-        self.no_ball_action.setEnabled(labeling)
-        chosen = self.overlay is not None and "ball" in self.overlay.analysis.header.params
-        self.review_action.setEnabled(has_video and chosen and not drawing and not labeling)
-        self.accept_ball_action.setEnabled(labeling)
         editing = self.view.editing_area
-        self.area_action.setEnabled(
-            has_video
-            and self.annotations is not None
-            and not drawing
-            and not labeling
-            and not editing
-            and not calibrating
+        is_drawing = (drawing, "Finish drawing the pitch area first (Enter).")
+        is_labeling = (labeling, "Stop labeling the ball first.")
+        is_editing = (editing, "Finish editing the pitch area first.")
+        is_calibrating = (calibrating, "Finish calibrating the pitch first.")
+        set_available(
+            self.export_action,
+            first_reason(
+                no_video,
+                busy,
+                (
+                    not (_exportable(self.annotations) or self.clip_list.selected_ids()),
+                    "Mark a clip first (I and O).",
+                ),
+            ),
+        )
+        set_available(self.proxy_action, first_reason(no_video, busy))
+        set_available(
+            self.detect_action,
+            first_reason((bool(self.detect_reason), self.detect_reason or ""), no_video, busy),
+        )
+        set_available(self.track_action, self._track_reason())
+        self._update_team_actions(has_video, busy)
+        set_available(
+            self.motion_action,
+            first_reason((bool(self.motion_reason), self.motion_reason or ""), no_video, busy),
+        )
+        set_available(self.whistles_action, first_reason(no_video, busy, no_clips))
+        set_available(
+            self.follow_action,
+            first_reason(
+                no_video,
+                busy,
+                no_clips,
+                (self.virtual is None, "Only for a panorama: a video with its .stitch.json."),
+            ),
+        )
+        set_available(self.label_action, first_reason(no_video, is_drawing, is_calibrating))
+        self.label_action.setChecked(labeling)
+        not_labeling = (not labeling, "Only while labeling the ball.")
+        set_available(self.no_ball_action, first_reason(not_labeling))
+        chosen = self.overlay is not None and "ball" in self.overlay.analysis.header.params
+        set_available(
+            self.review_action,
+            first_reason(
+                no_video,
+                (not chosen, self._no_ball_reason()),
+                is_drawing,
+                is_labeling,
+            ),
+        )
+        set_available(self.accept_ball_action, first_reason(not_labeling))
+        set_available(
+            self.area_action,
+            first_reason(no_video, no_clips, is_drawing, is_labeling, is_editing, is_calibrating),
         )
         self._update_pitch_actions(has_video, drawing or labeling or editing)
-        self.edit_area_action.setEnabled(
-            has_video
-            and self.annotations is not None
-            and not drawing
-            and not labeling
-            and not calibrating
-            and bool(self.view.area)
+        no_area = (not self.view.area, "Draw a pitch area first.")
+        set_available(
+            self.edit_area_action,
+            first_reason(no_video, no_clips, is_drawing, is_labeling, is_calibrating, no_area),
         )
         self.edit_area_action.setChecked(editing)
-        self.take_area_action.setEnabled(
-            has_video
-            and not busy
-            and self.annotations is not None
-            and not drawing
-            and not labeling
-            and not editing
-            and not self.take_area_reason
+        set_available(
+            self.take_area_action,
+            first_reason(
+                (bool(self.take_area_reason), self.take_area_reason or ""),
+                no_video,
+                busy,
+                no_clips,
+                is_drawing,
+                is_labeling,
+                is_editing,
+            ),
         )
-        self.finish_area_action.setEnabled(drawing and len(self.view.area_draft or []) >= 3)
-        self.clear_area_action.setEnabled(
-            has_video and not drawing and not editing and bool(self.view.area)
+        set_available(
+            self.finish_area_action,
+            first_reason(
+                (not drawing, "Only while drawing the pitch area."),
+                (len(self.view.area_draft or []) < 3, "A pitch area needs at least 3 points."),
+            ),
         )
-        self.open_second_action.setEnabled(has_video and not busy)
-        self.open_stitch_action.setEnabled(has_video and not busy)
+        set_available(
+            self.clear_area_action, first_reason(no_video, is_drawing, is_editing, no_area)
+        )
+        set_available(self.open_second_action, first_reason(no_video, busy))
+        set_available(self.open_stitch_action, first_reason(no_video, busy))
+        no_second = (not self.second.active, "Open a second camera first.")
         for action in self.second_actions:
-            action.setEnabled(has_video and self.second.active)
-        self.resync_action.setEnabled(has_video and self.second.active and not busy)
+            set_available(action, first_reason(no_video, no_second))
+        set_available(self.resync_action, first_reason(no_video, no_second, busy))
         self.seam_action.setChecked(self.seam_view)
         panorama = has_video and self.virtual is not None
-        self.virtual_action.setEnabled(panorama)
-        self.panini_action.setEnabled(panorama)
+        not_panorama = (
+            not panorama,
+            self.virtual_reason
+            or "Only for a panorama: a video with its .stitch.json, or a clip or recode of one.",
+        )
+        set_available(self.virtual_action, first_reason(no_video, not_panorama))
+        set_available(self.panini_action, first_reason(no_video, not_panorama))
         self.virtual_action.setChecked(self.virtual_on and not self._panini)
         self.panini_action.setChecked(self.virtual_on and self._panini)
-        self.virtual_action.setToolTip(
-            "A panorama seen like a normal camera: drag to pan and tilt, the wheel zooms"
-            if panorama
-            else self.virtual_reason
-            or "Only for a panorama: a video with its .stitch.json, or a clip or recode of one"
-        )
+
+    def _no_ball_reason(self) -> str:
+        if self.waits.waiting("analysis"):
+            return "Waits for the analysis to load."
+        return "Only with a tracked analysis on screen: Track players chooses the ball."
 
     # -- opening ----------------------------------------------------------------------
 
@@ -1517,6 +1572,7 @@ class MainWindow(PitchTools, TeamTools, QMainWindow):
         self._raw_image = None
         self._set_virtual(None)
         self.view.placeholder = f"Opening {path.name}…"
+        self.waits.begin("video", f"Opening {path.name}…")
         self.timeline.set_index(None)
         self.overlay = None
         self._found_detections = None
@@ -1541,6 +1597,7 @@ class MainWindow(PitchTools, TeamTools, QMainWindow):
         self.server.open(path, use_proxy=self.use_proxy)
 
     def _opened(self, video: OpenedVideo) -> None:
+        self.waits.end("video")
         self.video = video
         self.recent.add(video.path)
         self.current, self.shown, self.pending_in, self.selected = 0, None, None, None
@@ -1599,10 +1656,9 @@ class MainWindow(PitchTools, TeamTools, QMainWindow):
     def _set_loading_analysis(self, path: Path | None) -> None:
         self._loading_analysis = path
         if path is None:
-            self.analysis_label.hide()
+            self.waits.end("analysis")
         else:
-            self.analysis_label.setText(f"Loading analysis {path.name}…")
-            self.analysis_label.show()
+            self.waits.begin("analysis", f"Loading analysis {path.name}…")
         self._update_enabled()
 
     def _analyses_found(self, content_hash: str, detections: Path | None) -> None:
@@ -2004,9 +2060,13 @@ class MainWindow(PitchTools, TeamTools, QMainWindow):
         self._update_enabled()
 
     def _server_status(self, text: str) -> None:
+        if self.video is None and self.waits.waiting("video"):
+            self.waits.begin("video", text)  # indexing, opening the decoder
+            return
         self.statusBar().showMessage(text)
 
     def _open_failed(self, message: str) -> None:
+        self.waits.end("video")
         self.view.placeholder = "Could not open the video"
         self.view.update()
         QMessageBox.critical(self, "Could not open the video", message)

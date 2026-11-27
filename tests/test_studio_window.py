@@ -347,8 +347,8 @@ def test_track_players_says_why_it_waits(app, window):
     # it once the headers named the detection run.
     path = window.video.path.with_name("game.mp4.analysis.jsonl")
     window._analysis_loading(path)
-    assert window.analysis_label.isVisibleTo(window)
-    assert "game.mp4.analysis.jsonl" in window.analysis_label.text()
+    assert window.waits.isVisibleTo(window)
+    assert "game.mp4.analysis.jsonl" in window.waits.text()
     assert "to load" in window.track_action.toolTip()
     window._analyses_found(window.video.index.content_hash, path)
     assert window.track_action.isEnabled()
@@ -356,7 +356,7 @@ def test_track_players_says_why_it_waits(app, window):
     window._analyses_found("opfp1:another", None)  # a late answer about another video
     assert window._detections_file() == path
     window._set_loading_analysis(None)
-    assert not window.analysis_label.isVisibleTo(window)
+    assert not window.waits.isVisibleTo(window)
 
 
 def test_opening_a_camera_proxy_opens_the_original(app, videos, tmp_path):
@@ -1295,3 +1295,30 @@ def test_go_to_time_or_frame(app, window):
     _until(app, lambda: window.shown == 42)
     assert window.go_to("f100000") and window.current == 89  # clamped to the last frame
     assert not window.go_to("soon")
+
+
+def test_unavailable_actions_say_why(app, window):
+    from PySide6.QtGui import QAction
+
+    from openpitch.studio.feedback import set_available
+
+    action = QAction("&Do it", window)
+    action.setToolTip("Does it")
+    set_available(action, "Not now.")
+    assert not action.isEnabled() and action.toolTip() == "Does it\n\nNot now."
+    set_available(action, None)
+    assert action.isEnabled() and action.toolTip() == "Does it"
+    plain = QAction("&Plain", window)  # no tooltip of its own: only the reason
+    set_available(plain, "Not now.")
+    assert plain.toolTip() == "Not now."
+
+    # In the window: no clips yet, no analysis, no area.
+    assert "Mark a clip first" in window.export_action.toolTip()
+    assert "Track players first" in window.mark_teams_action.toolTip()
+    assert "Draw a pitch area first" in window.edit_area_action.toolTip()
+    assert window.edit_area_action.toolTip().startswith("Drag a point")
+    window.waits.begin("teams", "Sorting the tracks into teams…")
+    window._update_enabled()
+    assert window.waits.isVisibleTo(window) and "Sorting" in window.waits.text()
+    window._reset_teams()
+    assert not window.waits.isVisibleTo(window)
