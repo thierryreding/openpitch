@@ -268,6 +268,18 @@ class VideoView(QWidget):
             (pos.y() - t.top()) * size[1] / t.height(),
         )
 
+    def clamp_to_picture(self, pos: QPointF) -> QPointF:
+        """``pos`` moved onto the part of the picture on screen, if it is off it: a
+        point dragged past the edge stays on the edge."""
+        t, visible = self._target, self._visible
+        if t is None or visible is None:
+            return pos
+        area = visible.intersected(t)
+        return QPointF(
+            min(max(pos.x(), area.left()), area.right()),
+            min(max(pos.y(), area.top()), area.bottom()),
+        )
+
     def to_widget(self, x: float, y: float) -> QPointF:
         t, size = self._target, self.source_size
         assert t is not None and size is not None
@@ -490,7 +502,7 @@ class VideoView(QWidget):
             self.unsetCursor()
             return
         if self.editing_area and self._drag is not None:
-            i, pos = self._drag, event.position()
+            i, pos = self._drag, self.clamp_to_picture(event.position())
             self._drag, self._drag_pos = None, None
             point = self.to_source(pos)
             if point is not None:
@@ -582,7 +594,7 @@ class VideoView(QWidget):
         if self.editing_area:
             pos = event.position()
             if self._drag is not None:
-                self._drag_pos = pos
+                self._drag_pos = self.clamp_to_picture(pos)
             else:
                 self.hover_point = self.point_at(pos)
                 if self.hover_point is not None:
@@ -1267,6 +1279,10 @@ class MainWindow(PitchTools, TeamTools, QMainWindow):
         self._action(view, "Zoom out", "-", lambda: self.timeline.zoom(0.5))
         self._action(view, "Whole video", "0", self.timeline.fit)
         view.addSeparator()
+        self.clip_list_action = self._action(view, "&Clip list", "Ctrl+L", self.toggle_clip_list)
+        self.clip_list_action.setCheckable(True)
+        self.clip_list_action.setChecked(True)
+        self.clip_list_action.setToolTip("Show or hide the list of clips beside the video")
         self.show_detections_action = self._action(
             view, "Show detections", "D", self._update_overlay
         )
@@ -1301,6 +1317,13 @@ class MainWindow(PitchTools, TeamTools, QMainWindow):
         analysis.addSeparator()
         self._make_pitch_actions(analysis, view)
         self._make_team_actions(analysis)
+
+    def toggle_clip_list(self) -> None:
+        self.show_clip_list(not self.clip_list.isVisible())
+
+    def show_clip_list(self, visible: bool) -> None:
+        self.clip_list.setVisible(visible)
+        self.clip_list_action.setChecked(visible)
 
     def _update_enabled(self) -> None:
         has_video = self.video is not None

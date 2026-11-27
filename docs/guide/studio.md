@@ -52,6 +52,7 @@ Clips are always exported from the original, at full quality.
 | Home / End | start / end of the video |
 | Ctrl+G | go to a time (10:00.90, as the timeline shows it, or as `openpitch eval --frames` lists it) or a frame (f36018) |
 | W / Shift+W | next / previous referee whistle (once whistles were found) |
+| Ctrl+L | show or hide the clip list (hidden by itself while calibrating the pitch) |
 | Shift+T | next team conflict: two referees or goalkeepers at once (once teams were sampled; `openpitch teams check` lists them) |
 | click or drag in the timeline | go there |
 | mouse wheel over the timeline | zoom in and out around the pointer |
@@ -313,7 +314,8 @@ clips, in the annotations file.
 
 To adjust it instead of drawing it again: Analysis > Edit pitch area. Drag a point to
 move it, double-click an edge to add a point there, right-click a point to delete it.
-Esc when you are done.
+A point dragged past the edge of the picture stays on the edge, so points right at the
+edge are easy to place. Esc when you are done.
 
 If the camera was stopped and started again (for example a mast lowered at half-time to
 change batteries), the next recording is aimed a little differently. Instead of drawing
@@ -340,7 +342,8 @@ uv run openpitch track game.mp4.analysis.jsonl
 Calibrating tells Studio where the camera stands, so that players and the ball get
 positions on the pitch in meters. It needs no analysis and no GPU, and is saved with the
 clips. Do it once per video (or per recording, if the camera was moved).
-1. Analysis > Calibrate pitch. A panel opens on the right; a panorama is shown as
+1. Analysis > Calibrate pitch. A panel opens on the right, and the clip list makes room
+   for the picture until you are done (Ctrl+L brings it back). A panorama is shown as
    itself (the virtual camera is turned off).
 2. Enter the pitch's size and its boxes: youth pitches are often smaller than the
    full-size defaults. A wrong size gives wrong distances. Pick a pitch you measured

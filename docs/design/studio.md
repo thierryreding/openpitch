@@ -196,7 +196,7 @@ moved frame is stored in the reference picture, and Track players passes the mot
 file.
 
 Analysis > Edit pitch area changes a drawn area without redrawing it: drag a point (the
-cursor changes over one), double-click an edge to insert a point there, right-click a
+cursor changes over one; dragged off the picture on screen, it stays on its edge), double-click an edge to insert a point there, right-click a
 point (or press Delete over it) to delete it, keeping at least three; Esc ends. Every
 change is saved as a new view record, like drawing. Points are shown where they are in
 the frame on screen and stored in the reference picture through the camera motion, so

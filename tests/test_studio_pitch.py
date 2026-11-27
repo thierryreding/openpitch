@@ -66,6 +66,8 @@ def test_calibrate_by_clicking_landmarks(app, window):
     assert window.calibrate_action.isEnabled()
     window.calibrate_action.trigger()
     assert window.calibrating and window.calibrate_dock.isVisible()
+    # The clip list makes room for the picture, and comes back afterwards (below).
+    assert not window.clip_list.isVisible() and not window.clip_list_action.isChecked()
     assert not window.area_action.isEnabled()  # one clicking tool at a time
     panel = window.calibrate_panel
     panel.set_dims(DIMS)
@@ -98,6 +100,7 @@ def test_calibrate_by_clicking_landmarks(app, window):
     # Esc ends calibrating and hides the lines; the calibration stays.
     window.cancel_mark()
     assert not window.calibrating and not window.view.pitch_lines
+    assert window.clip_list.isVisible() and window.clip_list_action.isChecked()
     assert window.area_action.isEnabled()
 
     # Reopening the video brings it back.

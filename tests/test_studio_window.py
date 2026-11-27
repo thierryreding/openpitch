@@ -760,6 +760,27 @@ def test_edit_pitch_area_points(app, window):
     assert not window.view.editing_area and window.area_action.isEnabled()
 
 
+def test_area_point_dragged_off_the_picture_stays_on_its_edge(app, window):
+    window._save_area([(4, 4), (60, 4), (60, 44), (4, 44)])
+    window.edit_area_action.trigger()
+    window.view.grab()
+    w, h = window.view.source_size
+    _mouse(window.view, "move", 4, 4)
+    _mouse(window.view, "press", 4, 4)
+    _mouse(window.view, "move", -40, h + 100)  # past the left and bottom edges
+    window.view.grab()
+    _mouse(window.view, "release", -40, h + 100)
+    x, y = window.view.area[0]
+    assert (x, y) == (0, h)  # the picture's edges, in continuous pixels
+    # Past the right edge too, on the first and last pixel row.
+    _mouse(window.view, "move", 60, 4)
+    _mouse(window.view, "press", 60, 4)
+    _mouse(window.view, "release", w + 50, -20)
+    x, y = window.view.area[1]
+    assert (x, y) == (w, 0)
+    assert len(window.view.area) == 4
+
+
 def test_edit_pitch_area_on_a_moving_camera(app, window):
     import numpy as np
 

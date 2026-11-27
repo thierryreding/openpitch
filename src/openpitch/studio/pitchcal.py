@@ -656,6 +656,9 @@ class PitchTools:
         self._stop_labeling()
         self.view.calibrating = True
         self.view.setCursor(Qt.CursorShape.CrossCursor)
+        # The clip list takes room the picture needs for clicking: back on stop.
+        self._clip_list_before_calibrating = self.clip_list.isVisible()
+        self.show_clip_list(False)
         self._calibration_changed()
         panel = self.calibrate_panel
         if panel.selected is None:
@@ -674,6 +677,8 @@ class PitchTools:
         self.view.calibrating = False
         self.view.unsetCursor()
         self.calibrate_dock.hide()
+        if getattr(self, "_clip_list_before_calibrating", False):
+            self.show_clip_list(True)
         self._update_overlay()
         self._update_enabled()
 
