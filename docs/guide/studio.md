@@ -54,6 +54,7 @@ Clips are always exported from the original, at full quality.
 | W / Shift+W | next / previous referee whistle (once whistles were found) |
 | Ctrl+L | show or hide the clip list (hidden by itself while calibrating the pitch) |
 | Shift+T | next team conflict: two referees or goalkeepers at once (once teams were sampled; `openpitch teams check` lists them) |
+| Shift+H | team shape panel: heatmaps, width and depth, thirds |
 | click or drag in the timeline | go there |
 | mouse wheel over the timeline | zoom in and out around the pointer |
 | Shift+wheel | scroll the timeline sideways |
@@ -414,6 +415,28 @@ moment; mark who is who there with T.
 Marks are saved with the clips, and work for every coach who has the analysis and the
 colours. On the command line: `uv run openpitch teams` ([commands.md](commands.md),
 "Who is in which team"), which also names the teams and sets their colours.
+
+### Team shape
+Analysis > Team shape (**Shift+H**) opens a panel that sums up how each team played
+over a stretch of time. It needs a tracked analysis, the pitch calibration and the
+teams (above).
+1. Pick the time: all the playing time, one period, one clip, or from the In mark (I)
+   to the playhead.
+2. Compute. Studio reads the positions over that time and smooths them, in the
+   background: about 20 seconds for a few minutes, a minute or two for a half.
+3. The panel shows a heatmap per team and per goalkeeper (pick whose) on the pitch,
+   far touchline at the top, and for each team:
+   - the players seen on average (more than are on the pitch means people were put in
+     the wrong team);
+   - the mean width (across the pitch) and depth (along it) of its shape, and its
+     centroid;
+   - the side it defends, from where its goalkeeper was, and its time in its own, the
+     middle and the attacking third.
+
+The numbers are about the team, not single players: a player's track is lost whenever
+players cross, so who ran how far needs more work. On the command line:
+`uv run openpitch shape` ([commands.md](commands.md)), which also writes CSV files and
+the heatmaps as pictures.
 
 ### Label the ball
 Labels are the ground truth that tell how well detection and ball selection work on

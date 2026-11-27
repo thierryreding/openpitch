@@ -102,10 +102,11 @@ Phase 1 was accepted on 2026-11-08. Phases 2-6 are still proposed.
    most one referee and one goalkeeper per team at once (`openpitch teams`;
    [pipeline.md](pipeline.md), "Team assignment").
    The first analysis on top of it is decided in
-   [0023](../decisions/0023-smoothed-positions-and-team-shape.md) (accepted): positions smoothed
-   per track, and per team over a time range a heatmap, the centroid, width and depth
-   of the shape and the time in each third (`openpitch shape`; the Studio panel is
-   still to do). Per-player statistics wait for tracks linked into people.
+   [0023](../decisions/0023-smoothed-positions-and-team-shape.md) (accepted):
+   positions smoothed per track, and per team over a time range a heatmap, the
+   centroid, width and depth of the shape and the time in each third (`openpitch
+   shape`, Studio's Team shape panel). Per-player statistics wait for tracks linked
+   into people.
 5. Event suggestions (proposed). The pipeline suggests events, people decide:
    - Whistles from the audio track (a steady tone around 2 to 4 kHz): kick-off,
      half-time and full-time suggest the playing time (periods); other whistles mark

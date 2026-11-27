@@ -385,6 +385,26 @@ paths"; `camera_path` in [schema.md](schema.md)).
   before. The status bar says how many were rendered, and whether a path was made for
   another stitch.
 
+## Team shape
+Analysis > Team shape (Shift+H) opens a dock (`openpitch.studio.shape`, decided in
+[0023](../decisions/0023-smoothed-positions-and-team-shape.md); [pipeline.md](pipeline.md),
+"Team shape"). Its time ranges come from the annotations: all playing time (or the
+whole analysis when none is marked), each period when there are several, each clip,
+and the In mark to the playhead, resolved when Compute is pressed. Compute runs
+`shape_job` (core's `shape_for_analysis`) as a job on the tracked analysis on screen;
+it reads the file again in the worker, since the overlay's copy lives in Studio's
+process. Frames outside the range (plus a second either side for the smoother) are
+skipped before projecting, so a few minutes take about 20 s on a half, mostly the
+team assignment; the whole half about 80 s. The result shows:
+- a heatmap per class (each team's players, each goalkeeper), drawn by core's
+  `heat_image`, far touchline at the top like the pitch view;
+- per team: players seen on average, mean width, depth and centroid, the side it
+  defends and its time in its own, the middle and the attacking third.
+
+Until it can compute, the panel says why (no tracked analysis, no calibration, no
+team colours, a job running). A result belongs to the analysis it was computed on; it
+is cleared when another analysis is shown.
+
 ## Feedback
 - **Why an action is unavailable.** Every menu action that can be greyed out says
   why in its tooltip, after what it does (`openpitch.studio.feedback.set_available`):
@@ -419,12 +439,6 @@ else in the video's folder if it is writable, else in the home folder: exports a
 for passing on, and a read-only card or drive is never a useful default.
 
 ## Still to do
-A team shape panel ([0023](../decisions/0023-smoothed-positions-and-team-shape.md);
-[pipeline.md](pipeline.md), "Team shape"): for a time range (a period, a clip, or the
-timeline's selection), each team's heatmap on the pitch diagram, its centroid, mean
-width and depth, and its share of time in each third, from core's `shape_for_analysis`
-in a worker (reading a tracked half takes seconds); `openpitch shape` does it today.
-
 Points in meters (cones) in the calibration panel (the command line takes them), a
 pitch area made from the calibration, trails in the pitch view, audio
 playback, point events with a sport vocabulary (issue 09), multi-file recordings

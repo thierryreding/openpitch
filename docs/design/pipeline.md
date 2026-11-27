@@ -663,7 +663,7 @@ halves, twin mode, a texture feature for stripes, and an appearance model learne
 marks instead of colours.
 
 ## Smoothed positions
-Proposed in [0023](../decisions/0023-smoothed-positions-and-team-shape.md); built
+Decided in [0023](../decisions/0023-smoothed-positions-and-team-shape.md); built
 (`openpitch.core.pitch.smooth`). Raw positions ([calibration.md](calibration.md),
 "Positions") jitter with the bottom of their box. On the far side of a pitch filmed
 from a low mast, a pixel down the picture is about a metre of depth, so a player
@@ -706,9 +706,9 @@ On synthetic tracks (tests/test_smooth.py; noise drawn as the defaults assume):
 Not measured yet: positions and distances against ground truth on real footage.
 
 ## Team shape
-Proposed in [0023](../decisions/0023-smoothed-positions-and-team-shape.md); built in
-core and as a command (`openpitch.core.pitch.shape`, `openpitch shape`). Studio's panel
-is not built yet ([studio.md](studio.md), "Still to do"). It needs no player identity:
+Decided in [0023](../decisions/0023-smoothed-positions-and-team-shape.md); built in
+core, as a command (`openpitch.core.pitch.shape`, `openpitch shape`) and as Studio's
+Team shape panel ([studio.md](studio.md), "Team shape"). It needs no player identity:
 at each instant, a team's players are the smoothed segments assigned to it then.
 - Range: a period, a clip, `--from`/`--to` in seconds (pts times the time base, as the
   `time` column of `pitch positions`), or by default the marked playing time, else the

@@ -81,6 +81,7 @@ from openpitch.studio.overlay import AnalysisLoader, Overlay
 from openpitch.studio.pitchcal import PitchTools
 from openpitch.studio.recent import Recent
 from openpitch.studio.second import SecondCamera, camera_name, describe_sync
+from openpitch.studio.shape import ShapeTools
 from openpitch.studio.teams import TeamTools
 from openpitch.studio.timeline import (
     ClipMark,
@@ -929,7 +930,7 @@ def detection_unavailable() -> str | None:
     return "; ".join(f"{name}: {reason}" for name, reason in reasons.items())
 
 
-class MainWindow(PitchTools, TeamTools, QMainWindow):
+class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
     def __init__(self, hwaccel: str | None = "auto") -> None:
         super().__init__()
         self.hwaccel = hwaccel
@@ -1123,6 +1124,7 @@ class MainWindow(PitchTools, TeamTools, QMainWindow):
         self.recent = Recent()
         self._init_pitch_tools()
         self._init_team_tools()
+        self._init_shape_tools()
 
         self._make_actions()
         self._update_enabled()
@@ -1398,6 +1400,7 @@ class MainWindow(PitchTools, TeamTools, QMainWindow):
         analysis.addSeparator()
         self._make_pitch_actions(analysis, view)
         self._make_team_actions(analysis)
+        self._make_shape_actions(analysis)
         # Tooltips say why an action is unavailable, so every menu shows them.
         for menu in bar.findChildren(QMenu):
             menu.setToolTipsVisible(True)
@@ -1448,6 +1451,7 @@ class MainWindow(PitchTools, TeamTools, QMainWindow):
         )
         set_available(self.track_action, self._track_reason())
         self._update_team_actions(has_video, busy)
+        self._update_shape_actions(has_video)
         set_available(
             self.motion_action,
             first_reason((bool(self.motion_reason), self.motion_reason or ""), no_video, busy),
@@ -2335,6 +2339,7 @@ class MainWindow(PitchTools, TeamTools, QMainWindow):
             return
         self.pending_in = self.current
         self.timeline.set_pending_in(self.current)
+        self._refresh_shape_ranges()
         self._update_time_label()
 
     def mark_out(self) -> None:
@@ -2350,6 +2355,7 @@ class MainWindow(PitchTools, TeamTools, QMainWindow):
         start, end = self._pts(self.pending_in), self._out_pts()
         self.pending_in = None
         self.timeline.set_pending_in(None)
+        self._refresh_shape_ranges()
         event = self._put(Event(event_type="clip", pts_start=start, pts_end=end))
         self.selected = event.id
         self._refresh_clips()
@@ -2436,6 +2442,7 @@ class MainWindow(PitchTools, TeamTools, QMainWindow):
             return
         self.pending_in = None
         self.timeline.set_pending_in(None)
+        self._refresh_shape_ranges()
         if self.selected is not None:
             self.selected = None
             self._refresh_clips()
@@ -2628,6 +2635,7 @@ class MainWindow(PitchTools, TeamTools, QMainWindow):
         if self.selected is not None and self.selected not in {m.id for m in marks}:
             self.selected = None
         self.timeline.set_clips(marks, self.selected)
+        self._refresh_shape_ranges()
         self._update_enabled()
 
     # -- export -----------------------------------------------------------------------
