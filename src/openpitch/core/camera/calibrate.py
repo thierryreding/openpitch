@@ -37,6 +37,7 @@ from openpitch.core.camera.profile import (
     Fit,
     Intrinsics,
     SourceRef,
+    Unfitted,
 )
 from openpitch.core.fingerprint import fingerprint
 
@@ -153,12 +154,19 @@ def field_of_view(
     return FieldOfView(horizontal=angle(0, 1), vertical=angle(2, 3), diagonal=angle(4, 5))
 
 
-def fit(detections: list[Detection], spec: BoardSpec, size: tuple[int, int], model: str) -> Fit:
-    """Fit one distortion model (``DISTORTION_MODELS``) to the detections."""
+def fit(
+    detections: list[Detection],
+    spec: BoardSpec,
+    size: tuple[int, int],
+    model: str,
+    guess: Intrinsics | None = None,
+) -> Fit:
+    """Fit one distortion model (``DISTORTION_MODELS``) to the detections. ``guess``:
+    intrinsics to start the fisheye fit from too (a pinhole fit's)."""
     import cv2
 
     if model == "fisheye":
-        return _fit_fisheye(detections, spec, size)
+        return _fit_fisheye(detections, spec, size, guess)
     flags = {
         "none": cv2.CALIB_ZERO_TANGENT_DIST
         | cv2.CALIB_FIX_K1
@@ -196,9 +204,17 @@ def _points(detections: list[Detection], spec: BoardSpec) -> tuple[list, list]:
     return obj, img
 
 
-def _fit_fisheye(detections: list[Detection], spec: BoardSpec, size: tuple[int, int]) -> Fit:
+def _fit_fisheye(
+    detections: list[Detection],
+    spec: BoardSpec,
+    size: tuple[int, int],
+    guess: Intrinsics | None = None,
+) -> Fit:
     """OpenCV's fisheye model. Its solver gives up on a frame whose board it cannot
-    place (``CALIB_CHECK_COND``); such frames are dropped and the fit repeated."""
+    place (``CALIB_CHECK_COND``); such frames are dropped and the fit repeated. It
+    starts from a generic wide lens and, if given, from ``guess``: a nearly rectilinear
+    lens makes the generic start fail (its boards degenerate on the way), a true
+    fisheye the pinhole's. The better fit is kept."""
     import cv2
 
     obj, img = _points(detections, spec)
@@ -209,28 +225,48 @@ def _fit_fisheye(detections: list[Detection], spec: BoardSpec, size: tuple[int, 
     def flag(name: str) -> int:  # cv2.fisheye.CALIB_* up to OpenCV 4, cv2.CALIB_* from 5
         return getattr(cv2.fisheye, name, None) or getattr(cv2, name)
 
-    flags = flag("CALIB_RECOMPUTE_EXTRINSIC") | flag("CALIB_FIX_SKEW") | flag("CALIB_CHECK_COND")
+    base = flag("CALIB_RECOMPUTE_EXTRINSIC") | flag("CALIB_FIX_SKEW") | flag("CALIB_CHECK_COND")
     criteria = (cv2.TERM_CRITERIA_COUNT + cv2.TERM_CRITERIA_EPS, 200, 1e-9)
-    K0 = np.array([[size[0] / 2.5, 0, size[0] / 2], [0, size[0] / 2.5, size[1] / 2], [0, 0, 1]])
-    keep = list(range(len(obj)))
-    while True:
+    starts = [
+        (
+            np.array([[size[0] / 2.5, 0, size[0] / 2], [0, size[0] / 2.5, size[1] / 2], [0, 0, 1]]),
+            base,
+        )
+    ]
+    if guess is not None:
+        k = np.array([[guess.fx, 0, guess.cx], [0, guess.fy, guess.cy], [0, 0, 1]])
+        starts.append((k, base | flag("CALIB_USE_INTRINSIC_GUESS")))
+
+    def attempt(k0: np.ndarray, flags: int):
+        keep = list(range(len(obj)))
+        while True:
+            try:
+                result = cv2.fisheye.calibrate(
+                    [obj[i] for i in keep],
+                    [img[i] for i in keep],
+                    size,
+                    k0.copy(),
+                    np.zeros(4),
+                    flags=flags,
+                    criteria=criteria,
+                )
+                return keep, result
+            except cv2.error as e:
+                # "CALIB_CHECK_COND - Ill-conditioned matrix for input array N"
+                found = re.search(r"input array (\d+)", str(e))
+                if found is None or len(keep) <= 5:
+                    raise ValueError(str(e)) from e
+                del keep[int(found.group(1))]
+
+    results, errors = [], []
+    for k0, flags in starts:
         try:
-            rms, K, dist, rvecs, tvecs = cv2.fisheye.calibrate(
-                [obj[i] for i in keep],
-                [img[i] for i in keep],
-                size,
-                K0.copy(),
-                np.zeros(4),
-                flags=flags,
-                criteria=criteria,
-            )
-            break
-        except cv2.error as e:
-            # "CALIB_CHECK_COND - Ill-conditioned matrix for input array N"
-            found = re.search(r"input array (\d+)", str(e))
-            if found is None or len(keep) <= 5:
-                raise ValueError(f"the fisheye model does not fit: {e}") from e
-            del keep[int(found.group(1))]
+            results.append(attempt(k0, flags))
+        except ValueError as e:
+            errors.append(e)
+    if not results:
+        raise ValueError(f"the fisheye model does not fit: {errors[-1]}")
+    keep, (_, K, dist, rvecs, tvecs) = min(results, key=lambda r: r[1][0])
     per_frame = []
     squares = []
     for n, r, t in zip(keep, rvecs, tvecs, strict=True):
@@ -285,12 +321,15 @@ def calibrate(
         )
     chosen, covered = select(detections, size, max_frames)
     fits = []
+    unfitted = []
     for m in DISTORTION_MODELS:
+        pinhole = next((f for f in fits if f.distortion_model == "k1k2"), None)
         try:
-            fits.append(fit(chosen, spec, size, m))
-        except ValueError:
+            fits.append(fit(chosen, spec, size, m, pinhole.intrinsics if pinhole else None))
+        except ValueError as e:
             if m == model:
                 raise
+            unfitted.append(Unfitted(distortion_model=m, reason=str(e)))
     best = choose(fits) if model == "auto" else next(f for f in fits if f.distortion_model == model)
     if progress is not None:
         progress(1.0)
@@ -303,6 +342,7 @@ def calibrate(
         rms_px=best.rms_px,
         fov=best.fov,
         fits=fits,
+        unfitted=unfitted,
         frames_used=len(chosen),
         corners_used=sum(len(d.ids) for d in chosen),
         coverage=[

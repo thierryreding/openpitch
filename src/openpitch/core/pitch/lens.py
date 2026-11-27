@@ -264,9 +264,18 @@ def lens_from_profile(
     profile, width: int, height: int, note: str | None = None
 ) -> PinholeLens | FisheyeLens:
     """The lens of a camera profile (``openpitch.core.camera.CameraProfile``), scaled to
-    a picture of ``width`` x ``height``. OpenCV puts pixel centres at integers, so the
-    principal point moves by half a pixel into continuous coordinates."""
+    a picture of ``width`` x ``height`` (a proxy, a recode). OpenCV puts pixel centres at
+    integers, so the principal point moves by half a pixel into continuous coordinates.
+    Raises ``ValueError`` for a picture of another aspect ratio."""
     sx, sy = width / profile.mode.width, height / profile.mode.height
+    if abs(sx / sy - 1) > 0.01:
+        # Another aspect ratio is another crop of the sensor (16:9 cut from 4:3), not a
+        # scaled picture: scaling the profile would squash its focal length.
+        raise ValueError(
+            f"the camera profile is for {profile.mode.width}x{profile.mode.height}, the"
+            f" video is {width}x{height}: another aspect ratio needs a profile of its own"
+            " (openpitch camera calibrate on a board clip in that mode)"
+        )
     k = profile.intrinsics
     if profile.distortion_model == "fisheye":
         k1, k2, k3, k4 = (list(profile.distortion) + [0.0] * 4)[:4]

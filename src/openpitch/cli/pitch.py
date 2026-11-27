@@ -301,9 +301,12 @@ def calibrate_cmd(
     if unknown_lens and not fisheye:
         lens = lenses.unknown_lens(info.width, info.height)
     else:
-        lens = lenses.lens_for_video(
-            video, info.width, info.height, profile=profile, focal=focal, fisheye=fisheye
-        )
+        try:
+            lens = lenses.lens_for_video(
+                video, info.width, info.height, profile=profile, focal=focal, fisheye=fisheye
+            )
+        except ValueError as e:
+            raise click.ClickException(str(e)) from e
     try:
         if dry_run:
             calibration = calibrate(new, lens, dims)

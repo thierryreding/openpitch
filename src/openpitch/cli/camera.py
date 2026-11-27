@@ -190,4 +190,14 @@ def calibrate_cmd(
             f"{mark}{f.distortion_model:11} {f.rms_px:7.3f} {k.fx:8.1f} {k.fy:8.1f} {k.cx:7.1f}"
             f" {k.cy:7.1f}  {f.fov.horizontal:.1f}/{f.fov.vertical:.1f}/{f.fov.diagonal:.1f}°"
         )
+    for u in profile.unfitted:
+        click.echo(f" {u.distortion_model:11} could not be fitted: {_short(u.reason)}")
     click.echo(f"* written to {output}")
+
+
+def _short(reason: str) -> str:
+    """The gist of an error: OpenCV's messages carry the source file and line."""
+    reason = " ".join(reason.split())
+    if "error: (" in reason:
+        reason = reason.split("error: (", 1)[1].split(")", 1)[-1].strip(" :")
+    return reason if len(reason) <= 90 else reason[:87] + "..."

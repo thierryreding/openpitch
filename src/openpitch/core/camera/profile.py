@@ -59,6 +59,11 @@ class Fit(_Frozen):
     fov: FieldOfView
 
 
+class Unfitted(_Frozen):
+    distortion_model: DistortionModel
+    reason: str
+
+
 class CameraInfo(_Frozen):
     """From the recording's metadata where it has any (DJI ``CAM meta``)."""
 
@@ -96,6 +101,8 @@ class CameraProfile(_Frozen):
     fov: FieldOfView
     #: Every model that was fitted, for comparison.
     fits: list[Fit]
+    #: Models that could not be fitted, and why.
+    unfitted: list[Unfitted] = []
     frames_used: int
     corners_used: int
     #: Image cells (8 across, 6 down) with detected corners: "#" covered, "." not.

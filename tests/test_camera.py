@@ -274,3 +274,35 @@ def test_cli_calibrate_falls_back_to_the_data_dir(board_files, tmp_path, monkeyp
         assert "detecting" not in result.output
     finally:
         card.chmod(0o755)
+
+
+def test_cli_lists_models_that_could_not_be_fitted(board_files, tmp_path, monkeypatch):
+    import importlib
+
+    calibration = importlib.import_module("openpitch.core.camera.calibrate")
+    real = calibration.fit
+
+    def fit(detections, spec, size, model, guess=None):
+        if model == "fisheye":
+            raise ValueError("OpenCV(5.0.0) /x/y.cpp:1: error: (-215:Assertion failed) bad in f")
+        return real(detections, spec, size, model, guess)
+
+    monkeypatch.setattr(calibration, "fit", fit)
+    d, _, video = board_files
+    out = tmp_path / "cam.json"
+    args = ["camera", "calibrate", str(video), "-b", str(d / "board.json"), "-o", str(out)]
+    result = CliRunner().invoke(main, [*args, "--stride", "3", "--no-hwdec"])
+    assert result.exit_code == 0, result.output
+    assert " fisheye     could not be fitted: bad in f\n" in result.output
+    assert [u.distortion_model for u in load_profile(out).unfitted] == ["fisheye"]
+
+
+def test_profile_of_another_aspect_ratio_is_refused(board_files):
+    from openpitch.core.camera import calibrate
+    from openpitch.core.pitch.lens import lens_from_profile
+
+    _, spec, video = board_files
+    profile = calibrate(video, spec, stride=3, hwaccel=None)
+    assert lens_from_profile(profile, 480, 360).fx == pytest.approx(profile.intrinsics.fx / 2)
+    with pytest.raises(ValueError, match="another aspect ratio"):
+        lens_from_profile(profile, 960, 540)  # 16:9 from a 4:3 profile
