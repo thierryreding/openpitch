@@ -662,6 +662,16 @@ Still open: goalkeepers suggested from their positions, kits that change between
 halves, twin mode, a texture feature for stripes, and an appearance model learned from
 marks instead of colours.
 
+Idea, not built: **spot marks.** A mark holds only for the track it is on, so a person
+who stands at one place for long (a spectator at the touchline, substitutes, coaches)
+needs a new mark every time their track is lost, and in between may be sorted into a
+team by their colours. A spot mark would be a place on the pitch (meters, from the
+calibration) with a class, usually "someone else": every track that stays within a
+few meters of it for most of its time gets that class, whichever track it is. Moving
+players pass through the spot without staying, so they keep theirs. It needs a
+decision record, since it adds a kind of mark to 0020's; open are how near and how
+long count as staying, and whether a mark on a person wins over a spot mark.
+
 ## Smoothed positions
 Decided in [0023](../decisions/0023-smoothed-positions-and-team-shape.md); built
 (`openpitch.core.pitch.smooth`). Raw positions ([calibration.md](calibration.md),
