@@ -1,6 +1,6 @@
 # 0022: Camera profiles are shared without what identifies a camera, and found by mode
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-11-27
 
 ## Context
