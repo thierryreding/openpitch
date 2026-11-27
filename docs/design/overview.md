@@ -89,13 +89,18 @@ Phase 1 was accepted on 2026-11-08. Phases 2-6 are still proposed.
    camera on a mast (`openpitch motion`), so that the pitch area holds in every frame
    and calibration will too (pipeline.md, "Camera sway"). Done ahead of it: camera calibration (lens and
    field of view, `openpitch camera`, a full-screen board in Studio; see
-   [camera.md](camera.md)), which pitch calibration builds on.
+   [camera.md](camera.md)), which pitch calibration builds on; fisheye lenses for wide
+   FOV settings, fitted from the landmarks or from a camera profile, and shared
+   profiles found by camera and mode
+   ([0022](../decisions/0022-shared-camera-profiles.md)). Pitch sizes come from a
+   per-user library, measured on a map
+   ([0021](../decisions/0021-pitch-library-and-measuring-on-a-map.md)).
 4. Falcon PTZ homography propagation, team assignment (click-to-seed), twin-mode views,
-   auto-calibration. Team assignment is proposed in
-   [0020](../decisions/0020-team-assignment-from-shirt-colours.md) and built as a
-   prototype: shirt colours of sampled keyframes, clustered per track, seeded and
-   corrected by marks (`openpitch teams`; [pipeline.md](pipeline.md), "Team
-   assignment").
+   auto-calibration. Team assignment is built under
+   [0020](../decisions/0020-team-assignment-from-shirt-colours.md) (accepted): shirt
+   colours of sampled keyframes, clustered per track, seeded and corrected by marks, at
+   most one referee and one goalkeeper per team at once (`openpitch teams`;
+   [pipeline.md](pipeline.md), "Team assignment").
 5. Event suggestions (proposed). The pipeline suggests events, people decide:
    - Whistles from the audio track (a steady tone around 2 to 4 kHz): kick-off,
      half-time and full-time suggest the playing time (periods); other whistles mark
