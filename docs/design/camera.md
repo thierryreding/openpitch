@@ -64,10 +64,27 @@ A JSON file (`CameraProfile`, `kind: "camera_profile"`, `version: 1`):
 - `board`, `source` (fingerprint and file name of the calibration video), `created_at`,
   `tool`.
 
-Where profiles live and how a recording finds its profile: proposed in
-[0022](../decisions/0022-shared-camera-profiles.md). Profiles are shared without the
-camera's serial and the clip, shipped with OpenPitch, and found by camera model and
-mode.
+`source` and `created_at` are missing from a shared profile, and `camera.serial` is
+null; `shared` is true and `note` says what a reader should know, for example that
+stabilization was on.
+
+## Sharing and finding profiles
+[0022](../decisions/0022-shared-camera-profiles.md); `openpitch.core.camera.share`.
+- `openpitch camera share` writes a copy without the serial, the clip and the date. It
+  is named `<model>-<width>x<height>-<fov>[-stab].camera.json` and warns where it falls
+  short of the bar for shipping: RMS at most 1 px, at least 36 of 48 coverage cells, and
+  a note when stabilization was on.
+- Shipped profiles are package data in `openpitch/core/camera/profiles/`.
+  tests/test_camera_share.py checks each one against the bar and its name.
+- `find_profile(video, width, height)` reads the recording's DJI metadata (model, FOV
+  setting, stabilization). It takes the first profile of the same model and mode and
+  the same aspect ratio: the user's own in `cameras/` of the data directory, newest
+  file first, then the shipped ones. Pitch calibration (`lens_for_video`) uses it after
+  a panorama's layout. Stitching (`stitch.geometry.lens_for`) uses it when it is
+  rectilinear (`none`), and refuses a distorted one. Without a profile, the built-in
+  Standard lens (1515 px) and, for pitch calibration, a fitted lens remain.
+- No profile is shipped yet: the board clips have to be recorded again
+  ([guide/camera.md](../guide/camera.md), "Profiles to record again").
 
 ## Results
 DJI Osmo Action 6, 4:3 4K at 59.94 fps, Standard (Dewarp) FOV, ChArUco board on a laptop

@@ -68,6 +68,7 @@ class CameraInfo(_Frozen):
     """From the recording's metadata where it has any (DJI ``CAM meta``)."""
 
     model: str | None = None
+    #: The unit's serial number: never in a shared profile.
     serial: str | None = None
     firmware: str | None = None
 
@@ -108,9 +109,18 @@ class CameraProfile(_Frozen):
     #: Image cells (8 across, 6 down) with detected corners: "#" covered, "." not.
     coverage: list[str]
     board: BoardSpec
-    source: SourceRef
-    created_at: str
+    #: The board clip; None in a shared profile (docs/decisions/0022).
+    source: SourceRef | None = None
+    created_at: str | None = None
     tool: str
+    #: Shared: written by ``openpitch camera share``, without what identifies the
+    #: camera (serial, the clip, when it was made).
+    shared: bool = False
+    #: Free text, e.g. that a profile with stabilization on only holds approximately.
+    note: str | None = None
+
+    def coverage_cells(self) -> int:
+        return sum(row.count("#") for row in self.coverage)
 
 
 def profile_path(video: str | os.PathLike[str]) -> tuple[Path, str | None]:

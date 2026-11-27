@@ -330,9 +330,11 @@ def lens_for_video(
     fisheye: bool | None = None,
 ) -> PinholeLens | FisheyeLens | CylinderLens:
     """The lens model of a video: a ``profile`` file or a ``focal`` length if given, else
-    the panorama layout of a panorama, else a camera OpenPitch knows (a DJI Osmo Action 6
-    in Standard FOV, stabilization off), else an unknown lens, fitted with the pose: a
-    fisheye for a DJI camera's wide FOV settings (or ``fisheye=True``), else a pinhole."""
+    the panorama layout of a panorama, else the camera profile of its camera and mode
+    (the user's own or a shipped one, docs/decisions/0022), else a camera OpenPitch
+    knows (a DJI Osmo Action 6 in Standard FOV, stabilization off), else an unknown lens,
+    fitted with the pose: a fisheye for a DJI camera's wide FOV settings (or
+    ``fisheye=True``), else a pinhole."""
     from pathlib import Path
 
     if profile is not None:
@@ -351,6 +353,12 @@ def lens_for_video(
     layout = find_layout(video)
     if layout is not None:
         return lens_from_layout(layout, width, height)
+    from openpitch.core.camera.share import find_profile
+
+    found = find_profile(video, width, height)
+    if found is not None:
+        path, camera_profile = found
+        return lens_from_profile(camera_profile, width, height, path.name)
     from openpitch.core.stitch.geometry import LensError, lens_for
 
     try:

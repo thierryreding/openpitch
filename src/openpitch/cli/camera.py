@@ -195,6 +195,43 @@ def calibrate_cmd(
     click.echo(f"* written to {output}")
 
 
+@camera_cmd.command("share")
+@click.argument("profile", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option(
+    "-o",
+    "--output",
+    type=click.Path(path_type=Path),
+    help="File or folder to write to (default: the current folder, named by camera and mode).",
+)
+@click.option("--note", help="A note kept with the profile (default for stabilization on: that"
+              " it holds only approximately).")  # fmt: skip
+@click.option("-f", "--force", is_flag=True, help="Overwrite an existing file.")
+def share_cmd(profile: Path, output: Path | None, note: str | None, force: bool) -> None:
+    """Write a copy of PROFILE that can be shared: without the camera's serial number,
+    the board clip (its file name holds the recording's date and time) and when it was
+    made. Warns where it falls short of what a profile shipped with OpenPitch must meet.
+
+    To contribute it, add the file to src/openpitch/core/camera/profiles/
+    (docs/decisions/0022).
+    """
+    from openpitch.core.camera.profile import load_profile, save_profile
+    from openpitch.core.camera.share import share, shared_name
+
+    try:
+        shared, warnings = share(load_profile(profile), note)
+    except ValueError as e:
+        raise click.ClickException(f"{profile}: not a camera profile ({_short(str(e))})") from e
+    target = output if output is not None else Path(".")
+    if target.is_dir():
+        target = target / shared_name(shared)
+    if target.exists() and not force:
+        raise click.ClickException(f"{target} exists (use --force to overwrite)")
+    save_profile(shared, target)
+    click.echo(f"written to {target}")
+    for warning in warnings:
+        click.echo(f"warning: {warning}", err=True)
+
+
 def _short(reason: str) -> str:
     """The gist of an error: OpenCV's messages carry the source file and line."""
     reason = " ".join(reason.split())

@@ -90,12 +90,36 @@ def lens_for(
     """The lens of a recording, and a warning (or None).
 
     ``focal`` (px at this recording's size) overrides the profile. Without it, the
-    recording must be a DJI Osmo Action 6 file in Standard (Dewarp) FOV with
-    stabilization off, the one mode with a profile; anything else raises ``LensError``
+    recording's camera profile is used (``openpitch.core.camera.share.find_profile``:
+    the user's own or a shipped one, docs/decisions/0022) if it is rectilinear. Without a
+    profile, the recording must be a DJI Osmo Action 6 file in Standard (Dewarp) FOV
+    with stabilization off, whose lens is built in; anything else raises ``LensError``
     (other FOV settings are not rectilinear, stabilization changes the crop over time).
     """
     from openpitch.core.video.dji import read_header
 
+    if focal is None:
+        from openpitch.core.camera.share import find_profile
+
+        found = find_profile(path, width, height)
+        if found is not None:
+            profile_file, profile = found
+            if profile.distortion_model != "none":
+                raise LensError(
+                    f"{Path(path).name}: its camera profile ({profile_file.name}) has lens"
+                    f" distortion ({profile.distortion_model}); stitching needs a rectilinear"
+                    " mode (DJI: Standard (Dewarp))"
+                )
+            k = profile.intrinsics
+            sx, sy = width / profile.mode.width, height / profile.mode.height
+            # OpenCV puts pixel centres at integers: half a pixel into continuous ones.
+            return Lens(
+                width=width,
+                height=height,
+                focal=(k.fx * sx + k.fy * sy) / 2,
+                cx=(k.cx + 0.5) * sx,
+                cy=(k.cy + 0.5) * sy,
+            ), None
     try:
         header = read_header(path)
     except Exception:  # unreadable metadata is no metadata
