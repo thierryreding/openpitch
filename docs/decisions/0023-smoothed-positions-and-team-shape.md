@@ -1,6 +1,6 @@
 # 0023: Positions are smoothed per track on load, and the first analysis is the team shape
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-11-27
 
 ## Context

@@ -44,4 +44,4 @@ Template:
 | [0020](0020-team-assignment-from-shirt-colours.md) | Teams come from shirt colours, seeded and corrected by marks in the annotations | accepted |
 | [0021](0021-pitch-library-and-measuring-on-a-map.md) | Pitch sizes are measured on a map and kept in a per-user library | accepted |
 | [0022](0022-shared-camera-profiles.md) | Camera profiles are shared without what identifies a camera, and found by mode | accepted |
-| [0023](0023-smoothed-positions-and-team-shape.md) | Positions are smoothed per track on load, and the first analysis is the team shape | proposed |
+| [0023](0023-smoothed-positions-and-team-shape.md) | Positions are smoothed per track on load, and the first analysis is the team shape | accepted |
