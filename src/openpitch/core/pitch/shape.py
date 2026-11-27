@@ -52,6 +52,9 @@ class ShapeSpec:
     #: From this many players on, width and depth leave out the outermost one at each
     #: side (one wrongly assigned person cannot set them).
     trim_from: int = 8
+    #: A hull smaller than this (m^2) counts as bunched up (the share of time is in the
+    #: summary). 300 m^2 is a circle about 20 m across.
+    small_hull: float = 300.0
 
 
 @dataclass
@@ -81,19 +84,30 @@ class TeamSeries:
     centroid: np.ndarray  # (M, 2)
     width: np.ndarray  # across, y
     depth: np.ndarray  # along, x
+    #: Area of the convex hull of the players (m^2), and their mean distance from their
+    #: centroid (m), without the one furthest from it from ``trim_from`` players on.
+    hull: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    spread: np.ndarray = field(default_factory=lambda: np.zeros(0))
 
-    def summary(self) -> dict[str, float]:
+    def summary(self, small_hull: float = 300.0) -> dict[str, float]:
+        """Means over the instants with a shape; ``small``: the share of them with a
+        hull under ``small_hull`` m^2."""
         ok = ~np.isnan(self.width)
         if not ok.any():
             nan = float("nan")
             return {"instants": 0, "centroid_x": nan, "centroid_y": nan, "width": nan,
-                    "depth": nan}  # fmt: skip
+                    "depth": nan, "hull": nan, "spread": nan, "small": nan}  # fmt: skip
+        hull = self.hull[ok] if len(self.hull) else np.full(int(ok.sum()), np.nan)
+        spread = self.spread[ok] if len(self.spread) else np.full(int(ok.sum()), np.nan)
         return {
             "instants": int(ok.sum()),
             "centroid_x": float(self.centroid[ok, 0].mean()),
             "centroid_y": float(self.centroid[ok, 1].mean()),
             "width": float(self.width[ok].mean()),
             "depth": float(self.depth[ok].mean()),
+            "hull": float(np.nanmean(hull)) if np.isfinite(hull).any() else float("nan"),
+            "spread": float(np.nanmean(spread)) if np.isfinite(spread).any() else float("nan"),
+            "small": float(np.mean(hull < small_hull)) if np.isfinite(hull).any() else float("nan"),
         }
 
 
@@ -165,6 +179,60 @@ def _extent(idx: np.ndarray, v: np.ndarray, m: int, spec: ShapeSpec) -> np.ndarr
     return out
 
 
+def hull_area(points: np.ndarray) -> float:
+    """Area of the convex hull of ``points`` ``(N, 2)`` (Andrew's monotone chain); 0 for
+    fewer than 3 points or points on a line."""
+    pts = np.unique(np.asarray(points, np.float64), axis=0)
+    if len(pts) < 3:
+        return 0.0
+
+    def cross(o, a, b) -> float:
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower: list = []
+    upper: list = []
+    for p in pts:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    for p in pts[::-1]:
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    hull = np.array(lower[:-1] + upper[:-1])
+    x, y = hull[:, 0], hull[:, 1]
+    return float(abs(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))) / 2)
+
+
+def _hull_and_spread(
+    idx: np.ndarray, pos: np.ndarray, m: int, spec: ShapeSpec
+) -> tuple[np.ndarray, np.ndarray]:
+    """Per instant, the hull area and the mean distance from the centroid of its
+    samples, without the one furthest from the centroid from ``spec.trim_from`` samples
+    on; NaN under ``spec.min_players``."""
+    hull = np.full(m, np.nan)
+    spread = np.full(m, np.nan)
+    if len(idx) == 0:
+        return hull, spread
+    order = np.argsort(idx, kind="stable")
+    i, p = idx[order], pos[order]
+    starts = np.flatnonzero(np.r_[True, i[1:] != i[:-1]])
+    ends = np.r_[starts[1:], len(i)]
+    for a, b in zip(starts, ends, strict=True):
+        if b - a < spec.min_players:
+            continue
+        group = p[a:b]
+        d = np.linalg.norm(group - group.mean(axis=0), axis=1)
+        if len(group) >= spec.trim_from:
+            keep = np.ones(len(group), bool)
+            keep[int(np.argmax(d))] = False
+            group = group[keep]
+            d = np.linalg.norm(group - group.mean(axis=0), axis=1)
+        hull[i[a]] = hull_area(group)
+        spread[i[a]] = float(d.mean())
+    return hull, spread
+
+
 def team_shape(
     tracks: list[SmoothTrack],
     dims: PitchDims,
@@ -205,12 +273,15 @@ def team_shape(
                     for axis in (0, 1):
                         centroid[:, axis] = np.bincount(idx, pos[:, axis], m) / count
             centroid[count < spec.min_players] = np.nan
+            hull, spread = _hull_and_spread(idx, pos, m, spec)
             series[team] = TeamSeries(
                 team,
                 count,
                 centroid,
                 _extent(idx, pos[:, 1], m, spec),
                 _extent(idx, pos[:, 0], m, spec),
+                hull,
+                spread,
             )
     defends: dict[int, str | None] = {}
     for team in (0, 1):
@@ -399,6 +470,9 @@ SUMMARY_FIELDS = [
     "centroid_y",
     "width",
     "depth",
+    "hull",
+    "spread",
+    "small_hull",
     "left",
     "middle",
     "right",
@@ -418,7 +492,7 @@ def write_summary(result: ShapeResult, out: io.TextIOBase) -> None:
     writer = csv.writer(out, lineterminator="\n")
     writer.writerow(SUMMARY_FIELDS)
     for key, c in result.classes.items():
-        s = result.series[c.team].summary() if c.role == "player" else None
+        s = result.series[c.team].summary(result.spec.small_hull) if c.role == "player" else None
         defends = result.defends.get(c.team)
         own = far = None
         if defends is not None and c.instants:
@@ -437,6 +511,9 @@ def write_summary(result: ShapeResult, out: io.TextIOBase) -> None:
                 "" if s is None else _f(s["centroid_y"]),
                 "" if s is None else _f(s["width"]),
                 "" if s is None else _f(s["depth"]),
+                "" if s is None else _f(s["hull"], 1),
+                "" if s is None else _f(s["spread"]),
+                "" if s is None else _f(s["small"], 3),
                 *(_f(v, 3) if c.instants else "" for v in c.thirds),
                 defends or "",
                 "" if own is None else _f(own, 3),
@@ -446,9 +523,13 @@ def write_summary(result: ShapeResult, out: io.TextIOBase) -> None:
 
 
 def write_series(result: ShapeResult, out: io.TextIOBase) -> int:
-    """Per instant and team: players, centroid, width, depth (empty: no shape)."""
+    """Per instant and team: players, centroid, width, depth, hull area and spread
+    (empty: no shape)."""
     writer = csv.writer(out, lineterminator="\n")
-    writer.writerow(["time", "team", "players", "centroid_x", "centroid_y", "width", "depth"])
+    writer.writerow(
+        ["time", "team", "players", "centroid_x", "centroid_y", "width", "depth", "hull",
+         "spread"]
+    )  # fmt: skip
     n = 0
     for i, t in enumerate(result.times):
         for team, s in result.series.items():
@@ -461,6 +542,8 @@ def write_series(result: ShapeResult, out: io.TextIOBase) -> int:
                     _f(s.centroid[i, 1]),
                     _f(s.width[i]),
                     _f(s.depth[i]),
+                    _f(s.hull[i], 1),
+                    _f(s.spread[i]),
                 ]
             )
             n += 1

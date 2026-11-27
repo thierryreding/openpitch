@@ -110,7 +110,7 @@ def shape_cmd(
     seconds = len(result.times) * step
     click.echo(f"{what}: {seconds:.0f} s")
     for team, series in result.series.items():
-        s = series.summary()
+        s = series.summary(result.spec.small_hull)
         players = result.classes[str(team)]
         line = f"  team {team}: "
         if s["instants"] == 0:
@@ -123,7 +123,9 @@ def shape_cmd(
         defends = result.defends.get(team)
         click.echo(
             line + f"centroid {s['centroid_x']:+.1f}, {s['centroid_y']:+.1f} m,"
-            f" width {s['width']:.1f} m, depth {s['depth']:.1f} m; thirds {thirds}"
+            f" width {s['width']:.1f} m, depth {s['depth']:.1f} m,"
+            f" hull {s['hull']:.0f} m^2 (under {result.spec.small_hull:.0f} m^2"
+            f" {s['small']:.0%} of the time), spread {s['spread']:.1f} m; thirds {thirds}"
             + (f"; defends {defends}" if defends else "")
         )
     for path in written:

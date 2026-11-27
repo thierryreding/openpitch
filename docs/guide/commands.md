@@ -183,13 +183,16 @@ range is the playing time marked in Studio, or the whole analysis if none is mar
 
 Positions are smoothed per track first, so the jitter of distant boxes does not count.
 For each team, the output shows the centroid of its players, the mean width and depth
-of their shape, and the share of time in the left, middle and right thirds (as seen
+of their shape, the mean area of its convex hull (the area inside the outermost
+players) and how often it was under 300 m² (bunched up), the spread (the players' mean
+distance from their centre), and the share of time in the left, middle and right thirds (as seen
 from the camera). Goalkeepers are not part of the shape. When a team's goalkeeper is
 known, the side it defends is shown too. Files, next to the analysis unless `-o PREFIX`
 says otherwise:
 - `PREFIX.summary.csv`: one row per class (`0`, `1`: the teams' players, `0g`, `1g`:
   their goalkeepers), with the defensive and attacking thirds when the side is known;
-- `PREFIX.series.csv`: the shape every `--step` seconds (0.2 by default);
+- `PREFIX.series.csv`: the shape every `--step` seconds (0.2 by default), with the hull
+  area and the spread;
 - `PREFIX.heat.csv`: seconds spent per cell of `--cell` meters (1 by default);
 - `PREFIX.0.png` and so on: the heatmaps over the pitch, unless `--no-png`.
 

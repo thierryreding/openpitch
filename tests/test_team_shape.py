@@ -258,3 +258,23 @@ def test_shape_command_needs_a_calibration(video, teams):
     analysis, _ = _analysis(video, seconds=1.0)
     result = CliRunner().invoke(main, ["shape", str(analysis), "--no-png"])
     assert result.exit_code != 0 and "no pitch calibration" in result.output
+
+
+def test_hull_area_and_spread():
+    from openpitch.core.pitch.shape import hull_area
+
+    square = np.array([[0, 0], [10, 0], [10, 10], [0, 10], [5, 5]], float)
+    assert hull_area(square) == pytest.approx(100.0)
+    assert hull_area(square[:2]) == 0.0
+    assert hull_area(np.array([[0, 0], [1, 1], [2, 2.0]])) == 0.0  # on a line
+
+    # Team 0: 8 players on a 20 x 20 m square's corners and edge midpoints, and one
+    # far off (left out as the furthest); team 1 bunched in a 4 x 4 m square.
+    corners = [(-20, -10), (0, -10), (0, 10), (-20, 10), (-10, -10), (0, 0), (-10, 10), (-20, 0)]
+    tracks = _team(0, [c[0] for c in corners] + [30.0], [c[1] for c in corners] + [30.0])
+    tracks += _team(1, [10, 14, 14, 10.0], [0, 0, 4, 4.0])
+    result = team_shape(tracks, FULL, [(0.0, 10.0)], ShapeSpec(step=1.0))
+    s0, s1 = result.series[0].summary(), result.series[1].summary()
+    assert s0["hull"] == pytest.approx(400.0) and s0["small"] == 0.0
+    assert s1["hull"] == pytest.approx(16.0) and s1["small"] == 1.0
+    assert s1["spread"] == pytest.approx(np.hypot(2, 2))

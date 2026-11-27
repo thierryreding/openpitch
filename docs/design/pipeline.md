@@ -739,6 +739,14 @@ at each instant, a team's players are the smoothed segments assigned to it then.
   the outermost player at each side, so one wrongly assigned person does not set them;
   they read a little smaller than the full extent. The summary is the mean over the
   instants with a shape.
+- Per team and instant, also how bunched up it is: the area of the convex hull of its
+  players (m², Andrew's monotone chain) and their spread, the mean distance from their
+  centroid. From 8 players on, both leave out the one player furthest from the
+  centroid, for the same reason. The summary adds the mean of each and the share of
+  instants with a hull under 300 m² (`ShapeSpec.small_hull`, a circle about 20 m
+  across): young players crowding the ball. Players hidden in a crowd are missed by
+  the detector more often, so a hull reads small rather than large when they bunch up:
+  take it as a lower bound there.
 - The side a team defends is the side of its goalkeeper's mean position, when the
   goalkeeper is known in the range; then the summary names the defensive and attacking
   thirds too.
