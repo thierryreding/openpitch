@@ -64,9 +64,10 @@ A JSON file (`CameraProfile`, `kind: "camera_profile"`, `version: 1`):
 - `board`, `source` (fingerprint and file name of the calibration video), `created_at`,
   `tool`.
 
-Still open: where profiles live and how a recording finds its profile (by camera model,
-serial and mode from the metadata). That makes the format a lasting promise, so it gets
-a decision record once something reads profiles.
+Where profiles live and how a recording finds its profile: proposed in
+[0022](../decisions/0022-shared-camera-profiles.md). Profiles are shared without the
+camera's serial and the clip, shipped with OpenPitch, and found by camera model and
+mode.
 
 ## Results
 DJI Osmo Action 6, 4:3 4K at 59.94 fps, Standard (Dewarp) FOV, ChArUco board on a laptop
