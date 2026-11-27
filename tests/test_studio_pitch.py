@@ -49,6 +49,21 @@ def window(app, videos, tmp_path, monkeypatch):
     w.close()
 
 
+def _mouse_at(view, kind, x, y):
+    """A left-button mouse event at source pixel (x, y)."""
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QMouseEvent
+
+    pos = view.to_widget(x, y)
+    kinds = {"press": QEvent.Type.MouseButtonPress, "move": QEvent.Type.MouseMove,
+             "release": QEvent.Type.MouseButtonRelease}  # fmt: skip
+    held = Qt.MouseButton.NoButton if kind == "release" else Qt.MouseButton.LeftButton
+    event = QMouseEvent(kinds[kind], pos, pos, Qt.MouseButton.LeftButton, held,
+                        Qt.KeyboardModifier.NoModifier)  # fmt: skip
+    {"press": view.mousePressEvent, "move": view.mouseMoveEvent,
+     "release": view.mouseReleaseEvent}[kind](event)  # fmt: skip
+
+
 def _click_source(app, window, x, y):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
@@ -89,6 +104,24 @@ def test_calibrate_by_clicking_landmarks(app, window):
     window.view.grab()  # paints the lines and the points
     saved = Annotations.load(window.annotations.path).view()
     assert saved.calibration == calibration and saved.pitch == DIMS
+
+    # A point dragged moves (refitted as it goes), and is saved where it ends.
+    view = window.view
+    x, y, _, _ = view.calib_marks[0]
+    _mouse_at(view, "move", x, y)
+    assert view.calib_point_at(view.to_widget(x, y)) == 0
+    _mouse_at(view, "press", x, y)
+    _mouse_at(view, "move", x + 15, y + 10)
+    window.view.grab()
+    _mouse_at(view, "release", x + 15, y + 10)
+    moved = window.calibration.points[0]
+    assert moved.name == NAMES[0]
+    assert abs(moved.image[0] - (x + 15)) < 1.5 and abs(moved.image[1] - (y + 10)) < 1.5
+    assert Annotations.load(window.annotations.path).view().calibration.points[0] == moved
+    assert window.calibration.fit.rms_px > 1  # off its landmark now
+    _mouse_at(view, "press", x + 15, y + 10)
+    _mouse_at(view, "release", x, y)  # and back
+    assert window.calibration.fit.rms_px < 0.5
 
     # A point clicked again replaces the old one; deleting removes it.
     panel.select("centre")

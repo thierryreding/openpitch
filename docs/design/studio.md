@@ -196,7 +196,8 @@ moved frame is stored in the reference picture, and Track players passes the mot
 file.
 
 Analysis > Edit pitch area changes a drawn area without redrawing it: drag a point (the
-cursor changes over one; dragged off the picture on screen, it stays on its edge), double-click an edge to insert a point there, right-click a
+cursor changes over one; dragged off the picture on screen, it stays on its edge, and
+zoomed in, the view auto-pans while it is held past the edge), double-click an edge to insert a point there, right-click a
 point (or press Delete over it) to delete it, keeping at least three; Esc ends. Every
 change is saved as a new view record, like drawing. Points are shown where they are in
 the frame on screen and stored in the reference picture through the camera motion, so
@@ -406,3 +407,15 @@ Points in meters (cones) in the calibration panel (the command line takes them),
 pitch area made from the calibration, trails or heat maps in the pitch view, audio
 playback, point events with a sport vocabulary (issue 09), multi-file recordings
 as one timeline (video.md).
+
+## Dragging points
+`openpitch.studio.drag.PointDrag` is shared by every draggable point of the video view:
+the pitch area's points and the calibration landmarks.
+- A dragged point stays on the part of the picture on screen.
+- Zoomed in, the view pans towards the pointer while it is held past the edge. Nothing
+  happens within a dead zone of 10 px. Beyond it, the speed grows by 0.25 px per tick
+  (16 ms) for each pixel further past, up to 30 px per tick.
+- Panning stops at the picture's border, which the zoom clamps, and the point stops
+  there too.
+- A dragged landmark refits the camera at most every 0.1 s while it moves, shown and
+  not saved, and is saved where it ends.

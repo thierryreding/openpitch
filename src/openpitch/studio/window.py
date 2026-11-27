@@ -72,6 +72,7 @@ from openpitch.core.track.run import UNTRACKED, track_analysis
 from openpitch.core.video import FrameIndex, plan_clip, snap_frames
 from openpitch.core.video.clip import ClipRequest, export_clips, unique_outputs
 from openpitch.core.video.proxy import camera_original, make_proxy
+from openpitch.studio.drag import PointDrag
 from openpitch.studio.frames import FrameServer, OpenedVideo, Shown
 from openpitch.studio.labeling import BallLabeler
 from openpitch.studio.overlay import AnalysisLoader, Overlay
@@ -143,6 +144,9 @@ class VideoView(QWidget):
     areaEdited = Signal(object)
     #: (x, y) in source pixels of the frame on screen: a click while calibrating.
     calibClicked = Signal(float, float)
+    #: A calibration point dragged: its index in ``calib_marks``, (x, y) in source pixels
+    #: of the frame on screen, and whether the drag ended (else it is still moving).
+    calibDragged = Signal(int, float, float, bool)
     #: Virtual camera: the picture dragged by (dx, dy) of its own pixels, and zoomed in
     #: by wheel notches (negative: out).
     viewDragged = Signal(float, float)
@@ -178,8 +182,10 @@ class VideoView(QWidget):
         #: Editing the pitch area's points; the point dragged and the one under the
         #: pointer (indices), and the dragged point's position (widget).
         self.editing_area = False
-        self._drag: int | None = None
-        self._drag_pos: QPointF | None = None
+        #: The point being dragged (``openpitch.studio.drag``): ``("area", index)`` or
+        #: ``("calib", index)``; it keeps the point on the picture and auto-pans.
+        self.drag = PointDrag(self.clamp_to_picture, self.pan_by, self._drag_view, self)
+        self.drag.moved.connect(self._drag_moved)
         self.hover_point: int | None = None
         #: While labeling the ball: the label of the frame on screen and a caption.
         self.labeling = False
@@ -267,6 +273,37 @@ class VideoView(QWidget):
             (pos.x() - t.left()) * size[0] / t.width(),
             (pos.y() - t.top()) * size[1] / t.height(),
         )
+
+    def _drag_view(self) -> QRectF | None:
+        """Where dragging past the edge pans: the picture on screen, when zoomed in."""
+        if not (self.zooms and self.zoom.zoomed) or self._target is None:
+            return None
+        if self._visible is None:
+            return None
+        return self._visible.intersected(self._target)
+
+    def _dragged(self, kind: str) -> int | None:
+        key = self.drag.key
+        return key[1] if isinstance(key, tuple) and key[0] == kind else None
+
+    def _drag_moved(self) -> None:
+        i = self._dragged("calib")
+        if i is not None and self.drag.pos is not None:
+            point = self.to_source(self.drag.pos)
+            if point is not None:
+                self.calibDragged.emit(i, point[0], point[1], False)
+        self.update()
+
+    def calib_point_at(self, pos: QPointF) -> int | None:
+        """The index of the calibration point under ``pos``, if any."""
+        if self._target is None or self.source_size is None:
+            return None
+        best = None
+        for i, (x, y, _, _) in enumerate(self.calib_marks):
+            d = (self.to_widget(x, y) - pos).manhattanLength()
+            if d <= self.GRAB_DISTANCE and (best is None or d < best[0]):
+                best = (d, i)
+        return None if best is None else best[1]
 
     def clamp_to_picture(self, pos: QPointF) -> QPointF:
         """``pos`` moved onto the part of the picture on screen, if it is off it: a
@@ -501,14 +538,17 @@ class VideoView(QWidget):
             self._pan_from = None
             self.unsetCursor()
             return
-        if self.editing_area and self._drag is not None:
-            i, pos = self._drag, self.clamp_to_picture(event.position())
-            self._drag, self._drag_pos = None, None
+        if self.drag.active and event.button() == Qt.MouseButton.LeftButton:
+            done = self.drag.finish(event.position())
+            assert done is not None
+            (kind, i), pos = done
             point = self.to_source(pos)
-            if point is not None:
+            if point is not None and kind == "area" and self.editing_area:
                 points = self.frame_area()
                 points[i] = point
                 self.areaEdited.emit(points)
+            elif point is not None and kind == "calib" and self.calibrating:
+                self.calibDragged.emit(i, point[0], point[1], True)
             self.update()
             return
         super().mouseReleaseEvent(event)
@@ -531,7 +571,7 @@ class VideoView(QWidget):
         if self.editing_area:
             i = self.point_at(event.position())
             if event.button() == Qt.MouseButton.LeftButton and i is not None:
-                self._drag, self._drag_pos = i, event.position()
+                self.drag.start(("area", i), event.position())
             elif event.button() == Qt.MouseButton.RightButton and i is not None:
                 self.hover_point = i
                 self.delete_hovered_point()
@@ -541,6 +581,11 @@ class VideoView(QWidget):
             if point is not None:
                 self.teamClicked.emit(*point)
             return
+        if self.calibrating and event.button() == Qt.MouseButton.LeftButton:
+            i = self.calib_point_at(event.position())
+            if i is not None:
+                self.drag.start(("calib", i), event.position())
+                return
         if (self.labeling or self.calibrating) and event.button() == Qt.MouseButton.LeftButton:
             if self.zooms and self.zoom.zoomed:
                 self._label_press = event.position()  # a click labels, a drag pans
@@ -582,6 +627,9 @@ class VideoView(QWidget):
             self._label_press = None
             if self.labeling or self.calibrating:
                 self._begin_zoom_pan(Qt.MouseButton.LeftButton, start)
+        if self.drag.active:
+            self.drag.move(event.position())
+            return
         if self._zoom_pan is not None:
             button, last = self._zoom_pan
             pos = event.position()
@@ -591,18 +639,20 @@ class VideoView(QWidget):
         if self.area_draft is not None:
             self._hover = event.position()
             self.update()
+        if self.calibrating and self._label_press is None and self._zoom_pan is None:
+            if self.calib_point_at(event.position()) is not None:
+                self.setCursor(Qt.CursorShape.SizeAllCursor)
+            else:
+                self.setCursor(Qt.CursorShape.CrossCursor)
         if self.editing_area:
             pos = event.position()
-            if self._drag is not None:
-                self._drag_pos = self.clamp_to_picture(pos)
+            self.hover_point = self.point_at(pos)
+            if self.hover_point is not None:
+                self.setCursor(Qt.CursorShape.SizeAllCursor)
+            elif self.edge_at(pos) is not None:
+                self.setCursor(Qt.CursorShape.CrossCursor)
             else:
-                self.hover_point = self.point_at(pos)
-                if self.hover_point is not None:
-                    self.setCursor(Qt.CursorShape.SizeAllCursor)
-                elif self.edge_at(pos) is not None:
-                    self.setCursor(Qt.CursorShape.CrossCursor)
-                else:
-                    self.unsetCursor()
+                self.unsetCursor()
             self.update()
         super().mouseMoveEvent(event)
 
@@ -707,8 +757,11 @@ class VideoView(QWidget):
             p.setPen(QPen(color, 1.5))
             p.drawPolyline(poly)
         mark = QColor("#ffd400")
-        for x, y, label, target in self.calib_marks:
+        dragged = self._dragged("calib")
+        for i, (x, y, label, target) in enumerate(self.calib_marks):
             c = self.to_widget(x, y)
+            if i == dragged and self.drag.pos is not None:
+                c = self.drag.pos
             if target is not None:
                 t = self.to_widget(*target)
                 p.setPen(QPen(color, 1.5))
@@ -746,8 +799,9 @@ class VideoView(QWidget):
             if not points:
                 return
         widget = [self.to_widget(x, y) for x, y in points]
-        if self._drag is not None and self._drag_pos is not None:
-            widget[self._drag] = self._drag_pos
+        dragged = self._dragged("area")
+        if dragged is not None and self.drag.pos is not None and dragged < len(widget):
+            widget[dragged] = self.drag.pos
         outline = QPolygonF(widget)
         # A dark line under the light dashes: visible on grass and on bright footage.
         shadow = QColor("black")
@@ -761,7 +815,7 @@ class VideoView(QWidget):
             p.setPen(QPen(shadow, 1.5))
             p.setBrush(QColor(self.AREA_COLOR))
             for i, point in enumerate(widget):
-                r = 6.0 if i in (self.hover_point, self._drag) else 4.0
+                r = 6.0 if i in (self.hover_point, self._dragged("area")) else 4.0
                 p.drawEllipse(point, r, r)
             p.setBrush(Qt.BrushStyle.NoBrush)
 
@@ -1450,7 +1504,7 @@ class MainWindow(PitchTools, TeamTools, QMainWindow):
         self.view.set_detections([])
         self.view.area_draft = None
         self.view.editing_area = False
-        self.view._drag = None
+        self.view.drag.cancel()
         self.view.hover_point = None
         self._set_area(None)
         self._stop_labeling()
@@ -1828,7 +1882,7 @@ class MainWindow(PitchTools, TeamTools, QMainWindow):
 
     def _stop_editing_area(self) -> None:
         self.view.editing_area = False
-        self.view._drag = None
+        self.view.drag.cancel()
         self.view.hover_point = None
         self.view.unsetCursor()
         self.view.update()

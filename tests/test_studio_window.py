@@ -781,6 +781,59 @@ def test_area_point_dragged_off_the_picture_stays_on_its_edge(app, window):
     assert len(window.view.area) == 4
 
 
+def test_dragging_past_the_edge_pans_the_zoomed_picture(app, window):
+    import time
+
+    window._save_area([(10, 10), (40, 10), (40, 30), (10, 30)])
+    window.edit_area_action.trigger()
+    view = window.view
+    view.grab()
+    view.zoom_by(3, view.to_widget(12, 12))
+    view.grab()
+    center = view.zoom.center
+    visible = view._drag_view()
+    _mouse(view, "move", 40, 30)
+    _mouse(view, "press", 40, 30)
+    # Hold the pointer far past the right edge of the view.
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+
+    beyond = QPointF(visible.right() + 120, visible.center().y())
+    event = QMouseEvent(QEvent.Type.MouseMove, beyond, beyond, Qt.MouseButton.LeftButton,
+                        Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)  # fmt: skip
+    view.mouseMoveEvent(event)
+    deadline = time.monotonic() + 5
+    while view.zoom.center[0] <= center[0] + 5 and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.01)
+    assert view.zoom.center[0] > center[0] + 5  # panned to the right
+    assert view.drag.pos.x() == visible.right()  # the point rides on the edge
+    # Panning stops at the picture's border; the point ends on it.
+    deadline = time.monotonic() + 10
+    w = view.source_size[0]
+    while view.to_source(view.drag.pos)[0] < w - 0.01 and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.01)
+    release = QMouseEvent(QEvent.Type.MouseButtonRelease, beyond, beyond,
+                          Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton,
+                          Qt.KeyboardModifier.NoModifier)  # fmt: skip
+    view.mouseReleaseEvent(release)
+    assert view.area[2][0] == pytest.approx(w, abs=0.05)
+    assert not view.drag.active and not view.drag._timer.isActive()
+
+
+def test_edge_speed_has_a_dead_zone_and_a_cap():
+    from openpitch.studio.drag import DEAD_ZONE, MAX_SPEED, edge_speed
+
+    rect = (0.0, 0.0, 100.0, 50.0)
+    assert edge_speed(50, 25, rect) == (0.0, 0.0)
+    assert edge_speed(100 + DEAD_ZONE - 1, 25, rect) == (0.0, 0.0)  # a small overshoot
+    slow, _ = edge_speed(100 + DEAD_ZONE + 2, 25, rect)
+    fast, _ = edge_speed(100 + DEAD_ZONE + 60, 25, rect)
+    assert 0 < slow < fast
+    assert edge_speed(-1000, -1000, rect) == (-MAX_SPEED, -MAX_SPEED)
+
+
 def test_edit_pitch_area_on_a_moving_camera(app, window):
     import numpy as np
 

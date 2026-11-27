@@ -315,7 +315,8 @@ clips, in the annotations file.
 To adjust it instead of drawing it again: Analysis > Edit pitch area. Drag a point to
 move it, double-click an edge to add a point there, right-click a point to delete it.
 A point dragged past the edge of the picture stays on the edge, so points right at the
-edge are easy to place. Esc when you are done.
+edge are easy to place. Zoomed in, holding it past the edge of the view moves the
+picture that way, faster the further past you hold it. Esc when you are done.
 
 If the camera was stopped and started again (for example a mast lowered at half-time to
 change batteries), the next recording is aimed a little differently. Instead of drawing
@@ -356,7 +357,9 @@ clips. Do it once per video (or per recording, if the camera was moved).
    touchline, the centre spot, a corner of a penalty or goal area, a penalty spot...),
    then click exactly that spot in the video. Zoom in with the wheel to click
    precisely; drag to move around. The next landmark is picked for you; pick another
-   one on the diagram whenever you like. Clicking a landmark again replaces its point.
+   one on the diagram whenever you like. Clicking a landmark again replaces its point,
+   or drag a point to move it: the camera is refitted as you drag, so the pitch lines
+   follow and show when it sits right.
 4. From 4 points on (5 for a camera Studio does not know), the camera is fitted. The
    pitch lines are drawn over the video in pink: if they lie on the real lines, the
    calibration is good. Each point shows a short pink line to where its landmark should

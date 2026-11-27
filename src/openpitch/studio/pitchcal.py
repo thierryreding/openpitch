@@ -484,6 +484,7 @@ class PitchTools:
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.pitch_dock)
         self.pitch_dock.visibilityChanged.connect(self._pitch_dock_shown)
         self.view.calibClicked.connect(self._calib_clicked)
+        self.view.calibDragged.connect(self._calib_dragged)
 
     def _make_pitch_actions(self, analysis, view) -> None:
         self.calibrate_action = self._action(
@@ -581,25 +582,27 @@ class PitchTools:
             self._lens = lens_for_video(self.video.path, info.width, info.height)
         return self._lens
 
-    def _save_calibration(self, points) -> None:
-        """Fit ``points`` and save them with the pitch, even when they cannot be fitted
-        (on one line): the calibration then has no pose until more points come."""
+    def _fit_points(self, points):
+        """A calibration of ``points`` (unsaved), and why it has no pose (or None)."""
         from openpitch.core.pitch.calibration import CalibrationError, PitchCalibration, calibrate
 
-        if self.annotations is None:
-            return
         old = self.calibration
         # Keep the lens the points were clicked with; an unknown one is fitted afresh.
         if old is not None and old.points and getattr(old.lens, "source", "") != "fitted":
             lens = old.lens
         else:
             lens = self._video_lens()
-        message = None
         try:
-            calibration = calibrate(points, lens, self.pitch_dims)
+            return calibrate(points, lens, self.pitch_dims), None
         except CalibrationError as e:
-            calibration = PitchCalibration(points=points, lens=lens)
-            message = str(e)
+            return PitchCalibration(points=points, lens=lens), str(e)
+
+    def _save_calibration(self, points) -> None:
+        """Fit ``points`` and save them with the pitch, even when they cannot be fitted
+        (on one line): the calibration then has no pose until more points come."""
+        if self.annotations is None:
+            return
+        calibration, message = self._fit_points(points)
         try:
             self.annotations.update_view(pitch=self.pitch_dims, calibration=calibration)
         except OSError as exc:
@@ -705,6 +708,41 @@ class PitchTools:
         old = self.calibration.points if self.calibration is not None else []
         self._save_calibration(merge_points(old, [point]))
         panel.select(panel.next_landmark(name))
+
+    #: While a point is dragged, the camera is refitted at most this often (seconds).
+    DRAG_REFIT = 0.1
+
+    def _calib_dragged(self, index: int, x: float, y: float, final: bool) -> None:
+        """A calibration point dragged to (x, y) of the frame on screen: refit as it moves
+        (shown, not saved), save where it ends."""
+        import time
+
+        from openpitch.core.pitch.project import to_reference
+
+        calibration = self.calibration
+        if calibration is None or not 0 <= index < len(calibration.points) or self.video is None:
+            return
+        now = time.monotonic()
+        if not final and now - getattr(self, "_last_drag_fit", 0.0) < self.DRAG_REFIT:
+            return
+        self._last_drag_fit = now
+        frame = self.shown if self.shown is not None else self.current
+        ((rx, ry),) = to_reference(self.motion, frame, [(x, y)])
+        points = list(calibration.points)
+        points[index] = points[index].model_copy(
+            update={
+                "image": (round(float(rx), 2), round(float(ry), 2)),
+                "pts": self.video.index.pts_of(frame),
+            }
+        )
+        if final:
+            self._last_drag_fit = 0.0
+            self._save_calibration(points)
+            return
+        preview, _ = self._fit_points(points)
+        self.calibration = preview
+        self._calibration_changed()
+        self._update_overlay()
 
     def _calib_dims_changed(self, dims: PitchDims) -> None:
         self.pitch_dims = dims
