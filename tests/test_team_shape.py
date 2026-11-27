@@ -225,7 +225,7 @@ def test_shape_command_writes_csv_and_png(video, teams, tmp_path):
     out = tmp_path / "out" / "half"
     result = CliRunner().invoke(main, ["shape", str(analysis), "-o", str(out), "--to", "10"])
     assert result.exit_code == 0, result.output
-    assert "the whole analysis, the start to 10 s: 10 s" in result.output
+    assert "the whole analysis, the start to 0:10.0: 10 s" in result.output
     assert "defends left" in result.output
     with open(f"{out}.summary.csv", newline="") as f:
         summary = {row["class"]: row for row in csv.DictReader(f)}

@@ -276,7 +276,7 @@ def ranges_for_analysis(
         what = f"period {period}"
     elif spans:
         ranges = [(a * tb, b * tb) for a, b in spans]
-        what = f"{len(spans)} periods"
+        what = "1 period" if len(spans) == 1 else f"{len(spans)} periods"
     else:
         ranges = [(-np.inf, np.inf)]
         what = "the whole analysis"
@@ -285,12 +285,21 @@ def ranges_for_analysis(
         hi = np.inf if end is None else end
         ranges = [(max(a, lo), min(b, hi)) for a, b in ranges]
         ranges = [(a, b) for a, b in ranges if b > a]
-        a = "the start" if start is None else f"{start:g} s"
-        b = "the end" if end is None else f"{end:g} s"
+        a = "the start" if start is None else _clock(start)
+        b = "the end" if end is None else _clock(end)
         what += f", {a} to {b}"
     if not ranges:
         raise ValueError("the time range is empty")
     return ranges, what
+
+
+def _clock(seconds: float) -> str:
+    """``M:SS.s`` (or ``H:MM:SS.s``), as Studio's timeline shows times."""
+    whole, tenths = divmod(round(seconds * 10), 10)
+    hours, rest = divmod(int(whole), 3600)
+    minutes, secs = divmod(rest, 60)
+    clock = f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
+    return f"{clock}.{tenths}"
 
 
 def bound_ranges(ranges: list[Range], tracks: list[SmoothTrack]) -> list[Range]:
@@ -344,14 +353,35 @@ def shape_for_analysis(
         teams = teams_for_analysis(analysis)
     lo = min(a for a, _ in ranges)
     hi = max(b for _, b in ranges)
+    # A second either side, so the smoother has its run-up at the range's ends.
+    window = (
+        int((lo - 1.0) / tb) if np.isfinite(lo) else -(2**62),
+        int((hi + 1.0) / tb) + 1 if np.isfinite(hi) else 2**62,
+    )
     rows = (
         p
-        for p in positions(analysis, projector, progress, teams=teams, jacobian=True)
-        if p.cls != "ball" and lo - 1.0 <= p.pts * tb < hi + 1.0
+        for p in positions(
+            analysis, projector, progress, teams=teams, jacobian=True, pts_range=window
+        )
+        if p.cls != "ball"
     )
     tracks = smooth_positions(rows, tb, smooth_spec)
     ranges = bound_ranges(ranges, tracks)
     return team_shape(tracks, projector.dims, ranges, spec), what
+
+
+def shape_job(
+    analysis: str,
+    *,
+    progress=None,
+    cancel=None,
+    **kwargs,
+) -> tuple[ShapeResult, str]:
+    """``shape_for_analysis`` as a job (``openpitch.core.jobs``): reading the positions
+    reports progress and stops when cancelled."""
+    from openpitch.core.jobs import checked_progress
+
+    return shape_for_analysis(analysis, progress=checked_progress(progress, cancel), **kwargs)
 
 
 # -- output ----------------------------------------------------------------------------------

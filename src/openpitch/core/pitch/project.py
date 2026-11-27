@@ -146,28 +146,29 @@ class Projector:
         ref = _apply(h, ground_points(boxes, [d.foot for d in dets]))
         xy = self.camera.to_pitch(ref)[0]
         out = outside_distance(self.dims, np.nan_to_num(xy, nan=1e9)) > self.margin
-        rows = [
+        if jacobian:
+            jac = self.jacobian(ref).reshape(-1, 4).tolist()
+            heights = (boxes[:, 3] - boxes[:, 1]).tolist()
+        else:
+            jac = heights = [None] * len(dets)
+        return [
             Position(
                 frame=frame,
                 pts=pts,
                 track_id=d.track_id,
                 cls=d.cls,
                 team=d.team,
-                x=float(p[0]),
-                y=float(p[1]),
+                x=x,
+                y=y,
                 approximate=d.cls == "ball",
-                outside=bool(o),
+                outside=o,
                 interpolated=d.interpolated,
+                jacobian=None if j is None else tuple(j),
+                box_height=bh,
             )
-            for d, p, o in zip(dets, xy, out, strict=True)
-        ]
-        if not jacobian:
-            return rows
-        jac = self.jacobian(ref).reshape(-1, 4)
-        heights = boxes[:, 3] - boxes[:, 1]
-        return [
-            replace(p, jacobian=tuple(float(v) for v in j), box_height=float(bh))
-            for p, j, bh in zip(rows, jac, heights, strict=True)
+            for d, (x, y), o, j, bh in zip(
+                dets, xy.tolist(), out.tolist(), jac, heights, strict=True
+            )
         ]
 
 
@@ -262,12 +263,14 @@ def positions(
     progress: Callable[[float], None] | None = None,
     teams=None,
     jacobian: bool = False,
+    pts_range: tuple[int, int] | None = None,
 ) -> Iterator[Position]:
     """Every detection of an analysis file on the pitch, frame by frame (read as it
     goes, so a half needs little memory). ``teams``: a team assignment
     (``openpitch.core.teams.assign.TeamAssignment``) that gives the team and role of
     tracked people (docs/decisions/0020). ``jacobian``: also each position's meters
-    per pixel, for smoothing (docs/decisions/0023)."""
+    per pixel, for smoothing (docs/decisions/0023). ``pts_range``: only frames from its
+    start up to its end (exclusive), the others are skipped before projecting."""
     from openpitch.core.schema.analysis import Frame, Header, iter_records
 
     projector = projector or projector_for_analysis(analysis)
@@ -277,6 +280,11 @@ def positions(
         if isinstance(record, Header):
             total = record.video.frame_count or None
         elif isinstance(record, Frame):
+            done += 1
+            if progress is not None and total and done % 500 == 0:
+                progress(min(1.0, record.frame / total))
+            if pts_range is not None and not pts_range[0] <= record.pts < pts_range[1]:
+                continue
             found = projector.frame(record, jacobian=True) if jacobian else projector.frame(record)
             for p in found:
                 if teams is not None and p.cls != "ball":
@@ -284,9 +292,6 @@ def positions(
                     if segment is not None and segment.role is not None:
                         p = replace(p, team=segment.team, role=segment.role)
                 yield p
-            done += 1
-            if progress is not None and total and done % 500 == 0:
-                progress(min(1.0, record.frame / total))
     if progress is not None:
         progress(1.0)
 
