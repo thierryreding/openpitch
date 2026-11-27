@@ -106,6 +106,10 @@ EXACT_AFTER_MS = 200
 #: more than decoding on, so skipping ahead would make it fall further behind), and
 #: shows every frame it decodes.
 MAX_PLAY_LAG = 0.25
+#: What Track players does; its tooltip adds why it is unavailable, when it is.
+TRACK_ABOUT = (
+    "Follow the players of a detection run from frame to frame, on the CPU, and choose the ball"
+)
 #: Ball candidates of a detection run without ball selection shown from this score.
 BALL_SHOW_CONF = 0.25
 #: Slow-downs in one playback before Studio suggests a proxy.
@@ -975,6 +979,12 @@ class MainWindow(PitchTools, TeamTools, QMainWindow):
         self.loader = AnalysisLoader()
         self.loader.loaded.connect(self._analysis_loaded)
         self.loader.failed.connect(self._analysis_failed)
+        self.loader.loading.connect(self._analysis_loading)
+        self.loader.found.connect(self._analyses_found)
+        #: The analysis file being loaded, and the open video's detection run as found
+        #: from the headers (content hash, path), before a large file has loaded.
+        self._loading_analysis: Path | None = None
+        self._found_detections: tuple[str, Path | None] | None = None
         self.loader.start()
         self.exact_timer = QTimer(self, singleShot=True, interval=EXACT_AFTER_MS)
         self.exact_timer.timeout.connect(self._request_exact)
@@ -1090,6 +1100,10 @@ class MainWindow(PitchTools, TeamTools, QMainWindow):
         for widget in (self.job_label, self.progress, self.cancel_button):
             self.statusBar().addPermanentWidget(widget)
             widget.hide()
+        # While an analysis file loads: a match's is hundreds of MB and takes a while.
+        self.analysis_label = QLabel()
+        self.statusBar().addPermanentWidget(self.analysis_label)
+        self.analysis_label.hide()
         # Stays visible while clips are saved away from the video (docs/decisions/0011):
         # whoever copies the footage on must know the clips are not next to it.
         self.saved_label = QLabel()
@@ -1192,6 +1206,7 @@ class MainWindow(PitchTools, TeamTools, QMainWindow):
         if self.detect_reason:
             self.detect_action.setToolTip(self.detect_reason)
         self.track_action = self._action(analysis, "&Track players", None, self.track)
+        self.track_action.setToolTip(TRACK_ABOUT)
         self.motion_action = self._action(
             analysis, "Measure camera &motion", None, self.measure_motion
         )
@@ -1393,7 +1408,11 @@ class MainWindow(PitchTools, TeamTools, QMainWindow):
         )
         self.proxy_action.setEnabled(has_video and not busy)
         self.detect_action.setEnabled(has_video and not busy and not self.detect_reason)
-        self.track_action.setEnabled(has_video and not busy and self._detections_file() is not None)
+        track_reason = self._track_reason()
+        self.track_action.setEnabled(track_reason is None)
+        self.track_action.setToolTip(
+            TRACK_ABOUT if track_reason is None else f"{TRACK_ABOUT}\n\n{track_reason}"
+        )
         self._update_team_actions(has_video, busy)
         self.motion_action.setEnabled(has_video and not busy and not self.motion_reason)
         self.whistles_action.setEnabled(has_video and not busy and self.annotations is not None)
@@ -1500,6 +1519,8 @@ class MainWindow(PitchTools, TeamTools, QMainWindow):
         self.view.placeholder = f"Opening {path.name}…"
         self.timeline.set_index(None)
         self.overlay = None
+        self._found_detections = None
+        self._set_loading_analysis(None)
         self._reset_teams()
         self.view.set_detections([])
         self.view.area_draft = None
@@ -1572,7 +1593,25 @@ class MainWindow(PitchTools, TeamTools, QMainWindow):
         if path:
             self.loader.load(Path(path))
 
+    def _analysis_loading(self, path: Path) -> None:
+        self._set_loading_analysis(path)
+
+    def _set_loading_analysis(self, path: Path | None) -> None:
+        self._loading_analysis = path
+        if path is None:
+            self.analysis_label.hide()
+        else:
+            self.analysis_label.setText(f"Loading analysis {path.name}…")
+            self.analysis_label.show()
+        self._update_enabled()
+
+    def _analyses_found(self, content_hash: str, detections: Path | None) -> None:
+        if self.video is not None and self.video.index.content_hash == content_hash:
+            self._found_detections = (content_hash, detections)
+            self._update_enabled()
+
     def _analysis_loaded(self, path: Path | None, analysis: Analysis | None) -> None:
+        self._set_loading_analysis(None)
         if path is None or analysis is None or self.video is None:
             return
         if analysis.header.video.content_hash != self.video.index.content_hash:
@@ -1593,6 +1632,7 @@ class MainWindow(PitchTools, TeamTools, QMainWindow):
         )
 
     def _analysis_failed(self, message: str) -> None:
+        self._set_loading_analysis(None)
         QMessageBox.warning(self, "Could not load the analysis", message)
 
     def _update_overlay(self) -> None:
@@ -2669,9 +2709,14 @@ class MainWindow(PitchTools, TeamTools, QMainWindow):
 
     def _detections_file(self) -> Path | None:
         """The detection run behind the analysis on screen: itself, or the one a tracked
-        analysis was made from (so that changing the pitch area can track again)."""
+        analysis was made from (so that changing the pitch area can track again). Until
+        an analysis has loaded, the one found next to the video."""
         if self.overlay is None or self.overlay_path is None:
-            return None
+            found = self._found_detections
+            if found is None or self.video is None:
+                return None
+            content_hash, path = found
+            return path if content_hash == self.video.index.content_hash else None
         params = self.overlay.analysis.header.params
         if params.get("stage") == "detect":
             return self.overlay_path
@@ -2896,6 +2941,23 @@ class MainWindow(PitchTools, TeamTools, QMainWindow):
             motion=self.motion_path,
         )
         return self._run_job(job, label, "Tracking", done)
+
+    def _track_reason(self) -> str | None:
+        """Why Track players is unavailable now, or None when it is available."""
+        if self.video is None:
+            return "Open a video first."
+        if self.job is not None:
+            return f"Waits for {self._job_title.lower()} to finish."
+        if self._detections_file() is not None:
+            return None
+        if self._loading_analysis is not None:
+            return f"Waits for {self._loading_analysis.name} to load."
+        if self.overlay is not None:
+            return (
+                "The analysis on screen is not a detection run, nor tracked from one that"
+                " is still next to it. Open one with File > Open analysis."
+            )
+        return "Detect players first: tracking follows the players of a detection run."
 
     def _tracking_file(self) -> Path | None:
         """The tracked analysis to follow: the one on screen if it is tracked, else the

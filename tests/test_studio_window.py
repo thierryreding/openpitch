@@ -316,6 +316,49 @@ def test_tracked_analysis_is_preferred(tmp_path):
     assert pick_analysis(paths[:1]) == paths[0]
 
 
+def test_detections_among_headers(tmp_path):
+    from openpitch.core.schema.analysis import AnalysisVideo, AnalysisWriter, Header
+    from openpitch.studio.overlay import detections_among
+
+    video = AnalysisVideo(
+        content_hash="opfp1:00", width=8, height=8, time_base="1/30", frame_count=1
+    )
+
+    def write(name, params):
+        AnalysisWriter.open(tmp_path / name, Header(video=video, params=params)).close()
+        return tmp_path / name
+
+    tracks = write(
+        "t.analysis.jsonl", {"stage": "track", "detections": {"file": "d.analysis.jsonl"}}
+    )
+    assert detections_among([tracks]) is None  # its detection run is gone
+    other = write("o.analysis.jsonl", {"stage": "detect"})
+    assert detections_among([tracks, other]) == other
+    detections = write("d.analysis.jsonl", {"stage": "detect"})
+    assert detections_among([other, tracks, detections]) == detections  # the tracked one's
+
+
+def test_track_players_says_why_it_waits(app, window):
+    # Nothing next to the video: detect first.
+    _until(app, lambda: window._found_detections is not None)
+    assert not window.track_action.isEnabled()
+    assert "Detect players first" in window.track_action.toolTip()
+    # A large analysis loading: shown in the status bar, and tracking need not wait for
+    # it once the headers named the detection run.
+    path = window.video.path.with_name("game.mp4.analysis.jsonl")
+    window._analysis_loading(path)
+    assert window.analysis_label.isVisibleTo(window)
+    assert "game.mp4.analysis.jsonl" in window.analysis_label.text()
+    assert "to load" in window.track_action.toolTip()
+    window._analyses_found(window.video.index.content_hash, path)
+    assert window.track_action.isEnabled()
+    assert window._detections_file() == path
+    window._analyses_found("opfp1:another", None)  # a late answer about another video
+    assert window._detections_file() == path
+    window._set_loading_analysis(None)
+    assert not window.analysis_label.isVisibleTo(window)
+
+
 def test_opening_a_camera_proxy_opens_the_original(app, videos, tmp_path):
     from openpitch.studio.window import MainWindow
 

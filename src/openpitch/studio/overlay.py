@@ -31,11 +31,33 @@ def pick_analysis(paths: list[Path]) -> Path:
     return min(paths, key=rank)
 
 
+def detections_among(paths: list[Path]) -> Path | None:
+    """The detection run to track among a video's analyses, from their headers only: the
+    one the default tracked analysis was made from if it is still there, else the first
+    detection run."""
+    headers = {path: read_header(path) for path in paths}
+    stages = {p: (h.params.get("stage") if h is not None else None) for p, h in headers.items()}
+    for path in sorted(paths, key=lambda p: STAGE_RANK.get(stages[p], len(STAGE_RANK))):
+        header = headers[path]
+        if stages[path] == "detect":
+            return path
+        if stages[path] == "track" and header is not None:
+            name = (header.params.get("detections") or {}).get("file")
+            if name and (path.with_name(name)).exists():
+                return path.with_name(name)
+    return None
+
+
 class AnalysisLoader(QObject):
-    """Loads analysis files on its own thread; emits ``loaded`` or ``failed``."""
+    """Loads analysis files on its own thread; emits ``loading`` when it starts on a file,
+    then ``loaded`` or ``failed``. ``find`` first emits ``found``: the video's
+    fingerprint and the detection run to track (``detections_among``), known from the
+    headers long before a large file has loaded."""
 
     loaded = Signal(object, object)  # (path, Analysis), or (None, None): nothing found
     failed = Signal(str)
+    loading = Signal(object)  # path
+    found = Signal(str, object)  # (content hash, detections path or None)
 
     _findRequested = Signal(str, str)
     _loadRequested = Signal(str)
@@ -65,6 +87,7 @@ class AnalysisLoader(QObject):
     @Slot(str, str)
     def _find(self, video: str, content_hash: str) -> None:
         found = find_analyses(video, content_hash)
+        self.found.emit(content_hash, detections_among(found))
         if not found:
             self.loaded.emit(None, None)
             return
@@ -72,6 +95,7 @@ class AnalysisLoader(QObject):
 
     @Slot(str)
     def _load(self, path: str) -> None:
+        self.loading.emit(Path(path))
         try:
             analysis = Analysis.load(path)
         except Exception as exc:  # anything: show it, keep running

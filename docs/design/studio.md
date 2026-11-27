@@ -166,7 +166,8 @@ own: the first file next to the video (or in the user data directory) whose fing
 matches, a tracked one before a detection run, or one chosen with File > Open analysis.
 Boxes are drawn in source pixels over the original or the proxy, colored by track (or by
 class), with the track id; between analyzed frames of a strided run the last analyzed
-frame shows, up to the stride. D toggles them. Of the ball candidates, a tracked analysis
+frame shows, up to the stride. D toggles them. While a file loads (a match's
+is hundreds of MB, tens of seconds), the status bar says "Loading analysis <file>…". Of the ball candidates, a tracked analysis
 shows the chosen ball only; a detection run shows candidates scoring at least 0.25.
 - Analysis > Detect players runs `detect_video` as a job, offered only when a detector
   backend works here (`available_backends`), with Analysis > Detection settings: whole
@@ -178,7 +179,10 @@ shows the chosen ball only; a detection run shows candidates scoring at least 0.
   tracking runs at once as a second job (pitch area, ball selection).
 - Analysis > Track players runs the tracker on the detection run on screen (or the one
   a tracked analysis on screen came from, to track again); it is CPU only and always
-  available.
+  available. Before the analysis has loaded it takes the detection run the headers of
+  the files next to the video name (`detections_among`), so it need not wait for a
+  large file. When it is unavailable, its tooltip says why (no detection run yet, a job
+  running, the file still loading).
 
 ## Pitch area
 Analysis > Draw pitch area: clicks on the picture add points in source pixels, Enter or
@@ -407,6 +411,12 @@ Points in meters (cones) in the calibration panel (the command line takes them),
 pitch area made from the calibration, trails or heat maps in the pitch view, audio
 playback, point events with a sport vocabulary (issue 09), multi-file recordings
 as one timeline (video.md).
+
+Feedback while Studio waits needs polishing throughout: Track players says why it is
+unavailable and the status bar shows an analysis loading, but other actions are
+greyed out without a reason, and other slow steps (opening a large video, team
+colours, the pitch library) show nothing while they run. Every disabled action should
+say why, and every wait longer than about a second should show that something runs.
 
 ## Dragging points
 `openpitch.studio.drag.PointDrag` is shared by every draggable point of the video view:
