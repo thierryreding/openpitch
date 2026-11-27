@@ -735,8 +735,9 @@ at each instant, a team's players are the smoothed segments assigned to it then.
 - Output: `<prefix>.summary.csv` (per class), `<prefix>.series.csv` (per instant and
   team), `<prefix>.heat.csv` (cells with time in them), and a PNG per class: the
   heatmap over the pitch's lines, far touchline at the top, one blue ramp from light to
-  dark, empty cells white. PNGs are written with zlib only, since no image library is a
-  base dependency.
+  dark (topping out at the 99th percentile of the visited cells, so a bench at the
+  touchline does not wash out the pitch), empty cells white. PNGs are written with zlib
+  only, since no image library is a base dependency.
 
 On synthetic teams (tests/test_team_shape.py) the centroid, width, depth, thirds and
 heatmap totals come out as constructed, and a full command run on a small calibrated

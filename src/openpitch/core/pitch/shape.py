@@ -452,6 +452,8 @@ def write_heat(result: ShapeResult, out: io.TextIOBase) -> int:
 
 
 #: Sequential ramp, light to dark, for the heatmap PNG; empty cells stay white.
+#: Percentile of the visited cells at which the colour scale tops out.
+HEAT_TOP_PERCENTILE = 99.0
 RAMP = ["#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"]
 LINE = (140, 140, 140)
 
@@ -477,11 +479,15 @@ def heat_image(
     ny, nx = heat.shape
     inside_x = (ix >= 0) & (ix < nx) & (px >= -hl) & (px <= hl)
     inside_y = (iy >= 0) & (iy < ny) & (py >= -hw) & (py <= hw)
-    top = heat.max() if heat.size else 0.0
+    # The top of the scale: a high percentile of the cells visited, not the maximum, so a
+    # few cells where people stand still (a bench at the touchline) do not wash out the
+    # rest of the pitch. Cells above it get the darkest colour.
+    visited = heat[heat > 0]
+    top = float(np.percentile(visited, HEAT_TOP_PERCENTILE)) if visited.size else 0.0
     if top > 0:
         ramp = np.array([_rgb(c) for c in RAMP], np.float64)
         values = heat[np.clip(iy, 0, ny - 1)][:, np.clip(ix, 0, nx - 1)] / top
-        pos = values * (len(RAMP) - 1)
+        pos = np.minimum(values, 1.0) * (len(RAMP) - 1)
         lo = np.floor(pos).astype(int).clip(0, len(RAMP) - 2)
         frac = (pos - lo)[..., None]
         colour = ramp[lo] * (1 - frac) + ramp[lo + 1] * frac
