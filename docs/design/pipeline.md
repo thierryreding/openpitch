@@ -763,4 +763,5 @@ analysis gets the formation back within a metre.
 
 Open (0023): per-player statistics (needs tracks linked into people), possession and
 the shape in and out of possession (needs a reliable ball), which way a team plays
-without a known goalkeeper.
+without a known goalkeeper. Lines, pressing, passes and shots are listed as later
+analyses in [overview.md](overview.md), "Roadmap".

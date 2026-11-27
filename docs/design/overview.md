@@ -107,6 +107,30 @@ Phase 1 was accepted on 2026-11-08. Phases 2-6 are still proposed.
    centroid, width and depth of the shape and the time in each third (`openpitch
    shape`, Studio's Team shape panel). Per-player statistics wait for tracks linked
    into people.
+
+   Later analyses (ideas, not decided; each needs a decision record). Most get better
+   with panorama and two-camera footage, where the far side is closer and fewer players
+   hide each other:
+   - **Lines**: each team's players grouped along the pitch into defence, midfield and
+     attack, with the height of each line and the gaps between them. Needs the right
+     players counted (today a team often has people of the other or none in it), and
+     young players often play without lines.
+   - **Pressing**: how fast and how many players close down the ball after it is lost.
+     Needs the ball and possession.
+   - **Possession per team**. First find out how it is counted officially: as far as
+     we know, a loose ball is not counted apart, the team stays in possession until the
+     other one wins the ball, and some providers count the share of passes instead of
+     time. Needs a reliable ball on the ground: "no ball now" stretches, a ball in the
+     air told apart (its position on the pitch is wrong then).
+   - **Passes and pass completion**: possession passing between players of a team (a
+     completed pass) or to the other (a lost one), as suggested events to confirm like
+     the whistles. Track ids hold over the second or two of a pass, so this needs no
+     full player identity, but it needs touches told apart from dribbles, which a crowd
+     of young players hides.
+   - **Shots and shots on target**: suggested events, the ball moving fast towards the
+     goal and ending near its line. On target needs the ball's height (under the bar),
+     which one camera does not measure; a fitted flight curve could estimate it, so the
+     coach decides on target or not.
 5. Event suggestions (proposed). The pipeline suggests events, people decide:
    - Whistles from the audio track (a steady tone around 2 to 4 kHz): kick-off,
      half-time and full-time suggest the playing time (periods); other whistles mark
