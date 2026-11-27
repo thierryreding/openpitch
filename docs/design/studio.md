@@ -404,12 +404,19 @@ Analysis > Team shape (Shift+H) opens a dock (`openpitch.studio.shape`, decided 
 [0023](../decisions/0023-smoothed-positions-and-team-shape.md); [pipeline.md](pipeline.md),
 "Team shape"). Its time ranges come from the annotations: all playing time (or the
 whole analysis when none is marked), each period when there are several, each clip,
-and the In mark to the playhead, resolved when Compute is pressed. Compute runs
-`shape_job` (core's `shape_for_analysis`) as a job on the tracked analysis on screen;
-it reads the file again in the worker, since the overlay's copy lives in Studio's
-process. Frames outside the range (plus a second either side for the smoother) are
-skipped before projecting, so a few minutes take about 20 s on a half, mostly the
-team assignment; the whole half about 80 s. The result shows:
+and the In mark to the playhead, resolved when Compute is pressed.
+
+Compute works from what Studio holds in memory, not from the file again: the smoothed
+positions of the whole analysis, which the pitch view uses too (see "Pitch
+calibration and the pitch view"; the panel being open starts them as well), cut by the
+current team assignment (core's `tracks_by_class`), then `shape_of_tracks` over the
+range. That runs on a thread of its own (`ShapeWorker`, like the team loader): about
+2 s for a whole half, under a second for ten minutes. New marks compute the shown range
+again, quietly. Until the positions are smoothed (about a minute after the analysis
+loads), Compute waits for them, and the panel says so with the progress. Here the
+smoothing runs before the cut by teams, while `openpitch shape` cuts first: a track
+whose identity switched is smoothed across the switch, over a fraction of a second;
+on a real half the numbers agree within 1 m² of hull. The result shows:
 - a heatmap per class (each team's players, each goalkeeper), drawn by core's
   `heat_image`, far touchline at the top like the pitch view;
 - per team: players seen on average, mean width, depth, hull area and spread, the

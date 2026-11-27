@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The team shape panel (docs/decisions/0023): for a time range, each team's heatmap on
-the pitch, its centroid, mean width and depth, and its time in each third.
+the pitch, its centroid, mean width and depth, hull area and spread, its time in each
+third, and the shape over time.
 
-``ShapePanel`` only shows: the window fills its time ranges from the video's
-annotations, runs ``openpitch.core.pitch.shape.shape_job`` as a job when the panel asks
-(``computeRequested``), and hands the result back (``show_result``).
+``ShapePanel`` only shows. The window fills its time ranges from the video's
+annotations, and computes from what it holds in memory: the smoothed positions of the
+whole analysis (also the pitch view's, ``openpitch.studio.smoothing``) cut by its
+current team assignment (``openpitch.core.pitch.shape.tracks_by_class``), on a thread
+of its own (``ShapeWorker``): a second or two for a half, so new marks show at once.
 """
 
 from __future__ import annotations
@@ -13,7 +16,7 @@ import math
 from dataclasses import dataclass, field
 
 import numpy as np
-from PySide6.QtCore import QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QObject, QRectF, QSize, Qt, QThread, Signal, Slot
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import (
     QComboBox,
@@ -497,11 +500,48 @@ class ShapePanel(QWidget):
         return _pct((own, middle, attacking)[which])
 
 
+class ShapeWorker(QObject):
+    """Computes team shapes on its own thread from what Studio holds; emits ``done``
+    with the request's number, the analysis, and ``(ShapeResult, what)`` or a message."""
+
+    done = Signal(int, object, object)
+    _requested = Signal(int, object, object, object, object, object, object)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._thread = QThread()
+        self._thread.setObjectName("openpitch-shape")
+        self.moveToThread(self._thread)
+        self._requested.connect(self._compute)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._thread.quit()
+        self._thread.wait()
+
+    def compute(self, token, path, kwargs, smoothed, teams, frame_times, dims) -> None:
+        self._requested.emit(token, path, kwargs, smoothed, teams, frame_times, dims)
+
+    @Slot(int, object, object, object, object, object, object)
+    def _compute(self, token, path, kwargs, smoothed, teams, frame_times, dims) -> None:
+        from openpitch.core.pitch.shape import ranges_for_analysis, shape_of_tracks, tracks_by_class
+
+        try:
+            ranges, what = ranges_for_analysis(path, **kwargs)
+            tracks = tracks_by_class(smoothed, teams, frame_times)
+            self.done.emit(token, path, (shape_of_tracks(tracks, dims, ranges), what))
+        except Exception as exc:  # anything: show it, keep running
+            self.done.emit(token, path, str(exc))
+
+
 class ShapeTools:
     """The team shape panel of the main window (a mixin of
     ``openpitch.studio.window.MainWindow``, which provides ``video``, ``annotations``,
     ``overlay_path``, ``team_model``, ``calibration``, ``pending_in``, ``current``,
-    ``_tracked_path``, ``_class_name``, ``_run_job``, ``_action`` and ``waits``)."""
+    ``teams``, ``pitch_dims``, ``_tracked_path``, ``_class_name``, ``_action``,
+    ``waits``, ``smoother``, ``_smoothed`` and ``_want_smoothing``)."""
 
     def _init_shape_tools(self) -> None:
         from PySide6.QtWidgets import QDockWidget
@@ -515,8 +555,15 @@ class ShapeTools:
         self.shape_dock.visibilityChanged.connect(self._shape_dock_shown)
         self.shape_panel.computeRequested.connect(self.compute_shape)
         self.shape_panel.seekRequested.connect(self._shape_seek)
-        #: The analysis the result on show is of.
+        #: The analysis the result on show is of, the last request (choice, keyword
+        #: arguments) and its number (later answers win).
         self._shape_of = None
+        self._shape_request: tuple | None = None
+        self._shape_token = 0
+        self.shape_worker = ShapeWorker()
+        self.shape_worker.done.connect(self._shape_done)
+        self.shape_worker.start()
+        self.smoother.progress.connect(self._shape_smoothing)
 
     def _make_shape_actions(self, analysis) -> None:
         self.shape_action = self._action(analysis, "Team &shape", "Shift+H", self.toggle_shape)
@@ -532,14 +579,13 @@ class ShapeTools:
     def _shape_dock_shown(self, visible: bool) -> None:
         if visible:
             self._refresh_shape_ranges()
+            self._want_smoothing()  # ahead of Compute
         self._update_enabled()
 
     def _shape_reason(self) -> str | None:
         """Why the team shape cannot be computed now, or None."""
         if self.video is None:
             return "Open a video first."
-        if self.job is not None:
-            return f"Waits for {self._job_title.lower()} to finish."
         if self.waits.waiting("analysis"):
             return "Waits for the analysis to load."
         if self._tracked_path() is None:
@@ -548,7 +594,7 @@ class ShapeTools:
             return "Needs a pitch calibration: Analysis > Calibrate pitch."
         if self.waits.waiting("teams"):
             return "Waits for the tracks to be sorted into teams."
-        if self.team_model is None:
+        if self.teams is None:
             return "Needs the teams: Sample shirt colours, then Mark teams."
         return None
 
@@ -561,6 +607,7 @@ class ShapeTools:
             self.shape_panel.set_available(self._shape_reason())
         if self._shape_of is not None and self._shape_of != self._tracked_path():
             self._shape_of = None
+            self._shape_request = None
             self.shape_panel.clear()
 
     def _refresh_shape_ranges(self) -> None:
@@ -603,37 +650,73 @@ class ShapeTools:
         t = float(self._pts(frame) * self.video.index.time_base)
         self.shape_panel.timeline.set_cursor(t)
 
-    def compute_shape(self, choice: RangeChoice):
-        from openpitch.core.jobs import Job
-        from openpitch.core.pitch.shape import shape_job
-
-        path = self._tracked_path()
-        if self._shape_reason() is not None or path is None:
-            return None
+    def compute_shape(self, choice: RangeChoice) -> bool:
+        """Compute the team shape over ``choice`` from what Studio holds: the smoothed
+        positions of the pitch view and the team assignment, on a thread (a second or
+        two for a half). Until the positions are smoothed (about a minute after an
+        analysis loads), it waits for them. True when it was started or will be."""
+        if self._shape_reason() is not None or self._tracked_path() is None:
+            return False
         kwargs = dict(choice.kwargs)
         if kwargs.pop(SELECTION, False):
             if self.pending_in is None:
-                return None
+                return False
             a, b = sorted((self.pending_in, self.current))
             tb = self.video.index.time_base
             kwargs["start"], kwargs["end"] = (float(self._pts(f) * tb) for f in (a, b))
             if kwargs["end"] <= kwargs["start"]:
                 self.shape_panel.show_message("Move the playhead away from the In mark.")
-                return None
+                return False
+        self._shape_request = (choice, kwargs)
+        self._run_shape()
+        return True
 
-        def done(outcome) -> None:
-            if self._tracked_path() != path:
-                return  # another analysis meanwhile
-            result, what = outcome
-            names = {k: self._class_name(k) for k in HEAT_CLASSES}
-            colors = {k: self._class_color(k) for k in HEAT_CLASSES}
-            self._shape_of = path
-            self.shape_panel.show_result(result, what, names, colors)
-            self._shape_cursor(self.shown if self.shown is not None else self.current)
+    def _run_shape(self, quiet: bool = False) -> None:
+        """Start the last request on the worker, or wait for the smoothing."""
+        if self._shape_request is None or self.video is None:
+            return
+        choice, kwargs = self._shape_request
+        path = self._tracked_path()
+        if path is None or self.teams is None:
+            return
+        if self._smoothed is None:
+            self._want_smoothing()
+            self.shape_panel.show_message(
+                f"Waits for the positions to be smoothed ({choice.label})…"
+            )
+            return
+        if not quiet:
+            self.shape_panel.show_message(f"Computing the team shape ({choice.label})…")
+        index = self.video.index
+        frame_times = np.asarray(index.pts, np.float64) * float(index.time_base)
+        self._shape_token += 1
+        self.shape_worker.compute(
+            self._shape_token, path, kwargs, self._smoothed[1], self.teams, frame_times,
+            self.pitch_dims,
+        )  # fmt: skip
 
-        def failed(message: str) -> None:
-            self.shape_panel.show_message(message.split("\n\n", 1)[0])
+    def _shape_smoothing(self, fraction: float) -> None:
+        """The smoothing's progress, while a shape waits for it."""
+        if self._shape_request is not None and self._smoothed is None:
+            choice = self._shape_request[0]
+            self.shape_panel.show_message(
+                f"Waits for the positions to be smoothed ({choice.label})… {fraction:.0%}"
+            )
 
-        self.shape_panel.show_message(f"Computing the team shape ({choice.label})…")
-        job = Job(shape_job, str(path), **kwargs)
-        return self._run_job(job, "Computing the team shape…", "Team shape", done, failed)
+    def _shape_teams_changed(self) -> None:
+        """New marks: compute the shown range again (quietly, it takes a moment)."""
+        if self._shape_of is not None and self._shape_request is not None:
+            self._run_shape(quiet=True)
+
+    def _shape_done(self, token: int, path, outcome) -> None:
+        if token != self._shape_token or self._tracked_path() != path:
+            return  # a newer request, or another analysis meanwhile
+        if isinstance(outcome, str):
+            self.shape_panel.show_message(outcome)
+            return
+        result, what = outcome
+        names = {k: self._class_name(k) for k in HEAT_CLASSES}
+        colors = {k: self._class_color(k) for k in HEAT_CLASSES}
+        self._shape_of = path
+        self.shape_panel.show_result(result, what, names, colors)
+        self._shape_cursor(self.shown if self.shown is not None else self.current)

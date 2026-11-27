@@ -441,18 +441,51 @@ def shape_for_analysis(
     return team_shape(tracks, projector.dims, ranges, spec), what
 
 
-def shape_job(
-    analysis: str,
-    *,
-    progress=None,
-    cancel=None,
-    **kwargs,
-) -> tuple[ShapeResult, str]:
-    """``shape_for_analysis`` as a job (``openpitch.core.jobs``): reading the positions
-    reports progress and stops when cancelled."""
-    from openpitch.core.jobs import checked_progress
+def tracks_by_class(smoothed, teams, frame_times: np.ndarray) -> list[SmoothTrack]:
+    """The smoothed tracks of a whole analysis (``openpitch.core.pitch.smooth.
+    SmoothedTracks``) cut where their class changes in the team assignment ``teams``
+    (``openpitch.core.teams.assign.TeamAssignment``), as ``team_shape`` takes them.
+    ``frame_times``: the time (seconds) of each frame of the video, increasing.
 
-    return shape_for_analysis(analysis, progress=checked_progress(progress, cancel), **kwargs)
+    Unlike ``shape_for_analysis``, the smoothing ran before the cut: a track whose
+    identity switched is smoothed across the switch, over a fraction of a second. In
+    return, new marks only need this cut again, not the smoothing."""
+    frame_times = np.asarray(frame_times, np.float64)
+    out: list[SmoothTrack] = []
+    for track_id, parts in smoothed.segments.items():
+        track = teams.tracks.get(track_id)
+        if track is None:
+            continue
+        for t, xy in parts:
+            frames = np.searchsorted(frame_times, t + 1e-6, "right") - 1
+            for segment in track.segments:
+                if segment.role is None:
+                    continue
+                inside = (frames >= segment.start) & (frames <= segment.end)
+                if not inside.any():
+                    continue
+                p = xy[inside]
+                out.append(
+                    SmoothTrack(
+                        track_id,
+                        "person",
+                        segment.team,
+                        segment.role,
+                        t[inside],
+                        p,
+                        p,
+                        np.zeros_like(p),
+                        np.ones(len(p), bool),
+                    )  # fmt: skip
+                )
+    return out
+
+
+def shape_of_tracks(
+    tracks: list[SmoothTrack], dims: PitchDims, ranges: list[Range], spec: ShapeSpec | None = None
+) -> ShapeResult:
+    """``team_shape`` over ``ranges`` (seconds; open ends stop at the tracks' ends)."""
+    return team_shape(tracks, dims, bound_ranges(ranges, tracks), spec)
 
 
 # -- output ----------------------------------------------------------------------------------

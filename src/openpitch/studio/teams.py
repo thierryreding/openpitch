@@ -196,6 +196,8 @@ class TeamTools:
             return
         self.teams = self.team_model.assign(self._team_marks())
         self._update_overlay()
+        if hasattr(self, "_shape_teams_changed"):
+            self._shape_teams_changed()
         counts = {c.key: c.tracks for c in self.teams.classes.values()}
         names = ", ".join(
             f"{self._class_name(k)} {n}" for k, n in counts.items() if n and k in CLASSES

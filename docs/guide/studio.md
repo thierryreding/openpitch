@@ -428,8 +428,11 @@ over a stretch of time. It needs a tracked analysis, the pitch calibration and t
 teams (above).
 1. Pick the time: all the playing time, one period, one clip, or from the In mark (I)
    to the playhead.
-2. Compute. Studio reads the positions over that time and smooths them, in the
-   background: about 20 seconds for a few minutes, a minute or two for a half.
+2. Compute. The first time after opening a match, Studio smooths the players'
+   positions first, in the background, about a minute for a half (the panel shows how
+   far it is; opening the panel starts it, so it is often done by the time you press
+   Compute). After that, Compute takes a second or two, and marking people with T
+   updates the numbers by itself.
 3. The panel shows a heatmap per team and per goalkeeper (pick whose) on the pitch,
    far touchline at the top, and for each team:
    - the players seen on average (more than are on the pitch means people were put in

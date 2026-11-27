@@ -3625,4 +3625,5 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         self.loader.stop()
         self.team_loader.stop()
         self.smoother.cancel()
+        self.shape_worker.stop()
         super().closeEvent(event)

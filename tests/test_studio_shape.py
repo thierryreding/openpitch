@@ -146,25 +146,68 @@ def test_window_offers_ranges_and_says_why_not(app, window):
     assert panel.range_combo.itemData(1).kwargs == {"period": 1}
 
 
-def test_window_shows_the_computed_result(app, window, monkeypatch):
+def test_window_computes_from_what_it_holds(app, window, monkeypatch):
+    """The shape comes from the smoothed positions and the team assignment in memory:
+    it waits for the smoothing, and new marks compute it again."""
+    from openpitch.core.pitch.smooth import SmoothedTracks
+    from openpitch.core.schema.analysis import (
+        AnalysisVideo,
+        AnalysisWriter,
+        Header,
+        default_analysis_path,
+    )
+    from openpitch.core.teams.assign import Segment, TeamAssignment, TrackTeams
     from openpitch.studio.shape import RangeChoice
 
-    calls = {}
-    path = window.video.path.with_name("game.mp4.analysis.jsonl")
-    monkeypatch.setattr(window, "_shape_reason", lambda: None)
+    index = window.video.index
+    path = default_analysis_path(window.video.path, index.content_hash)
+    video = AnalysisVideo(
+        content_hash=index.content_hash,
+        width=64,
+        height=48,
+        time_base=str(index.time_base),
+        frame_count=len(index),
+    )
+    AnalysisWriter.open(path, Header(video=video, params={"stage": "track"})).close()
     monkeypatch.setattr(window, "_tracked_path", lambda: path)
+    monkeypatch.setattr(window, "_shape_reason", lambda: None)
+    window.pitch_dims = FULL
 
-    def run(job, label, title, done, failed=None):
-        calls.update(job=job, done=done, failed=failed)
+    xs = [-30.0, -30.0, -20.0, -20.0, -10.0]
+    ys = [-10.0, 10.0, -5.0, 5.0, 0.0]
+    tracks = _team(0, xs, ys, end=2.9) + _team(1, [-x for x in xs], ys, end=2.9)
 
-    monkeypatch.setattr(window, "_run_job", run)
+    def assignment(team_of):
+        return TeamAssignment(
+            classes={},
+            tracks={
+                t.track_id: TrackTeams(t.track_id, 0, len(index) - 1, 30, 3, [
+                    Segment(0, len(index) - 1, team_of(t), "player", 1.0, "manual")
+                ])
+                for t in tracks
+            },
+            marks=[],
+        )  # fmt: skip
+
+    window.teams = assignment(lambda t: t.team)
     window.shape_action.trigger()
-    window.compute_shape(RangeChoice("Period 1", {"period": 1}))
-    assert "Computing" in window.shape_panel.status.text()
-    calls["done"]((_result(), "period 1"))
-    assert window.shape_panel.table.isVisibleTo(window.shape_panel)
-    assert window.shape_panel.class_combo.itemText(0) == "Team A"
+    window._smoothed = None
+    window.compute_shape(RangeChoice("The whole analysis"))
+    assert "Waits for the positions to be smoothed" in window.shape_panel.status.text()
+
+    window._smooth_ready(SmoothedTracks.of(tracks))  # the smoothing is done
+    _until(app, lambda: window._shape_of == path)
+    panel = window.shape_panel
+    assert panel.status.text().startswith("The whole analysis: ")
+    assert panel.table.item(0, 0).text() == "5.0"  # players seen, team 0
+    assert panel.timeline.isVisibleTo(panel)
+
+    # A mark moves a player of team 1 to team 0: computed again, at once.
+    moved = tracks[5].track_id
+    window.teams = assignment(lambda t: 0 if t.track_id == moved else t.team)
+    window._shape_teams_changed()
+    _until(app, lambda: panel.table.item(0, 0).text() == "6.0")
+    assert panel.table.item(0, 1).text() == "4.0"
+
     window._shape_seek(2.0)
     _until(app, lambda: window.shown is not None and abs(window.current - 60) <= 1)
-    calls["failed"]("ValueError: no team assignment\n\nTraceback ...")
-    assert window.shape_panel.status.text() == "ValueError: no team assignment"

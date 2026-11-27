@@ -595,8 +595,9 @@ class PitchTools:
         return (str(path), calibration.model_dump_json(), self.pitch_dims, motion)
 
     def _want_smoothing(self) -> None:
-        """Smooth the analysis on screen in the background while the pitch view is
-        shown, unless that is done or running; drop a result that no longer holds."""
+        """Smooth the analysis on screen in the background while the pitch view or the
+        team shape is shown, unless that is done or running; drop a result that no
+        longer holds."""
         if not hasattr(self, "pitch_dock"):
             return
         key = self._smoothing_key()
@@ -606,7 +607,9 @@ class PitchTools:
             self.smoother.cancel()
             self.waits.end("smooth")
             return
-        if self._smoothed is not None or not self.pitch_dock.isVisible():
+        shape = getattr(self, "shape_dock", None)
+        wanted = self.pitch_dock.isVisible() or (shape is not None and shape.isVisible())
+        if self._smoothed is not None or not wanted:
             return
         path, _, _, motion = key
         if self.smoother.request(key, path, self.calibration, self.pitch_dims, motion):
@@ -620,6 +623,8 @@ class PitchTools:
         self._smoothed = (self.smoother.key, smoothed)
         if self.video is not None:
             self._update_overlay()
+            if getattr(self, "_shape_request", None) is not None:
+                self._run_shape()
 
     def _smooth_failed(self, message: str) -> None:
         self.waits.end("smooth")
