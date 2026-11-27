@@ -169,6 +169,32 @@ colour samples.
 
 See [design/pipeline.md](../design/pipeline.md), "Team assignment".
 
+## The team shape over a time range
+```sh
+uv run openpitch shape game.mp4.tracks.analysis.jsonl
+uv run openpitch shape game.mp4.tracks.analysis.jsonl --period 2 -o half2
+uv run openpitch shape game.mp4.tracks.analysis.jsonl --clip press --no-png
+uv run openpitch shape game.mp4.tracks.analysis.jsonl --from 600 --to 900
+```
+Needs the pitch calibration and the colour samples (see the two sections above). The
+range is the playing time marked in Studio, or the whole analysis if none is marked.
+`--period N` takes one period, `--clip` one clip (its title, number or id), and
+`--from`/`--to` cut the range in seconds (as in the `time` column of `pitch positions`).
+
+Positions are smoothed per track first, so the jitter of distant boxes does not count.
+For each team, the output shows the centroid of its players, the mean width and depth
+of their shape, and the share of time in the left, middle and right thirds (as seen
+from the camera). Goalkeepers are not part of the shape. When a team's goalkeeper is
+known, the side it defends is shown too. Files, next to the analysis unless `-o PREFIX`
+says otherwise:
+- `PREFIX.summary.csv`: one row per class (`0`, `1`: the teams' players, `0g`, `1g`:
+  their goalkeepers), with the defensive and attacking thirds when the side is known;
+- `PREFIX.series.csv`: the shape every `--step` seconds (0.2 by default);
+- `PREFIX.heat.csv`: seconds spent per cell of `--cell` meters (1 by default);
+- `PREFIX.0.png` and so on: the heatmaps over the pitch, unless `--no-png`.
+
+See [design/pipeline.md](../design/pipeline.md), "Smoothed positions" and "Team shape".
+
 ## Compare two analyses
 ```sh
 uv run openpitch compare game.mp4.analysis.jsonl game.mp4.tracks.analysis.jsonl

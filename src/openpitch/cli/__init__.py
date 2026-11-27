@@ -20,6 +20,7 @@ from openpitch.cli.pitch import pitch_cmd
 from openpitch.cli.probe import probe_cmd
 from openpitch.cli.proxy import proxy_cmd
 from openpitch.cli.recode import recode_cmd
+from openpitch.cli.shape import shape_cmd
 from openpitch.cli.stitch import stitch_cmd
 from openpitch.cli.sync import sync_cmd
 from openpitch.cli.teams import teams_cmd
@@ -58,3 +59,4 @@ main.add_command(view_cmd)
 main.add_command(follow_cmd)
 main.add_command(data_cmd)
 main.add_command(teams_cmd)
+main.add_command(shape_cmd)

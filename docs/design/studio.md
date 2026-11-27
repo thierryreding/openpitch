@@ -419,8 +419,14 @@ else in the video's folder if it is writable, else in the home folder: exports a
 for passing on, and a read-only card or drive is never a useful default.
 
 ## Still to do
+A team shape panel ([0023](../decisions/0023-smoothed-positions-and-team-shape.md);
+[pipeline.md](pipeline.md), "Team shape"): for a time range (a period, a clip, or the
+timeline's selection), each team's heatmap on the pitch diagram, its centroid, mean
+width and depth, and its share of time in each third, from core's `shape_for_analysis`
+in a worker (reading a tracked half takes seconds); `openpitch shape` does it today.
+
 Points in meters (cones) in the calibration panel (the command line takes them), a
-pitch area made from the calibration, trails or heat maps in the pitch view, audio
+pitch area made from the calibration, trails in the pitch view, audio
 playback, point events with a sport vocabulary (issue 09), multi-file recordings
 as one timeline (video.md).
 

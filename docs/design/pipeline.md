@@ -704,3 +704,44 @@ On synthetic tracks (tests/test_smooth.py; noise drawn as the defaults assume):
   pixel beats one mean noise for all detections.
 
 Not measured yet: positions and distances against ground truth on real footage.
+
+## Team shape
+Proposed in [0023](../decisions/0023-smoothed-positions-and-team-shape.md); built in
+core and as a command (`openpitch.core.pitch.shape`, `openpitch shape`). Studio's panel
+is not built yet ([studio.md](studio.md), "Still to do"). It needs no player identity:
+at each instant, a team's players are the smoothed segments assigned to it then.
+- Range: a period, a clip, `--from`/`--to` in seconds (pts times the time base, as the
+  `time` column of `pitch positions`), or by default the marked playing time, else the
+  whole analysis (`ranges_for_analysis`). Open ends stop at the first and last smoothed
+  position.
+- The segments are sampled on an even grid (0.2 s, linear between detections). Every
+  instant weighs the same, so shares are shares of time whatever the frame rate, the
+  stride or the gaps.
+- Classes: the players of team 0 and 1, and their goalkeepers (`0`, `1`, `0g`, `1g`, as
+  in the team assignment). Referees and other are left out, and so are positions more
+  than 3 m outside the pitch.
+- Per class: a heatmap (1 m cells, person-seconds per cell; positions within the margin
+  outside the lines go to the edge cells), the mean position, and the share of time in
+  the left, middle and right thirds of the length (as seen from the camera).
+- Per team, from its players only (a goalkeeper in goal would set the depth every
+  time), at each instant with at least 4 of them: the centroid (their mean), the width
+  (across, y) and the depth (along, x). From 8 players on, width and depth leave out
+  the outermost player at each side, so one wrongly assigned person does not set them;
+  they read a little smaller than the full extent. The summary is the mean over the
+  instants with a shape.
+- The side a team defends is the side of its goalkeeper's mean position, when the
+  goalkeeper is known in the range; then the summary names the defensive and attacking
+  thirds too.
+- Output: `<prefix>.summary.csv` (per class), `<prefix>.series.csv` (per instant and
+  team), `<prefix>.heat.csv` (cells with time in them), and a PNG per class: the
+  heatmap over the pitch's lines, far touchline at the top, one blue ramp from light to
+  dark, empty cells white. PNGs are written with zlib only, since no image library is a
+  base dependency.
+
+On synthetic teams (tests/test_team_shape.py) the centroid, width, depth, thirds and
+heatmap totals come out as constructed, and a full command run on a small calibrated
+analysis gets the formation back within a metre.
+
+Open (0023): per-player statistics (needs tracks linked into people), possession and
+the shape in and out of possession (needs a reliable ball), which way a team plays
+without a known goalkeeper.
