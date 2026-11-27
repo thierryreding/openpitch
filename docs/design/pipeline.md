@@ -661,3 +661,46 @@ different kits under yellowish floodlights: one white with dark stripes, one dar
 Still open: goalkeepers suggested from their positions, kits that change between
 halves, twin mode, a texture feature for stripes, and an appearance model learned from
 marks instead of colours.
+
+## Smoothed positions
+Proposed in [0023](../decisions/0023-smoothed-positions-and-team-shape.md); built
+(`openpitch.core.pitch.smooth`). Raw positions ([calibration.md](calibration.md),
+"Positions") jitter with the bottom of their box. On the far side of a pitch filmed
+from a low mast, a pixel down the picture is about a metre of depth, so a player
+standing still there "runs" several meters a second. Smoothing is derived on load and
+never stored, like the positions.
+- Unit: a track segment. A segment ends where its track ends, where its class changes
+  (cls, team, role from the team assignment: another person), and at a gap longer than
+  1 s (`SmoothSpec.max_gap`). Gaps are not bridged. Untracked detections and positions
+  off the ground are left out.
+- Filter: a constant-velocity Kalman filter (position and velocity) and a
+  Rauch-Tung-Striebel smoother, stepped by the time between detections from their pts.
+  A stride or a missing frame is just a longer step. The process noise is white
+  acceleration, 3 m/s^2 for people and 40 m/s^2 for the ball (kicks).
+- Measurement noise per detection: a pixel error of 1 px plus 2% of the box's height,
+  times the calibration's meters per pixel at the ground point
+  (`Projector.jacobian`: the 2x2 derivative of the pitch position by the pixel, by
+  central differences; `positions(..., jacobian=True)` fills `Position.jacobian` and
+  `box_height`), plus a floor of 5 cm. So a far detection counts less along the depth
+  than across. The sway's own scale (close to 1) is left out.
+- Gate: a detection further than 4 standard deviations from the prediction is skipped
+  (a wrong box, one frame of another person).
+- Speed: segments are cut into windows of 512 detections that overlap by 64 at each
+  end, and all windows are smoothed at once in NumPy, 256 at a time. 1.2 million
+  detections (about a tracked half) take under 3 s on the development laptop. The
+  windowed result is within 2 cm of smoothing a segment whole.
+- Why not Savitzky-Golay: it needs even sampling and one noise for all points, and fits
+  the ends of a segment poorly. The Kalman filter takes uneven steps and per-detection,
+  direction-dependent noise as they come, gives velocity too, and is the tracker's motion
+  model.
+
+On synthetic tracks (tests/test_smooth.py; noise drawn as the defaults assume):
+- A 4 m/s straight run on the far side for 20 s (0.1 m across and 1 m of depth per
+  pixel, boxes 30 px tall, 60 frames/s): the raw path is 26 times the true 80 m, and the
+  smoothed path is within 1%. The position error drops from 1.6 m to 0.2 m RMS. With a
+  stride of 2 or 4 the error stays under 5%.
+- A circle at 2.7 m/s: the smoothed path is within 3%; smoothing does not cut corners.
+- Walking from the near to the far touchline: weighting by the calibration's meters per
+  pixel beats one mean noise for all detections.
+
+Not measured yet: positions and distances against ground truth on real footage.

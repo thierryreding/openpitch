@@ -167,6 +167,10 @@ Pitch positions are derived on load and never stored (0003; `openpitch.core.pitc
 - With a team assignment ([pipeline.md](pipeline.md), "Team assignment"), tracked
   people get their team and role (`positions(analysis, teams=...)`; the command uses it
   whenever the analysis has colour samples).
+- Positions jitter with their box's bottom, by up to a metre of depth on the far side.
+  For distances and the team shape they are smoothed per track segment, each with the
+  meters per pixel at its point (`Projector.jacobian`; [pipeline.md](pipeline.md),
+  "Smoothed positions").
 
 ## Commands
 `openpitch pitch landmarks`, `calibrate`, `check` and `positions`

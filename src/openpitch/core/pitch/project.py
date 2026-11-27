@@ -18,7 +18,7 @@ import csv
 import io
 import os
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from pathlib import Path
 
@@ -58,6 +58,11 @@ class Position:
     interpolated: bool = False
     #: player, goalkeeper, referee, other, from the team assignment (None: unknown).
     role: str | None = None
+    #: Meters per pixel at the ground point: the Jacobian of pixels to the pitch,
+    #: ``(dx/du, dx/dv, dy/du, dy/dv)``, and the box's height (px). Only filled when
+    #: asked for (``positions(..., jacobian=True)``), for smoothing (``smooth``).
+    jacobian: tuple[float, float, float, float] | None = None
+    box_height: float | None = None
 
     @property
     def valid(self) -> bool:
@@ -109,20 +114,39 @@ class Projector:
             p = _apply(self.motion.at(frame), p)
         return self.camera.to_pitch(p)[0]
 
-    def frame(self, record) -> list[Position]:
+    def jacobian(self, pixels: np.ndarray) -> np.ndarray:
+        """Meters per pixel ``(N, 2, 2)`` at pixels ``(N, 2)`` of the reference picture:
+        the derivative of the pitch position by the pixel (rows x, y; columns u, v), by
+        central differences over a pixel. NaN where a ray misses the ground."""
+        p = np.asarray(pixels, np.float64).reshape(-1, 2)
+        n = len(p)
+        du = np.array([0.5, 0.0])
+        dv = np.array([0.0, 0.5])
+        xy = self.camera.to_pitch(np.concatenate([p + du, p - du, p + dv, p - dv]))[0]
+        out = np.empty((n, 2, 2))
+        out[:, :, 0] = xy[:n] - xy[n : 2 * n]
+        out[:, :, 1] = xy[2 * n : 3 * n] - xy[3 * n :]
+        return out
+
+    def frame(self, record, jacobian: bool = False) -> list[Position]:
         """The positions of an analysis ``Frame`` record's detections."""
         h = self.motion.at(record.frame) if self.motion is not None else None
-        return self.detections(record.detections, record.frame, record.pts, h)
+        return self.detections(record.detections, record.frame, record.pts, h, jacobian)
 
-    def detections(self, dets, frame: int, pts: int, h: np.ndarray | None = None) -> list[Position]:
+    def detections(
+        self, dets, frame: int, pts: int, h: np.ndarray | None = None, jacobian: bool = False
+    ) -> list[Position]:
         """The positions of detections of ``frame``, whose picture maps to the reference
-        through ``h`` (None: it does not move)."""
+        through ``h`` (None: it does not move). ``jacobian``: also the meters per pixel
+        at each ground point (in the reference picture; the sway's own scale, close to
+        1, is left out)."""
         if not dets:
             return []
         boxes = np.array([d.bbox for d in dets], np.float64)
-        xy = self.camera.to_pitch(_apply(h, ground_points(boxes, [d.foot for d in dets])))[0]
+        ref = _apply(h, ground_points(boxes, [d.foot for d in dets]))
+        xy = self.camera.to_pitch(ref)[0]
         out = outside_distance(self.dims, np.nan_to_num(xy, nan=1e9)) > self.margin
-        return [
+        rows = [
             Position(
                 frame=frame,
                 pts=pts,
@@ -136,6 +160,14 @@ class Projector:
                 interpolated=d.interpolated,
             )
             for d, p, o in zip(dets, xy, out, strict=True)
+        ]
+        if not jacobian:
+            return rows
+        jac = self.jacobian(ref).reshape(-1, 4)
+        heights = boxes[:, 3] - boxes[:, 1]
+        return [
+            replace(p, jacobian=tuple(float(v) for v in j), box_height=float(bh))
+            for p, j, bh in zip(rows, jac, heights, strict=True)
         ]
 
 
@@ -229,13 +261,13 @@ def positions(
     projector: Projector | None = None,
     progress: Callable[[float], None] | None = None,
     teams=None,
+    jacobian: bool = False,
 ) -> Iterator[Position]:
     """Every detection of an analysis file on the pitch, frame by frame (read as it
     goes, so a half needs little memory). ``teams``: a team assignment
     (``openpitch.core.teams.assign.TeamAssignment``) that gives the team and role of
-    tracked people (docs/decisions/0020)."""
-    from dataclasses import replace
-
+    tracked people (docs/decisions/0020). ``jacobian``: also each position's meters
+    per pixel, for smoothing (docs/decisions/0023)."""
     from openpitch.core.schema.analysis import Frame, Header, iter_records
 
     projector = projector or projector_for_analysis(analysis)
@@ -245,7 +277,8 @@ def positions(
         if isinstance(record, Header):
             total = record.video.frame_count or None
         elif isinstance(record, Frame):
-            for p in projector.frame(record):
+            found = projector.frame(record, jacobian=True) if jacobian else projector.frame(record)
+            for p in found:
                 if teams is not None and p.cls != "ball":
                     segment = teams.at(p.track_id, p.frame)
                     if segment is not None and segment.role is not None:
