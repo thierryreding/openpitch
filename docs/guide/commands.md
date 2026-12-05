@@ -112,7 +112,8 @@ and the goal posts `left_post_near` and so on (`--goal-width`, 5 m by default). 
 the four corners (or three marks across both sides), the field's size is measured;
 with `--size LxW`, two marks are enough. It prints the size, where the field lies on
 the pitch and how far each mark is off: a mark far off the others is usually a wrong
-name or pixel. `--area` also sets the pitch area to the field and 3 m around it.
+name or pixel. `--area` also sets the pitch area to the field and `--margin` meters
+around it (3 by default).
 
 From then on, positions, the pitch view and the team shape are on the field: its size,
 its goals, its thirds. The field's length becomes its longer side, and its right end

@@ -155,10 +155,13 @@ def test_cli_field(video):
 
     points = [CalibrationPoint(name=n, image=_pixel(landmarks(DIMS)[n])) for n in NAMES]
     save_calibration(video, points, LENS, DIMS)
-    result = runner.invoke(main, ["pitch", "field", str(video), *args, "--area"])
+    result = runner.invoke(main, ["pitch", "field", str(video), *args, "--area", "--margin", "1.5"])
     assert result.exit_code == 0, result.output
     assert "field: 24.0 x 16.0 m (measured), goals 5 m wide" in result.output
-    assert "4 marks: RMS 0.00 m" in result.output and "pitch area: the field" in result.output
+    assert (
+        "4 marks: RMS 0.00 m" in result.output
+        and "pitch area: the field and 1.5 m around it" in result.output
+    )
     result = runner.invoke(main, ["pitch", "check", str(video)])
     assert "field: 24.0 x 16.0 m" in result.output
 

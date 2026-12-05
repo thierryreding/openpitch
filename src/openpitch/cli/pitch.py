@@ -375,7 +375,15 @@ def describe_field(field) -> list[str]:
     "--area",
     "make_area",
     is_flag=True,
-    help="Also set the pitch area (for detection and tracking) to the field and 3 m around it.",
+    help="Also set the pitch area (for detection and tracking) to the field and --margin"
+    " around it.",
+)
+@click.option(
+    "--margin",
+    type=click.FloatRange(0.0, 20.0),
+    default=3.0,
+    show_default=True,
+    help="Meters around the field that --area takes in.",
 )
 @click.option("--remove", is_flag=True, help="Remove the field: the full-size pitch is played on.")
 def field_cmd(
@@ -386,6 +394,7 @@ def field_cmd(
     size_text: str | None,
     goal_width: float | None,
     make_area: bool,
+    margin: float,
     remove: bool,
 ) -> None:
     """Place the field played on, on the calibrated full-size pitch of VIDEO
@@ -450,11 +459,11 @@ def field_cmd(
         from openpitch.core.schema.annotations import open_for_video
 
         camera = load_view(index.content_hash or "", video).calibration.camera()
-        area = field_area(field, camera)
+        area = field_area(field, camera, margin=margin)
         if area is None:
             raise click.ClickException("too little of the field is in the picture")
         open_for_video(video, index).update_view(area=area, area_from=None)
-        click.echo(f"pitch area: the field and 3 m around it, {len(area)} points")
+        click.echo(f"pitch area: the field and {margin:g} m around it, {len(area)} points")
     click.echo(f"saved in {path}")
 
 

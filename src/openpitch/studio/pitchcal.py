@@ -356,9 +356,21 @@ class CalibrationPanel(QWidget):
         buttons = QHBoxLayout()
         self.field_area_button = QPushButton("Pitch area from the field")
         self.field_area_button.setToolTip(
-            "Detection and tracking keep to the field and 3 m around it"
+            "Detection and tracking keep to the field and the margin around it. Edit"
+            " the pitch area afterwards to leave out a corner where people stand."
         )
         self.field_area_button.clicked.connect(self.fieldArea)
+        self.field_margin = QDoubleSpinBox()
+        self.field_margin.setRange(0.0, 10.0)
+        self.field_margin.setSingleStep(0.5)
+        self.field_margin.setDecimals(1)
+        self.field_margin.setSuffix(" m")
+        self.field_margin.setValue(3.0)
+        self.field_margin.setToolTip(
+            "How far around the field the pitch area reaches: enough for a throw-in or a"
+            " player running along the line, less where substitutes stand close by"
+        )
+        form.addRow("Area margin", self.field_margin)
         self.field_remove_button = QPushButton("Remove field")
         self.field_remove_button.setToolTip("Play on the full-size pitch again")
         self.field_remove_button.clicked.connect(self.fieldRemove)
@@ -895,13 +907,14 @@ class PitchTools:
 
         if self.field is None or not self.field.ready or self.calibration is None:
             return
-        area = field_area(self.field, self.calibration.camera())
+        margin = self.calibrate_panel.field_margin.value()
+        area = field_area(self.field, self.calibration.camera(), margin=margin)
         if area is None:
             self.statusBar().showMessage("Too little of the field is in the picture")
             return
         self._save_area(area)
         self.statusBar().showMessage(
-            "Pitch area: the field and 3 m around it. Track players again to use it."
+            f"Pitch area: the field and {margin:g} m around it. Track players again to use it."
         )
 
     def _field_remove(self) -> None:

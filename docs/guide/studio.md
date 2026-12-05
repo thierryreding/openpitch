@@ -393,9 +393,12 @@ and the landmarks of the part you see; half the pitch is fine. Then:
    the panel gives its size and how far each cone is off. Its lines are drawn in cyan
    over the video. If you know its size, choose "Its size is known" and enter it; then
    two cones are enough.
-4. **Pitch area from the field** sets the pitch area to the field and 3 m around it,
-   so detection and tracking leave out the other games next to it. Track players again
-   after changing it.
+4. **Pitch area from the field** sets the pitch area to the field and the **Area
+   margin** around it (3 m by default), so detection and tracking leave out the other
+   games next to it. A smaller margin leaves out substitutes and coaches standing close
+   to the line, but keep enough for a throw-in. Where people stand closer still, edit
+   the area afterwards (Analysis > Edit pitch area: drag a point, double-click an edge
+   to add one) to pull it in just there. Track players again after changing it.
 
 From then on the pitch view, heatmaps, thirds and the team shape are on the field.
 The field's length is its longer side; for a field lying across the pitch, its far end

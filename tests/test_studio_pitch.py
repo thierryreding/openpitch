@@ -354,9 +354,15 @@ def test_a_field_on_the_calibrated_pitch(app, window):
     window.pitch_view_action.trigger()
     _until(app, lambda: window.pitch_panel.diagram.dims == field.dims)
 
-    # A pitch area from the field.
+    # A pitch area from the field, with the margin chosen: a smaller one is inside.
     panel.field_area_button.click()
-    assert window.view.area is not None and len(window.view.area) >= 4
+    wide = np.array(window.view.area)
+    assert len(wide) >= 4
+    panel.field_margin.setValue(0.5)
+    panel.field_area_button.click()
+    narrow = np.array(window.view.area)
+    assert np.ptp(narrow[:, 1]) < np.ptp(wide[:, 1])
+    assert "0.5 m around it" in window.statusBar().currentMessage()
 
     # Its size known: given, two marks are enough.
     panel.field_size_mode.setCurrentIndex(1)

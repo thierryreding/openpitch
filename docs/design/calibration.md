@@ -179,7 +179,8 @@ a map, its landmarks clicked, as above). The field is a second, optional step:
   field's: `Projector(..., field=...)` uses it, so positions, the outside flag,
   smoothing, the pitch view and the team shape all work on the field unchanged, and
   `project_lines` draws the field's lines into the video.
-- `field_area` makes a pitch area from the field: its rectangle and 3 m around it,
+- `field_area` makes a pitch area from the field: its rectangle and a margin around it
+  (3 m by default, chosen in Studio and with `--margin`),
   projected into the picture every 0.5 m, cut to the picture.
 
 On synthetic fields (tests/test_pitch_field.py), the centre, angle and size come back

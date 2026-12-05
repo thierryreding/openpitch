@@ -241,7 +241,8 @@ error, Delete point and Done. The window side is a mixin of the main window
   on the pitch (cones)" checkbox, available once the camera is calibrated (its tooltip
   says so before), switches the same panel to the field. The pitch's size rows give way
   to the field's (measured from the marks, or known with its length and width), its
-  goal width, Pitch area from the field and Remove field. The diagram shows the field's
+  goal width, Pitch area from the field with its margin (3 m by default) and Remove
+  field. The diagram shows the field's
   outline, halfway line and goals, and offers only its marks (corners, the middles of
   the near and far sides, the centre, the posts). Clicks, drags (the same `PointDrag`
   with a live refit), Delete point and the table work on the field's marks, which are
