@@ -236,6 +236,20 @@ error, Delete point and Done. The window side is a mixin of the main window
 - The lens is found once per video (`lens_for_video`: the panorama layout, a known
   camera, else an unknown lens with the focal length fitted). Points keep the lens they
   were clicked with.
+- A field on the pitch ([0024](../decisions/0024-a-field-on-the-calibrated-pitch.md);
+  [calibration.md](calibration.md), "A field on the pitch"): the panel's "Small field
+  on the pitch (cones)" checkbox, available once the camera is calibrated (its tooltip
+  says so before), switches the same panel to the field. The pitch's size rows give way
+  to the field's (measured from the marks, or known with its length and width), its
+  goal width, Pitch area from the field and Remove field. The diagram shows the field's
+  outline, halfway line and goals, and offers only its marks (corners, the middles of
+  the near and far sides, the centre, the posts). Clicks, drags (the same `PointDrag`
+  with a live refit), Delete point and the table work on the field's marks, which are
+  placed through the calibration (core's `place_field`) and saved with the view.
+  The field's lines are drawn over the picture in cyan, beside the full-size pitch's
+  pink ones. Calibrating the camera again places the field again from its clicks.
+  With a field, the pitch view, smoothing and the team shape use it (`play_dims`, the
+  projector's `FieldCamera`), and the pitch view draws its outline only.
 
 View > Pitch view (Shift+P) docks a top-down diagram of the pitch, near touchline at the
 bottom: per frame the detections shown in the overlay, projected through the motion

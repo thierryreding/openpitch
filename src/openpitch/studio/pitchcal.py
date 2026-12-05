@@ -20,6 +20,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QMouseEvent, QPainter, QPaintEvent, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
@@ -35,6 +36,12 @@ from PySide6.QtWidgets import (
 from openpitch.core.pitch.model import LANDMARK_NAMES, PitchDims, landmarks, lines
 from openpitch.studio.smoothing import BackgroundSmoother
 
+FIELD_ABOUT = (
+    "For a small-sided game on a field marked with cones: calibrate the camera on the"
+    " full-size pitch first (its size from the map, the landmarks of the half you see),"
+    " then tick this and click the field's cones. Positions, the pitch view and the team"
+    " shape then use the field."
+)
 GRASS = "#2e6b34"
 LINE = "#f2f2f2"
 #: Team colors of the pitch view (team ids 0, 1; others and unknown in grey).
@@ -74,6 +81,11 @@ class PitchDiagram(QWidget):
         self.markers: list[Marker] = []
         #: Where the camera is (pitch meters), if calibrated.
         self.camera: tuple[float, float] | None = None
+        #: The landmarks that can be picked (None: all of the pitch).
+        self.pickable: list[str] | None = None
+        #: Draw the boxes and circles; off for a field marked with cones: its outline,
+        #: halfway line and goals only.
+        self.markings = True
         self.setMinimumSize(220, 150)
         self.setMouseTracking(True)
         self._hover: str | None = None
@@ -100,9 +112,15 @@ class PitchDiagram(QWidget):
         scale, cx, cy = self._scale()
         return (pos.x() - cx) / scale, (cy - pos.y()) / scale
 
+    def _landmarks(self) -> dict[str, tuple[float, float]]:
+        found = landmarks(self.dims)
+        if self.pickable is None:
+            return found
+        return {name: found[name] for name in self.pickable if name in found}
+
     def landmark_at(self, pos: QPointF) -> str | None:
         best = None
-        for name, (x, y) in landmarks(self.dims).items():
+        for name, (x, y) in self._landmarks().items():
             d = (self.to_widget(x, y) - pos).manhattanLength()
             if d <= self.PICK_DISTANCE and (best is None or d < best[0]):
                 best = (d, name)
@@ -134,7 +152,7 @@ class PitchDiagram(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.fillRect(self.rect(), QColor(GRASS))
         p.setPen(QPen(QColor(LINE), 1.5))
-        for line in lines(self.dims):
+        for line in lines(self.dims) if self.markings else _outline(self.dims):
             p.drawPolyline(QPolygonF([self.to_widget(x, y) for x, y in line]))
         if self.camera is not None:
             c = self.to_widget(*self.camera)
@@ -149,7 +167,7 @@ class PitchDiagram(QWidget):
         p.end()
 
     def _paint_landmarks(self, p: QPainter) -> None:
-        for name, (x, y) in landmarks(self.dims).items():
+        for name, (x, y) in self._landmarks().items():
             c = self.to_widget(x, y)
             done = name in self.done
             p.setPen(QPen(QColor("black"), 1.0))
@@ -176,6 +194,19 @@ class PitchDiagram(QWidget):
             p.drawText(c + QPointF(6, -4), m.label)
 
 
+def _outline(dims: PitchDims) -> list[list[tuple[float, float]]]:
+    """A field's outline, halfway line and goal mouths (meters)."""
+    hl, hw = dims.half
+    g = dims.goal_width / 2
+    out = [
+        [(-hl, -hw), (hl, -hw), (hl, hw), (-hl, hw), (-hl, -hw)],
+        [(0.0, -hw), (0.0, hw)],
+    ]
+    for x, s in ((-hl, -1.0), (hl, 1.0)):
+        out.append([(x, -g), (x + s * 1.0, -g), (x + s * 1.0, g), (x, g)])
+    return out
+
+
 def short_name(name: str) -> str:
     """A landmark name for small spaces: ``left_box_near`` -> ``L box near``."""
     parts = name.split("_")
@@ -191,11 +222,26 @@ class CalibrationPanel(QWidget):
     deletePoint = Signal(str)
     finished = Signal()
     measureOnMap = Signal()
+    #: The field mode (docs/decisions/0024) turned on or off.
+    fieldToggled = Signal(bool)
+    #: The field's size: (given, length, width, goal width); given False: measured.
+    fieldSizeChanged = Signal(bool, float, float, float)
+    fieldArea = Signal()
+    fieldRemove = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         layout = QVBoxLayout(self)
-        form = QFormLayout()
+        self.field_check = QCheckBox("Small field on the pitch (cones)")
+        self.field_check.setToolTip(FIELD_ABOUT)
+        self.field_check.toggled.connect(self._field_toggled)
+        layout.addWidget(self.field_check)
+        self.field_box = self._make_field_box()
+        layout.addWidget(self.field_box)
+        self.field_box.hide()
+        self.pitch_box = QWidget()
+        form = QFormLayout(self.pitch_box)
+        form.setContentsMargins(0, 0, 0, 0)
         library = QHBoxLayout()
         self.library = QComboBox()
         self.library.setToolTip("A pitch of the pitch library (openpitch pitch library)")
@@ -236,12 +282,13 @@ class CalibrationPanel(QWidget):
         other.addWidget(spin("penalty_spot", 2, 20))
         other.addWidget(spin("circle_radius", 1, 15))
         form.addRow("Spot, circle", other)
-        layout.addLayout(form)
+        layout.addWidget(self.pitch_box)
         self.dims_error = QLabel()
         self.dims_error.setStyleSheet("color: #ff6060")
         layout.addWidget(self.dims_error)
 
-        layout.addWidget(QLabel("Pick a landmark, then click it in the video:"))
+        self.pick_label = QLabel("Pick a landmark, then click it in the video:")
+        layout.addWidget(self.pick_label)
         self.diagram = PitchDiagram()
         self.diagram.picking = True
         layout.addWidget(self.diagram, 1)
@@ -271,6 +318,138 @@ class CalibrationPanel(QWidget):
         self._keys: list[str] = []
         self._setting = False
         self.diagram.landmarkPicked.connect(self._picked)
+
+    # -- the field ---------------------------------------------------------------------------
+
+    def _make_field_box(self) -> QWidget:
+        box = QWidget()
+        form = QFormLayout(box)
+        form.setContentsMargins(0, 0, 0, 0)
+        self.field_size_mode = QComboBox()
+        self.field_size_mode.addItems(["Measure it from the marks", "Its size is known"])
+        self.field_size_mode.setToolTip(
+            "Measured: click its 4 corners (or 3 marks across both sides) and the size comes"
+            " out of the fit. Known: enter it, then 2 marks are enough."
+        )
+        self.field_size_mode.currentIndexChanged.connect(self._field_size_changed)
+        form.addRow("Size", self.field_size_mode)
+        size = QHBoxLayout()
+        self.field_spins: dict[str, QDoubleSpinBox] = {}
+        for key, lo, hi, value in (
+            ("length", 5, 130, 40),
+            ("width", 5, 100, 25),
+            ("goal", 1, 8, 5),
+        ):
+            spin = QDoubleSpinBox()
+            spin.setRange(lo, hi)
+            spin.setDecimals(1)
+            spin.setSuffix(" m")
+            spin.setValue(value)
+            spin.setKeyboardTracking(False)
+            spin.valueChanged.connect(self._field_size_changed)
+            self.field_spins[key] = spin
+        size.addWidget(self.field_spins["length"])
+        size.addWidget(QLabel("x"))
+        size.addWidget(self.field_spins["width"])
+        form.addRow("Field", size)
+        form.addRow("Goal width", self.field_spins["goal"])
+        buttons = QHBoxLayout()
+        self.field_area_button = QPushButton("Pitch area from the field")
+        self.field_area_button.setToolTip(
+            "Detection and tracking keep to the field and 3 m around it"
+        )
+        self.field_area_button.clicked.connect(self.fieldArea)
+        self.field_remove_button = QPushButton("Remove field")
+        self.field_remove_button.setToolTip("Play on the full-size pitch again")
+        self.field_remove_button.clicked.connect(self.fieldRemove)
+        buttons.addWidget(self.field_area_button)
+        buttons.addWidget(self.field_remove_button)
+        form.addRow(buttons)
+        self._field_setting = False
+        self._update_field_spins()
+        return box
+
+    def _update_field_spins(self) -> None:
+        given = self.field_size_mode.currentIndex() == 1
+        self.field_spins["length"].setEnabled(given)
+        self.field_spins["width"].setEnabled(given)
+
+    def _field_size_changed(self) -> None:
+        self._update_field_spins()
+        if self._field_setting:
+            return
+        given = self.field_size_mode.currentIndex() == 1
+        s = self.field_spins
+        self.fieldSizeChanged.emit(
+            given, s["length"].value(), s["width"].value(), s["goal"].value()
+        )
+
+    def _field_toggled(self, on: bool) -> None:
+        self.fieldToggled.emit(on)
+
+    @property
+    def field_mode(self) -> bool:
+        return self.field_check.isChecked()
+
+    def set_field_mode(self, on: bool, available: str | None = None) -> None:
+        """Show the field's controls (``on``) or the pitch's; ``available``: why the
+        field mode cannot be used now (None: it can)."""
+        from openpitch.core.pitch.field import SCALABLE
+
+        self.field_check.blockSignals(True)
+        self.field_check.setChecked(on)
+        self.field_check.blockSignals(False)
+        self.field_check.setEnabled(on or available is None)
+        self.field_check.setToolTip(FIELD_ABOUT + (f"\n\n{available}" if available else ""))
+        self.field_box.setVisible(on)
+        self.pitch_box.setVisible(not on)
+        self.dims_error.setVisible(not on)
+        self.diagram.pickable = list(SCALABLE) if on else None
+        self.diagram.markings = not on
+        self.pick_label.setText(
+            "Pick a mark of the field (as you see it from the camera), then click its cone:"
+            if on
+            else "Pick a landmark, then click it in the video:"
+        )
+        self.diagram.update()
+
+    def set_field_size(self, field) -> None:
+        """Show ``field``'s size (a ``PitchField`` or None) without emitting."""
+        if field is None:
+            return
+        self._field_setting = True
+        self.field_size_mode.setCurrentIndex(1 if field.size_given else 0)
+        self.field_spins["length"].setValue(field.dims.length)
+        self.field_spins["width"].setValue(field.dims.width)
+        self.field_spins["goal"].setValue(field.dims.goal_width)
+        self._field_setting = False
+        self._update_field_spins()
+
+    def show_field(self, field, text: str) -> None:
+        """The marks of ``field`` (or None) with their errors, on the diagram and in the
+        table."""
+        points = field.points if field is not None else []
+        residuals = {}
+        if field is not None and field.fit is not None:
+            residuals = {r.name: r for r in field.fit.residuals}
+        self._keys = [p.name for p in points]
+        self.table.setRowCount(len(points))
+        for row, point in enumerate(points):
+            r = residuals.get(point.name)
+            ground = "" if r is None or r.ground_m is None else f"{r.ground_m:.2f}"
+            for col, value in enumerate((short_name(point.name), ground, "")):
+                item = QTableWidgetItem(value)
+                if col:
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignRight)
+                self.table.setItem(row, col, item)
+        self.table.resizeColumnsToContents()
+        self.diagram.done = {p.name for p in points}
+        self.diagram.camera = None
+        self.diagram.update()
+        self.summary.setText(text)
+        self.delete_button.setEnabled(bool(points))
+        self.field_area_button.setEnabled(field is not None and field.ready)
+        self.field_remove_button.setEnabled(field is not None)
 
     # -- the pitch's size ------------------------------------------------------------------
 
@@ -348,7 +527,7 @@ class CalibrationPanel(QWidget):
 
     def next_landmark(self, after: str | None) -> str | None:
         """The next landmark without a point, in the order of the list after ``after``."""
-        names = LANDMARK_NAMES
+        names = self.diagram.pickable or LANDMARK_NAMES
         start = names.index(after) + 1 if after in names else 0
         for name in names[start:] + names[:start]:
             if name not in self.diagram.done:
@@ -462,6 +641,13 @@ def _smoothed_at(position, smoothed, t: float):
     return replace(position, x=xy[0], y=xy[1])
 
 
+def _field_shown():
+    """The field drawn for picking marks before there is one."""
+    from openpitch.core.pitch.field import new_field
+
+    return new_field().dims
+
+
 class PitchTools:
     """Pitch calibration and the pitch view of the main window (a mixin of
     ``openpitch.studio.window.MainWindow``, which provides ``view``, ``video``,
@@ -473,6 +659,9 @@ class PitchTools:
         #: The open video's pitch and calibration (from its view in the annotations).
         self.pitch_dims: PitchDims = PitchDims()
         self.calibration = None
+        #: The field played on, when it is not the full-size pitch (docs/decisions/0024).
+        self.field = None
+        self._field_lines: list = []
         self._lens = None
         #: The pitch lines in pixels of the reference picture, for the fitted camera.
         self._pitch_lines: list = []
@@ -495,6 +684,10 @@ class PitchTools:
         self.calibrate_panel.deletePoint.connect(self._calib_delete)
         self.calibrate_panel.finished.connect(self.stop_calibration)
         self.calibrate_panel.measureOnMap.connect(self.measure_pitch_on_map)
+        self.calibrate_panel.fieldToggled.connect(self._field_toggled)
+        self.calibrate_panel.fieldSizeChanged.connect(self._field_size)
+        self.calibrate_panel.fieldArea.connect(self._field_area)
+        self.calibrate_panel.fieldRemove.connect(self._field_remove)
         self.calibrate_panel.fill_library()
         self.pitch_panel = PitchViewPanel()
         self.pitch_dock = QDockWidget("Pitch", self)
@@ -565,23 +758,157 @@ class PitchTools:
         self._lens = None
         self.pitch_dims = (saved_view.pitch if saved_view is not None else None) or PitchDims()
         self.calibration = saved_view.calibration if saved_view is not None else None
+        self.field = saved_view.field if saved_view is not None else None
+        self.calibrate_panel.set_field_size(self.field)
+        self.calibrate_panel.set_field_mode(self.field is not None, self._field_reason())
         self._calibration_changed()
+
+    @property
+    def play_dims(self) -> PitchDims:
+        """The pitch played on: the field's when there is one, else the calibrated one."""
+        if self.field is not None and self.field.ready:
+            return self.field.dims
+        return self.pitch_dims
 
     def _calibration_changed(self) -> None:
         from openpitch.core.pitch.project import Projector, project_lines
 
         calibration = self.calibration
+        field = self.field if self.field is not None and self.field.ready else None
+        self._field_lines = []
         if calibration is not None and calibration.ready:
-            self._projector = Projector(calibration, self.pitch_dims)
-            self._pitch_lines = project_lines(self._projector.camera, self.pitch_dims)
+            self._projector = Projector(calibration, self.pitch_dims, field=field)
+            reference = Projector(calibration, self.pitch_dims)
+            self._pitch_lines = project_lines(reference.camera, self.pitch_dims)
+            if field is not None:
+                self._field_lines = project_lines(self._projector.camera, field.dims)
         else:
             self._projector = None
             self._pitch_lines = []
-        self.calibrate_panel.set_dims(self.pitch_dims)
-        self.calibrate_panel.show_calibration(calibration, self._camera_text())
-        self.pitch_panel.diagram.set_dims(self.pitch_dims)
-        self.pitch_panel.diagram.camera = self.calibrate_panel.diagram.camera
+        panel = self.calibrate_panel
+        panel.set_field_mode(panel.field_mode, self._field_reason())
+        if panel.field_mode:
+            panel.diagram.set_dims(self.field.dims if self.field is not None else _field_shown())
+            panel.set_field_size(self.field)  # a measured size shows in the boxes
+            panel.show_field(self.field, self._field_text())
+        else:
+            panel.set_dims(self.pitch_dims)
+            panel.show_calibration(calibration, self._camera_text())
+        self.pitch_panel.diagram.markings = field is None
+        self.pitch_panel.diagram.set_dims(self.play_dims)
+        camera = None
+        if calibration is not None and calibration.pose is not None:
+            x, y, _ = calibration.pose.position
+            camera = (x, y)
+            if field is not None:
+                fx, fy = field.to_field(np.array([camera]))[0]
+                camera = (float(fx), float(fy))
+        self.pitch_panel.diagram.camera = camera
         self._want_smoothing()
+
+    # -- the field (docs/decisions/0024) ---------------------------------------------------
+
+    def _field_reason(self) -> str | None:
+        """Why a field cannot be placed now, or None."""
+        if self.calibration is None or not self.calibration.ready:
+            return (
+                "Calibrate the camera on the full-size pitch first: its size (from the map),"
+                " then the landmarks of the half you see."
+            )
+        return None
+
+    def _field_text(self) -> str:
+        field = self.field
+        if field is None or not field.points:
+            return (
+                "Click the field's cones as you see them from the camera: its 4 corners"
+                " measure it; or enter its size, then 2 are enough."
+            )
+        if not field.ready:
+            return f"{len(field.points)} marks: not enough to place the field yet."
+        d, fit = field.dims, field.fit
+        how = "measured" if fit is not None and fit.measured else "given"
+        text = f"Field {d.length:.1f} x {d.width:.1f} m ({how})."
+        if fit is not None:
+            text += f" Error: {fit.rms_m:.2f} m RMS, largest {fit.max_m:.2f} m."
+        return text
+
+    def _field_toggled(self, on: bool) -> None:
+        if on and self._field_reason() is not None:
+            self.calibrate_panel.set_field_mode(False, self._field_reason())
+            self.statusBar().showMessage(self._field_reason())
+            return
+        panel = self.calibrate_panel
+        panel.set_field_mode(on, self._field_reason())
+        self._calibration_changed()
+        panel.select(panel.next_landmark(None))
+        self._update_overlay()
+
+    def _save_field(self, field) -> None:
+        """Place ``field`` (a ``PitchField`` or None: remove it) and save it."""
+        from openpitch.core.pitch.field import place_field
+
+        if self.annotations is None:
+            return
+        if field is not None and self.calibration is not None and self.calibration.ready:
+            field = place_field(field, self.calibration.camera())
+        try:
+            self.annotations.update_view(field=field)
+        except OSError as exc:
+            from PySide6.QtWidgets import QMessageBox
+
+            QMessageBox.warning(self, "Could not save the field", str(exc))
+            return
+        self.field = field
+        self._calibration_changed()
+        self._update_overlay()
+
+    def _field_base(self):
+        from openpitch.core.pitch.field import new_field
+
+        return self.field if self.field is not None else new_field()
+
+    def _field_clicked(self, name: str, image, pts: int) -> None:
+        from openpitch.core.pitch.field import FieldPoint
+
+        base = self._field_base()
+        points = [p for p in base.points if p.name != name]
+        points.append(FieldPoint(name=name, image=image, pts=pts))
+        self._save_field(base.model_copy(update={"points": points}))
+
+    def _field_size(self, given: bool, length: float, width: float, goal: float) -> None:
+        from openpitch.core.pitch.measure import pitch_dims
+
+        base = self._field_base()
+        if given:
+            try:
+                dims = pitch_dims(max(length, width), min(length, width), {"goal_width": goal})
+            except ValueError as e:
+                self.statusBar().showMessage(f"Field size: {e}")
+                return
+        else:
+            dims = base.dims.model_copy(update={"goal_width": goal})
+        self._save_field(base.model_copy(update={"dims": dims, "size_given": given}))
+
+    def _field_area(self) -> None:
+        from openpitch.core.pitch.field import field_area
+
+        if self.field is None or not self.field.ready or self.calibration is None:
+            return
+        area = field_area(self.field, self.calibration.camera())
+        if area is None:
+            self.statusBar().showMessage("Too little of the field is in the picture")
+            return
+        self._save_area(area)
+        self.statusBar().showMessage(
+            "Pitch area: the field and 3 m around it. Track players again to use it."
+        )
+
+    def _field_remove(self) -> None:
+        self._save_field(None)
+        self.calibrate_panel.set_field_mode(False, self._field_reason())
+        self._calibration_changed()
+        self.statusBar().showMessage("Field removed: the full-size pitch is played on")
 
     # -- smoothed positions for the pitch view -------------------------------------------
 
@@ -592,7 +919,9 @@ class PitchTools:
         if path is None or calibration is None or not calibration.ready:
             return None
         motion = str(self.motion_path) if getattr(self, "motion_path", None) else None
-        return (str(path), calibration.model_dump_json(), self.pitch_dims, motion)
+        field = self.field if self.field is not None and self.field.ready else None
+        placed = field.model_dump_json(exclude={"author", "created_at"}) if field else None
+        return (str(path), calibration.model_dump_json(), self.pitch_dims, motion, placed)
 
     def _want_smoothing(self) -> None:
         """Smooth the analysis on screen in the background while the pitch view or the
@@ -611,8 +940,9 @@ class PitchTools:
         wanted = self.pitch_dock.isVisible() or (shape is not None and shape.isVisible())
         if self._smoothed is not None or not wanted:
             return
-        path, _, _, motion = key
-        if self.smoother.request(key, path, self.calibration, self.pitch_dims, motion):
+        path, _, _, motion, placed = key
+        field = self.field if placed is not None else None
+        if self.smoother.request(key, path, self.calibration, self.pitch_dims, motion, field):
             self.waits.begin("smooth", "Smoothing the positions…")
 
     def _smooth_progress(self, fraction: float) -> None:
@@ -690,14 +1020,22 @@ class PitchTools:
         if self.annotations is None:
             return
         calibration, message = self._fit_points(points)
+        field = self.field
+        if field is not None and calibration.ready:
+            from openpitch.core.pitch.field import place_field
+
+            field = place_field(field, calibration.camera())  # the same clicks
         try:
-            self.annotations.update_view(pitch=self.pitch_dims, calibration=calibration)
+            self.annotations.update_view(
+                pitch=self.pitch_dims, calibration=calibration, field=field
+            )
         except OSError as exc:
             from PySide6.QtWidgets import QMessageBox
 
             QMessageBox.warning(self, "Could not save the calibration", str(exc))
             return
         self.calibration = calibration
+        self.field = field
         self._calibration_changed()
         self._update_overlay()
         if message:
@@ -787,6 +1125,11 @@ class PitchTools:
             return
         frame = self.shown if self.shown is not None else self.current
         ((rx, ry),) = to_reference(self.motion, frame, [(x, y)])
+        if panel.field_mode:
+            image = (round(float(rx), 2), round(float(ry), 2))
+            self._field_clicked(name, image, self.video.index.pts_of(frame))
+            panel.select(panel.next_landmark(name))
+            return
         point = CalibrationPoint(
             name=name,
             image=(round(float(rx), 2), round(float(ry), 2)),
@@ -806,6 +1149,9 @@ class PitchTools:
 
         from openpitch.core.pitch.project import to_reference
 
+        if self.calibrate_panel.field_mode:
+            self._field_dragged(index, x, y, final)
+            return
         calibration = self.calibration
         if calibration is None or not 0 <= index < len(calibration.points) or self.video is None:
             return
@@ -831,6 +1177,37 @@ class PitchTools:
         self._calibration_changed()
         self._update_overlay()
 
+    def _field_dragged(self, index: int, x: float, y: float, final: bool) -> None:
+        """A field mark dragged: refitted as it moves (shown), saved where it ends."""
+        import time
+
+        from openpitch.core.pitch.field import place_field
+        from openpitch.core.pitch.project import to_reference
+
+        field = self.field
+        if field is None or not 0 <= index < len(field.points) or self.video is None:
+            return
+        now = time.monotonic()
+        if not final and now - getattr(self, "_last_drag_fit", 0.0) < self.DRAG_REFIT:
+            return
+        self._last_drag_fit = now
+        frame = self.shown if self.shown is not None else self.current
+        ((rx, ry),) = to_reference(self.motion, frame, [(x, y)])
+        points = list(field.points)
+        points[index] = points[index].model_copy(
+            update={"image": (round(float(rx), 2), round(float(ry), 2)),
+                    "pts": self.video.index.pts_of(frame)}
+        )  # fmt: skip
+        moved = field.model_copy(update={"points": points})
+        if final:
+            self._last_drag_fit = 0.0
+            self._save_field(moved)
+            return
+        if self.calibration is not None and self.calibration.ready:
+            self.field = place_field(moved, self.calibration.camera())
+        self._calibration_changed()
+        self._update_overlay()
+
     def _calib_dims_changed(self, dims: PitchDims) -> None:
         self.pitch_dims = dims
         points = self.calibration.points if self.calibration is not None else []
@@ -841,6 +1218,11 @@ class PitchTools:
             self._calibration_changed()
 
     def _calib_delete(self, key: str) -> None:
+        if self.calibrate_panel.field_mode:
+            if self.field is not None:
+                points = [p for p in self.field.points if p.name != key]
+                self._save_field(self.field.model_copy(update={"points": points}))
+            return
         if self.calibration is None:
             return
         self._save_calibration([p for p in self.calibration.points if p.key != key])
@@ -850,6 +1232,17 @@ class PitchTools:
         landmark projects with the fitted camera (None: not fitted or not seen)."""
         from openpitch.core.motion import apply
 
+        if self.calibrate_panel.field_mode:
+            points = self.field.points if self.field is not None else []
+            if not points:
+                return []
+            clicked = np.array([p.image for p in points], np.float64)
+            if warp_back is not None:
+                clicked = apply(warp_back, clicked)
+            return [
+                (float(c[0]), float(c[1]), short_name(p.name), None)
+                for c, p in zip(clicked, points, strict=True)
+            ]
         calibration = self.calibration
         if calibration is None or not calibration.points:
             return []
@@ -880,12 +1273,16 @@ class PitchTools:
 
         warp_back = np.linalg.inv(warp) if warp is not None else None
         show = self.calibrating and not self.virtual_on
-        lines_px = []
-        if show:
-            for line in self._pitch_lines:
+
+        def mapped(polylines):
+            out = []
+            for line in polylines:
                 points = apply(warp_back, line) if warp_back is not None else line
-                lines_px.append([(float(x), float(y)) for x, y in points])
-        self.view.pitch_lines = lines_px
+                out.append([(float(x), float(y)) for x, y in points])
+            return out
+
+        self.view.pitch_lines = mapped(self._pitch_lines) if show else []
+        self.view.field_lines = mapped(self._field_lines) if show else []
         self.view.calib_marks = self._calibration_marks(warp_back) if show else []
         self.view.update()
         if self.pitch_dock.isVisible():
@@ -894,11 +1291,11 @@ class PitchTools:
     def _update_pitch_view(self, frame: int, warp) -> None:
         if self._projector is None:
             self.pitch_panel.show_positions(
-                self.pitch_dims, [], "No pitch calibration: Analysis > Calibrate pitch"
+                self.play_dims, [], "No pitch calibration: Analysis > Calibrate pitch"
             )
             return
         if self.overlay is None:
-            self.pitch_panel.show_positions(self.pitch_dims, [], "No analysis loaded")
+            self.pitch_panel.show_positions(self.play_dims, [], "No analysis loaded")
             return
         detections = self._ball_shown(self.overlay.at(frame))
         pts = self.video.index.pts_of(frame) if self.video is not None else 0
@@ -913,7 +1310,7 @@ class PitchTools:
         caption = f"{people} on the pitch" + (", ball (approximate)" if ball else "")
         if smoothed is None and self.smoother.running:
             caption += "; raw positions until smoothed"
-        self.pitch_panel.show_positions(self.pitch_dims, positions, caption, colors)
+        self.pitch_panel.show_positions(self.play_dims, positions, caption, colors)
 
     def toggle_pitch_view(self) -> None:
         self.pitch_dock.setVisible(not self.pitch_dock.isVisible())

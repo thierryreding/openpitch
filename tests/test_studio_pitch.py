@@ -306,3 +306,68 @@ def test_pitch_view_smooths_positions(app, window):
     # A new calibration drops the smoothed positions and smooths again.
     window._save_calibration([CalibrationPoint(name=n, image=_pixel(lm[n])) for n in NAMES[:-1]])
     assert window._smoothed is None
+
+
+def test_a_field_on_the_calibrated_pitch(app, window):
+    """docs/decisions/0024: tick the field mode, click its cones, and the pitch view,
+    the lines and the pitch area follow the field."""
+    from openpitch.core.pitch.calibration import CalibrationPoint
+    from openpitch.core.schema.annotations import Annotations
+
+    window.calibrate_action.trigger()
+    panel = window.calibrate_panel
+    assert not panel.field_check.isEnabled()  # not calibrated yet
+    assert "Calibrate the camera on the full-size pitch" in panel.field_check.toolTip()
+    window.pitch_dims = DIMS
+    lm = landmarks(DIMS)
+    window._save_calibration([CalibrationPoint(name=n, image=_pixel(lm[n])) for n in NAMES])
+    assert panel.field_check.isEnabled()
+
+    panel.field_check.setChecked(True)
+    assert panel.field_mode and panel.field_box.isVisibleTo(panel)
+    assert not panel.pitch_box.isVisibleTo(panel)
+    assert panel.diagram.pickable is not None and "left_box_far" not in panel.diagram.pickable
+    assert panel.selected == "corner_near_left"
+    # A 16 x 10 m field around (8, 6) on the pitch: its corners clicked as seen.
+    corners = {
+        "corner_near_left": (0.0, 1.0),
+        "corner_far_left": (0.0, 11.0),
+        "corner_near_right": (16.0, 1.0),
+        "corner_far_right": (16.0, 11.0),
+    }
+    for name, xy in corners.items():
+        panel.select(name)
+        _click_source(app, window, *_pixel(xy))
+    field = window.field
+    assert field is not None and field.ready and field.fit.measured
+    # Clicks land on whole widget pixels: the far side moves most.
+    assert (field.dims.length, field.dims.width) == pytest.approx((16.0, 10.0), abs=1.0)
+    assert panel.summary.text().startswith("Field 1")
+    assert window.calibration.ready and len(window.calibration.points) == len(NAMES)
+    assert window.view.field_lines  # drawn in the video while calibrating
+    assert len(window.view.calib_marks) == 4  # the field's marks, draggable
+    assert window.play_dims == field.dims
+    saved = Annotations.load(window.annotations.path).view()
+    assert saved.field is not None and saved.field.ready
+
+    # The pitch view is the field's.
+    window.pitch_view_action.trigger()
+    _until(app, lambda: window.pitch_panel.diagram.dims == field.dims)
+
+    # A pitch area from the field.
+    panel.field_area_button.click()
+    assert window.view.area is not None and len(window.view.area) >= 4
+
+    # Its size known: given, two marks are enough.
+    panel.field_size_mode.setCurrentIndex(1)
+    panel.field_spins["length"].setValue(18.0)
+    assert window.field.size_given and window.field.dims.length == 18.0
+
+    # Off again: the pitch's own controls; removing the field.
+    panel.field_check.setChecked(False)
+    assert panel.pitch_box.isVisibleTo(panel) and panel.diagram.pickable is None
+    panel.field_check.setChecked(True)
+    panel.field_remove_button.click()
+    assert window.field is None and not panel.field_mode
+    assert window.play_dims == DIMS
+    assert Annotations.load(window.annotations.path).view().field is None

@@ -201,6 +201,8 @@ class VideoView(QWidget):
         #: landmark projects, all in source pixels of the frame on screen.
         self.calibrating = False
         self.pitch_lines: list[list[tuple[float, float]]] = []
+        #: The lines of the field played on (docs/decisions/0024), drawn in their colour.
+        self.field_lines: list[list[tuple[float, float]]] = []
         self.calib_marks: list = []
         self.ball_label: tuple[float, float, float, float] | None = None
         self.label_caption = ""
@@ -700,7 +702,9 @@ class VideoView(QWidget):
             self._paint_area(p)
         if self.labeling and self.source_size is not None:
             self._paint_label(p, target)
-        if (self.pitch_lines or self.calib_marks) and self.source_size is not None:
+        if (
+            self.pitch_lines or self.field_lines or self.calib_marks
+        ) and self.source_size is not None:
             self._paint_pitch(p)
         if self.zooms and self.zoom.zoomed:
             self._paint_zoom(p, visible)
@@ -750,6 +754,7 @@ class VideoView(QWidget):
             p.drawText(box, Qt.AlignmentFlag.AlignCenter, self.label_caption)
 
     PITCH_COLOR = "#ff40c0"
+    FIELD_COLOR = "#30e0ff"
 
     def _paint_pitch(self, p: QPainter) -> None:
         """The pitch lines of the fitted camera, and the clicked points: a cross, its
@@ -762,6 +767,13 @@ class VideoView(QWidget):
             p.setPen(QPen(shadow, 3.0))
             p.drawPolyline(poly)
             p.setPen(QPen(color, 1.5))
+            p.drawPolyline(poly)
+        field = QColor(self.FIELD_COLOR)
+        for line in self.field_lines:
+            poly = QPolygonF([self.to_widget(x, y) for x, y in line])
+            p.setPen(QPen(shadow, 3.5))
+            p.drawPolyline(poly)
+            p.setPen(QPen(field, 2.0))
             p.drawPolyline(poly)
         mark = QColor("#ffd400")
         dragged = self._dragged("calib")

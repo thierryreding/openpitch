@@ -692,7 +692,7 @@ class ShapeTools:
         self._shape_token += 1
         self.shape_worker.compute(
             self._shape_token, path, kwargs, self._smoothed[1], self.teams, frame_times,
-            self.pitch_dims,
+            self.play_dims,
         )  # fmt: skip
 
     def _shape_smoothing(self, fraction: float) -> None:

@@ -378,6 +378,31 @@ the edges of the picture. Studio fits that bending too, from the same points. It
 about 8 points or more, spread right into the corners and along the edges of the
 picture. The pitch lines then follow the curved lines in the video.
 
+#### A small field on the pitch
+Small-sided games are often played on fields marked with cones on a full-size pitch,
+sometimes two side by side, each filmed by its own camera. Calibrate the camera on the
+full-size pitch first, as above: its size from the map (the cones do not show on it)
+and the landmarks of the part you see; half the pitch is fine. Then:
+1. Tick **Small field on the pitch (cones)** at the top of the panel. It is greyed out
+   until the camera is calibrated.
+2. Pick a mark of the field on the diagram, as you see it from the camera: the near
+   left corner is the cone nearest you on the left, and so on. Then click that cone in
+   the video, at its foot. Do the four corners; the middles of the near and far sides,
+   the centre and the goal posts help too.
+3. With the four corners (or three marks across both sides), the field is measured:
+   the panel gives its size and how far each cone is off. Its lines are drawn in cyan
+   over the video. If you know its size, choose "Its size is known" and enter it; then
+   two cones are enough.
+4. **Pitch area from the field** sets the pitch area to the field and 3 m around it,
+   so detection and tracking leave out the other games next to it. Track players again
+   after changing it.
+
+From then on the pitch view, heatmaps, thirds and the team shape are on the field.
+The field's length is its longer side; for a field lying across the pitch, its far end
+counts as its right end. Remove field goes back to the full-size pitch. The cones'
+places are a little less certain on the far side (about a metre), so cones on both
+the near and the far side give a better field than the near ones only.
+
 View > Pitch view (Shift+P) shows the pitch from above with the players (in their
 team's color once teams are assigned, see Teams below, with their track number) and the ball at the
 playhead; people outside the pitch are faint. The ball's position is approximate: it is
