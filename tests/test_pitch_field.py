@@ -140,3 +140,34 @@ def test_field_marks_are_checked():
     with pytest.raises(ValueError, match="not a field mark"):
         FieldPoint(name="left_box_far", image=(1.0, 2.0))
     assert not PitchField(dims=pitch_dims(30, 20)).ready
+
+
+def test_cli_field(video):
+    from click.testing import CliRunner
+
+    from openpitch.cli import main
+
+    runner = CliRunner()
+    marks = _placed((10.0, 4.0), 0.0, 24.0, 16.0, CORNERS)
+    args = [f"-p{n}={_pixel(xy)[0]:.3f},{_pixel(xy)[1]:.3f}" for n, xy in marks]
+    result = runner.invoke(main, ["pitch", "field", str(video), *args])
+    assert result.exit_code == 1 and "calibrate the camera on the full-size pitch" in result.output
+
+    points = [CalibrationPoint(name=n, image=_pixel(landmarks(DIMS)[n])) for n in NAMES]
+    save_calibration(video, points, LENS, DIMS)
+    result = runner.invoke(main, ["pitch", "field", str(video), *args, "--area"])
+    assert result.exit_code == 0, result.output
+    assert "field: 24.0 x 16.0 m (measured), goals 5 m wide" in result.output
+    assert "4 marks: RMS 0.00 m" in result.output and "pitch area: the field" in result.output
+    result = runner.invoke(main, ["pitch", "check", str(video)])
+    assert "field: 24.0 x 16.0 m" in result.output
+
+    result = runner.invoke(
+        main, ["pitch", "field", str(video), args[0], args[3], "--size", "16x24"]
+    )
+    assert result.exit_code == 0, result.output
+    assert "field: 24.0 x 16.0 m (given)" in result.output
+    result = runner.invoke(main, ["pitch", "field", str(video), "-pleft_box_far=1,2"])
+    assert result.exit_code == 2 and "not a field mark" in result.output
+    result = runner.invoke(main, ["pitch", "field", str(video), "--remove"])
+    assert result.exit_code == 0 and "field removed" in result.output

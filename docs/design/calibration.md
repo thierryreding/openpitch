@@ -150,6 +150,41 @@ reference picture: the motion file's first reference, which is the video's first
 ([pipeline.md](pipeline.md), "Camera sway"); a point clicked on a later frame is mapped
 there through the motion file, and records the frame it was clicked on.
 
+## A field on the pitch
+[0024](../decisions/0024-a-field-on-the-calibrated-pitch.md); `openpitch.core.pitch.field`.
+A small-sided game is played on a field marked with cones on a full-size pitch. The
+camera is calibrated on the full-size pitch (the reference pitch: its size measured on
+a map, its landmarks clicked, as above). The field is a second, optional step:
+- Its marks are clicked in the video (`FieldPoint`: a name and a pixel of the
+  reference picture), named as seen from the camera: the four corners
+  (`corner_near_left` and so on), the middles of the near and far sides
+  (`halfway_near`, `halfway_far`), the centre and the goal posts (`left_post_near` and
+  so on, `goal_width` apart, 5 m by default). Other landmarks are refused: cones mark
+  nothing else.
+- The calibration turns each click into a point on the reference pitch's ground, and
+  `fit_field` fits the field's centre, angle and size: for a given angle the points in
+  the field's axes are linear in the centre and the half sizes (least squares), and the
+  angle is searched over the full turn in 2 degree steps, then refined by golden
+  section. A half turn with negative sizes fits as well, and is never taken. With the
+  size unknown it needs 3 marks that span both sides and measures the size; with the
+  size given (either way round, both are tried), 2 marks place it.
+- `orient` then turns the field so that its x axis runs along its longer side,
+  pointing right as seen from the camera, or away from it when the length points at
+  the camera (fields across a full-size pitch). The markings of a measured field are
+  scaled to its size (`pitch_dims`, as for the pitch library).
+- The view stores the field (`PitchField`: its `PitchDims`, the clicks, the centre and
+  angle on the reference pitch, the fit with each mark's error in meters). Calibrating
+  the camera again places it again from the same clicks.
+- `FieldCamera` wraps the calibrated camera so that its ground coordinates are the
+  field's: `Projector(..., field=...)` uses it, so positions, the outside flag,
+  smoothing, the pitch view and the team shape all work on the field unchanged, and
+  `project_lines` draws the field's lines into the video.
+- `field_area` makes a pitch area from the field: its rectangle and 3 m around it,
+  projected into the picture every 0.5 m, cut to the picture.
+
+On synthetic fields (tests/test_pitch_field.py), the centre, angle and size come back
+within 0.2 m, 1 degree and 0.5 m with 0.2 m of noise on each mark.
+
 ## Positions
 Pitch positions are derived on load and never stored (0003; `openpitch.core.pitch.project`).
 - The ground point of a detection is its `foot` when the detector gave one, else the
@@ -173,7 +208,7 @@ Pitch positions are derived on load and never stored (0003; `openpitch.core.pitc
   "Smoothed positions").
 
 ## Commands
-`openpitch pitch landmarks`, `calibrate`, `check` and `positions`
+`openpitch pitch landmarks`, `calibrate`, `field`, `check` and `positions`
 ([guide/commands.md](../guide/commands.md), "Calibrate the pitch and export positions").
 `calibrate` is non-interactive (the points on the command line), so tests and scripts
 use it too.

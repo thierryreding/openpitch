@@ -94,6 +94,32 @@ meters on the ground and in pixels: a point far off the others is usually a wron
 landmark or a wrong pixel. `check` shows the saved calibration again, fits it afresh
 and, for a rectilinear lens, compares it with a plain homography.
 
+### A small field on the pitch
+```sh
+uv run openpitch pitch field game.mp4 -p corner_near_left=410,2210 \
+    -p corner_far_left=1290,1405 -p corner_near_right=2950,2240 -p corner_far_right=2400,1410
+uv run openpitch pitch field game.mp4 -p corner_near_left=410,2210 \
+    -p corner_near_right=2950,2240 --size 40x25 --area
+uv run openpitch pitch field game.mp4 --remove
+```
+For a small-sided game on a field marked with cones on a full-size pitch: calibrate
+the camera on the full-size pitch first, with its size from the map and the landmarks
+of the half you see (`calibrate`, above). Then `field` places the field played on:
+each `-p NAME=X,Y` is one of its marks and its pixel, named as you see it from the
+camera: `corner_near_left`, `corner_far_left`, `corner_near_right`, `corner_far_right`,
+`halfway_near` and `halfway_far` (the middles of the near and far sides), `centre`,
+and the goal posts `left_post_near` and so on (`--goal-width`, 5 m by default). With
+the four corners (or three marks across both sides), the field's size is measured;
+with `--size LxW`, two marks are enough. It prints the size, where the field lies on
+the pitch and how far each mark is off: a mark far off the others is usually a wrong
+name or pixel. `--area` also sets the pitch area to the field and 3 m around it.
+
+From then on, positions, the pitch view and the team shape are on the field: its size,
+its goals, its thirds. The field's length becomes its longer side, and its right end
+is the one to the right as seen from the camera (the far one, for a field lying
+across the pitch). `--remove` goes back to the full-size pitch. See
+[design/calibration.md](../design/calibration.md), "A field on the pitch".
+
 ### The pitch's size
 ```sh
 uv run openpitch pitch measure --scale 1630,1012:1742,1012=20 \

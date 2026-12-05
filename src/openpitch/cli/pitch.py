@@ -320,6 +320,144 @@ def calibrate_cmd(
         click.echo(f"saved in {path}")
 
 
+def describe_field(field) -> list[str]:
+    """Lines about a placed field: its size, place and the error of each mark."""
+    if not field.ready:
+        return [f"field: {len(field.points)} marks, not placed yet (see the help)"]
+    d, fit = field.dims, field.fit
+    how = "measured" if fit is not None and fit.measured else "given"
+    out = [
+        f"field: {d.length:.1f} x {d.width:.1f} m ({how}), goals {d.goal_width:g} m wide",
+        f"  on the pitch: centre {field.centre[0]:+.1f}, {field.centre[1]:+.1f} m,"
+        f" length at {field.angle:+.1f} degrees",
+    ]
+    if fit is not None:
+        out.append(f"  {fit.points} marks: RMS {fit.rms_m:.2f} m, largest {fit.max_m:.2f} m")
+        for r in fit.residuals:
+            off = "misses the ground" if r.ground_m is None else f"{r.ground_m:.2f} m off"
+            out.append(f"    {r.name:18s} {off}")
+    return out
+
+
+@pitch_cmd.command("field")
+@click.argument("video", type=VIDEO)
+@click.option(
+    "-p",
+    "--point",
+    "points",
+    multiple=True,
+    metavar="NAME=X,Y",
+    help="A mark of the field and its pixel, named as seen from the camera:"
+    " corner_near_left, corner_far_left, corner_near_right, corner_far_right,"
+    " halfway_near, halfway_far (the middles of the near and far sides), centre,"
+    " left_post_near and so on. Repeat for each mark.",
+)
+@click.option("--add", is_flag=True, help="Add the marks to the saved ones (same name: replaced).")
+@click.option(
+    "--frame",
+    type=int,
+    help="The frame the pixels were read on (default: the first frame, the reference).",
+)
+@click.option(
+    "--size",
+    "size_text",
+    metavar="LxW",
+    help="The field's length and width in meters, when known: then 2 marks place it."
+    " Without it, the size is measured from the marks.",
+)
+@click.option(
+    "--goal-width",
+    type=float,
+    default=None,
+    help="Between the goal posts (meters; default 5).",
+)
+@click.option(
+    "--area",
+    "make_area",
+    is_flag=True,
+    help="Also set the pitch area (for detection and tracking) to the field and 3 m around it.",
+)
+@click.option("--remove", is_flag=True, help="Remove the field: the full-size pitch is played on.")
+def field_cmd(
+    video: Path,
+    points: tuple[str, ...],
+    add: bool,
+    frame: int | None,
+    size_text: str | None,
+    goal_width: float | None,
+    make_area: bool,
+    remove: bool,
+) -> None:
+    """Place the field played on, on the calibrated full-size pitch of VIDEO
+    (docs/decisions/0024): for a small-sided game on a field marked with cones.
+
+    Calibrate the camera on the full-size pitch first (openpitch pitch calibrate). Then
+    give the field's marks and their pixels; with its 4 corners (or 3 marks that span it)
+    the field's size is measured. Positions, the pitch view and the team shape then use
+    the field."""
+    from openpitch.core.pitch.calibration import CalibrationError
+    from openpitch.core.pitch.field import DEFAULT_GOAL_WIDTH, FieldPoint, field_area
+    from openpitch.core.pitch.measure import pitch_dims
+    from openpitch.core.pitch.project import load_view, save_field, to_reference
+    from openpitch.core.video import load_frame_index
+
+    index = load_frame_index(video)
+    if remove:
+        save_field(video, None)
+        click.echo("field removed: the full-size pitch is played on")
+        return
+    view = load_view(index.content_hash or "", video)
+    old = view.field if view is not None else None
+    gw = goal_width or (old.dims.goal_width if old is not None else DEFAULT_GOAL_WIDTH)
+    dims = None
+    if size_text is not None:
+        length, width = _size(size_text, "--size")
+        try:
+            dims = pitch_dims(max(length, width), min(length, width), {"goal_width": gw})
+        except ValueError as e:
+            raise click.ClickException(_reason(e)) from e
+    frame_pts = index.pts_of(frame) if frame is not None else None
+    marks = []
+    for text in points:
+        if "=" not in text:
+            raise click.BadParameter(f"a mark is NAME=X,Y: {text!r}")
+        name, _, pixel = text.partition("=")
+        try:
+            marks.append(FieldPoint(name=name, image=_pair(pixel, "the pixel"), pts=frame_pts))
+        except ValueError as e:
+            raise click.BadParameter(_reason(e)) from e
+    if frame is not None and marks:
+        from openpitch.core.schema.motion import MotionTrack, find_motion
+
+        found = find_motion(index.content_hash or "", video)
+        if found is not None:
+            mapped = to_reference(MotionTrack.load(found), frame, [m.image for m in marks])
+            marks = [
+                m.model_copy(update={"image": (round(float(x), 2), round(float(y), 2))})
+                for m, (x, y) in zip(marks, mapped, strict=True)
+            ]
+    if not marks and not add:
+        raise click.ClickException("no marks: give them with --point NAME=X,Y")
+    try:
+        field, path = save_field(video, marks, dims, add=add, goal_width=goal_width)
+    except CalibrationError as e:
+        raise click.ClickException(str(e)) from e
+    for line in describe_field(field):
+        click.echo(line)
+    if make_area:
+        if not field.ready:
+            raise click.ClickException("the field is not placed yet: no pitch area made")
+        from openpitch.core.schema.annotations import open_for_video
+
+        camera = load_view(index.content_hash or "", video).calibration.camera()
+        area = field_area(field, camera)
+        if area is None:
+            raise click.ClickException("too little of the field is in the picture")
+        open_for_video(video, index).update_view(area=area, area_from=None)
+        click.echo(f"pitch area: the field and 3 m around it, {len(area)} points")
+    click.echo(f"saved in {path}")
+
+
 @pitch_cmd.command("check")
 @click.argument("video", type=VIDEO)
 def check_cmd(video: Path) -> None:
@@ -351,6 +489,9 @@ def check_cmd(video: Path) -> None:
         click.echo(f"homography check: RMS {result.homography_rms_m:.2f} m on the ground")
     elif calibration.lens.kind == "cylinder":
         click.echo("homography check: none for a panorama (no homography maps it)")
+    if view.field is not None:
+        for line in describe_field(view.field):
+            click.echo(line)
 
 
 @pitch_cmd.command("positions")

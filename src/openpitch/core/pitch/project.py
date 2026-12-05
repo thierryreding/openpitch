@@ -398,6 +398,7 @@ def save_field(
     dims: PitchDims | None = None,
     *,
     add: bool = False,
+    goal_width: float | None = None,
     author: str | None = None,
     view_id: str | None = None,
 ):
@@ -405,7 +406,8 @@ def save_field(
     marks clicked in the video) on the video's calibrated pitch, and save it with the
     view. ``dims``: the field's size, when known (else it is measured). ``add``: add to
     the saved points (a mark clicked again replaces its old click). ``points`` None and
-    not ``add``: remove the field. Returns the field (None: removed) and the annotations
+    not ``add``: remove the field. ``goal_width``: between its posts (meters), else as
+    before (5 m for a new field). Returns the field (None: removed) and the annotations
     file. Raises ``CalibrationError`` without a calibration."""
     from openpitch.core.pitch.field import new_field, place_field
     from openpitch.core.schema.analysis import DEFAULT_VIEW
@@ -429,6 +431,10 @@ def save_field(
             new_field(dims)
             if base is None
             else base.model_copy(update={"dims": dims, "size_given": True})
+        )
+    if goal_width is not None and goal_width != base.dims.goal_width:
+        base = base.model_copy(
+            update={"dims": base.dims.model_copy(update={"goal_width": goal_width})}
         )
     merged = {p.name: p for p in (base.points if add else [])}
     merged.update({p.name: p for p in points or []})
