@@ -194,6 +194,29 @@ class PitchDiagram(QWidget):
             p.drawText(c + QPointF(6, -4), m.label)
 
 
+class PointTable(QTableWidget):
+    """The points' table: Delete or Backspace deletes the selected point
+    (``deleteRequested``). While it has the focus it takes those keys from the window's
+    Delete clip shortcut."""
+
+    deleteRequested = Signal()
+    KEYS = (Qt.Key.Key_Delete, Qt.Key.Key_Backspace)
+
+    def event(self, event) -> bool:
+        from PySide6.QtCore import QEvent
+
+        if event.type() == QEvent.Type.ShortcutOverride and event.key() in self.KEYS:
+            event.accept()  # the key comes to keyPressEvent, not to the shortcut
+            return True
+        return super().event(event)
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() in self.KEYS and self.selectionModel().selectedRows():
+            self.deleteRequested.emit()
+            return
+        super().keyPressEvent(event)
+
+
 def _outline(dims: PitchDims) -> list[list[tuple[float, float]]]:
     """A field's outline, halfway line and goal mouths (meters)."""
     hl, hw = dims.half
@@ -295,7 +318,9 @@ class CalibrationPanel(QWidget):
         self.next_label = QLabel()
         layout.addWidget(self.next_label)
 
-        self.table = QTableWidget(0, 3)
+        self.table = PointTable(0, 3)
+        self.table.setToolTip("Select a point and press Delete to delete it")
+        self.table.deleteRequested.connect(self._delete)
         self.table.setHorizontalHeaderLabels(["Landmark", "m", "px"])
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -455,6 +480,7 @@ class CalibrationPanel(QWidget):
                     item.setTextAlignment(Qt.AlignmentFlag.AlignRight)
                 self.table.setItem(row, col, item)
         self.table.resizeColumnsToContents()
+        self._restore_selection()
         self.diagram.done = {p.name for p in points}
         self.diagram.camera = None
         self.diagram.update()
@@ -565,6 +591,7 @@ class CalibrationPanel(QWidget):
                     item.setTextAlignment(Qt.AlignmentFlag.AlignRight)
                 self.table.setItem(row, col, item)
         self.table.resizeColumnsToContents()
+        self._restore_selection()
         self.diagram.done = {p.name for p in points if p.name}
         if calibration is not None and calibration.pose is not None:
             x, y, _ = calibration.pose.position
@@ -586,7 +613,17 @@ class CalibrationPanel(QWidget):
         if key is None and self._keys:
             key = self._keys[-1]
         if key is not None:
+            rows = self.table.selectionModel().selectedRows()
+            # The row that follows is selected after the table is filled again, so
+            # Delete can be pressed again.
+            self._reselect = rows[0].row() if rows else None
             self.deletePoint.emit(key)
+
+    def _restore_selection(self) -> None:
+        row = getattr(self, "_reselect", None)
+        self._reselect = None
+        if row is not None and self.table.rowCount():
+            self.table.selectRow(min(row, self.table.rowCount() - 1))
 
 
 class PitchViewPanel(QWidget):

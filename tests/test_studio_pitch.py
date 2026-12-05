@@ -377,3 +377,35 @@ def test_a_field_on_the_calibrated_pitch(app, window):
     assert window.field is None and not panel.field_mode
     assert window.play_dims == DIMS
     assert Annotations.load(window.annotations.path).view().field is None
+
+
+def test_delete_key_in_the_points_table(app, window):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    from openpitch.core.pitch.calibration import CalibrationPoint
+    from openpitch.core.schema.annotations import Event
+
+    pts = window.video.index.pts
+    clip = window.annotations.put(Event(title="kept", pts_start=int(pts[0]), pts_end=int(pts[30])))
+    window._refresh_clips()
+    window.selected = clip.id  # a selected clip, which the window's Delete would delete
+    window.calibrate_action.trigger()
+    window.pitch_dims = DIMS
+    lm = landmarks(DIMS)
+    window._save_calibration([CalibrationPoint(name=n, image=_pixel(lm[n])) for n in NAMES])
+    table = window.calibrate_panel.table
+    assert table.rowCount() == len(NAMES)
+    table.setFocus()
+    QTest.keyClick(table, Qt.Key.Key_Delete)  # nothing selected: nothing deleted
+    assert len(window.calibration.points) == len(NAMES)
+    table.selectRow(1)
+    QTest.keyClick(table, Qt.Key.Key_Delete)
+    names = [p.name for p in window.calibration.points]
+    assert names == NAMES[:1] + NAMES[2:]
+    # The next row is selected: Backspace deletes it too.
+    assert table.selectionModel().selectedRows()[0].row() == 1
+    QTest.keyClick(table, Qt.Key.Key_Backspace)
+    assert [p.name for p in window.calibration.points] == NAMES[:1] + NAMES[3:]
+    # The window's Delete clip shortcut did not get the keys.
+    assert window.annotations.get(clip.id) is not None

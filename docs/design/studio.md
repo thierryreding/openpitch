@@ -220,7 +220,9 @@ Analysis > Calibrate pitch ([calibration.md](calibration.md),
 dock (`openpitch.studio.pitchcal`): the pitch's size and markings, a pitch diagram to
 pick the next landmark (dots; placed ones filled, the next ringed), the points with
 their residuals in meters and pixels, the camera's position and angles and the RMS
-error, Delete point and Done. The window side is a mixin of the main window
+error, Delete point and Done. In the list, Delete or Backspace deletes the selected
+point (`PointTable` takes those keys from the window's Delete clip shortcut while it
+has the focus, through Qt's shortcut override) and selects the next one. The window side is a mixin of the main window
 (`PitchTools`); the fitting is core's.
 - Clicks on the picture place the selected landmark, in source pixels of the frame on
   screen, mapped to the reference picture through the motion file. Zoomed in, a click

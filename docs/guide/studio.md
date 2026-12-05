@@ -365,7 +365,9 @@ clips. Do it once per video (or per recording, if the camera was moved).
    pitch lines are drawn over the video in pink: if they lie on the real lines, the
    calibration is good. Each point shows a short pink line to where its landmark should
    be, and the list gives its error in meters and pixels. A point far off the others
-   is usually the wrong landmark: select it and Delete point, then click it again.
+   is usually the wrong landmark: select it in the list and press Delete (or Delete
+   point), then click it again. The next row is selected, so Delete can be pressed
+   again.
 5. The panel also shows where the camera is: its height should match the mast or
    tripod. Done or Esc ends.
 
