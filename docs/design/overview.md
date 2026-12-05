@@ -94,7 +94,10 @@ Phase 1 was accepted on 2026-11-08. Phases 2-6 are still proposed.
    profiles found by camera and mode
    ([0022](../decisions/0022-shared-camera-profiles.md)). Pitch sizes come from a
    per-user library, measured on a map
-   ([0021](../decisions/0021-pitch-library-and-measuring-on-a-map.md)).
+   ([0021](../decisions/0021-pitch-library-and-measuring-on-a-map.md)). A small-sided game's
+   field marked with cones is placed on the calibrated full-size pitch and measured on
+   the way ([0024](../decisions/0024-a-field-on-the-calibrated-pitch.md): `openpitch
+   pitch field`, the field mode of Calibrate pitch).
 4. Falcon PTZ homography propagation, team assignment (click-to-seed), twin-mode views,
    auto-calibration. Team assignment is built under
    [0020](../decisions/0020-team-assignment-from-shirt-colours.md) (accepted): shirt
