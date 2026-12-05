@@ -45,4 +45,4 @@ Template:
 | [0021](0021-pitch-library-and-measuring-on-a-map.md) | Pitch sizes are measured on a map and kept in a per-user library | accepted |
 | [0022](0022-shared-camera-profiles.md) | Camera profiles are shared without what identifies a camera, and found by mode | accepted |
 | [0023](0023-smoothed-positions-and-team-shape.md) | Positions are smoothed per track on load, and the first analysis is the team shape | accepted |
-| [0024](0024-a-field-on-the-calibrated-pitch.md) | The pitch played on can be a field placed on the calibrated pitch | proposed |
+| [0024](0024-a-field-on-the-calibrated-pitch.md) | The full-size pitch is calibrated first; a smaller field can be placed on it | proposed |

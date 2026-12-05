@@ -1,12 +1,16 @@
-# 0024: The pitch played on can be a field placed on the calibrated pitch
+# 0024: The full-size pitch is calibrated first; a smaller field can be placed on it
 
 - Status: proposed
 - Date: 2026-12-05
 
 ## Context
-Youth games are often played across or inside a full-size pitch, on small fields
-marked with cones or flat markers, often two or more games side by side. One camera
-films one such field, and with it half or more of the full-size pitch.
+The main case OpenPitch is built for is a game on a full-size pitch, filmed by one or
+two cameras: teams move up to it as they grow (11-a-side from about U13), and that is
+where team analyses matter most. Younger teams, though, play small-sided games across
+or inside a full-size pitch, on fields marked with cones or flat markers, often two or
+more games side by side, and they are the teams least likely to afford a commercial
+sports camera, so a DIY setup serves them first. One camera then films one small field,
+and with it half or more of the full-size pitch.
 
 Calibration (0019) fits the camera to landmarks of the pitch the view has: its lines
 and their crossings. The small field has no lines, only a few cones, often at the
@@ -20,6 +24,19 @@ shape of 0023) needs the pitch that is played on: its size, which side is which 
 what is out.
 
 ## Decision
+- **The same first steps for every game.** Whatever is played on it:
+  1. The full-size pitch's size is measured on a satellite map (0021) or taken from the
+     pitch library.
+  2. The camera is calibrated on its landmarks as in 0019: corners, the halfway line,
+     the centre circle, the penalty and goal areas, goal posts where goals stand. The
+     landmarks of the half the camera sees are enough; points need not cover the whole
+     pitch.
+
+  That calibrated full-size pitch is the pitch played on by default: a full-size game
+  needs nothing more.
+- **For a smaller game, a field on top.** Its marks (cones) are clicked as a second,
+  separate step on the calibrated camera, below. Its scale comes from the full-size
+  pitch's measured size, through the calibration.
 - **Two pitches in a view.** The view's pitch and calibration stay what 0019 made them:
   the pitch whose lines the camera is calibrated on (here the full-size one), now
   called the reference pitch where the difference matters. A view may also have a
@@ -73,8 +90,11 @@ what is out.
   in the field's coordinates. Nothing in them changes but the pitch they get.
 
 ## Consequences
+- A full-size game is calibrated exactly as before, and nothing about it changes.
 - Small-sided and twin games get positions, heatmaps and team shapes on the pitch that
-  is played on, and their fields get measured on the way.
+  is played on, and their fields get measured on the way. The full-size pitch's
+  calibration of a camera stays valid for every game filmed from the same place, so a
+  tournament day with several rounds on the same fields is calibrated once.
 - A field's corners inherit the calibration's error: on the far side of a pitch filmed
   from a few meters up, about a metre. A field placed with points on both its near and
   far sides is better than one fitted from its near corners only.
