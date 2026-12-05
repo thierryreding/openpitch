@@ -1,6 +1,6 @@
 # 0024: The full-size pitch is calibrated first; a smaller field can be placed on it
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-05
 
 ## Context
