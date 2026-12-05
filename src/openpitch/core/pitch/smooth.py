@@ -331,14 +331,16 @@ def smooth_job(
     calibration,
     dims,
     motion: str | None = None,
+    field=None,
     *,
     spec: SmoothSpec | None = None,
     progress=None,
     cancel=None,
 ) -> SmoothedTracks:
     """Every track of a tracked analysis smoothed, as a job (``openpitch.core.jobs``),
-    with the calibration and pitch given (Studio's, which may be newer than the saved
-    one) and the motion file ``motion`` (None: the camera does not move). Segments end
+    with the calibration, pitch and field given (Studio's, which may be newer than the
+    saved ones; ``field``: the pitch played on, docs/decisions/0024) and the motion file
+    ``motion`` (None: the camera does not move). Segments end
     at track ends and gaps only: teams are left to the caller, so marks do not need it
     again."""
     from openpitch.core.jobs import checked_progress
@@ -350,7 +352,7 @@ def smooth_job(
     if header is None:
         raise ValueError(f"{analysis}: not an analysis file")
     track = MotionTrack.load(motion) if motion else None
-    projector = Projector(calibration, dims, track)
+    projector = Projector(calibration, dims, track, field=field)
     rows = positions(analysis, projector, checked_progress(progress, cancel), jacobian=True)
     tracks = smooth_positions(rows, Fraction(header.video.time_base), spec)
     return SmoothedTracks.of(tracks)

@@ -98,10 +98,21 @@ class Projector:
         dims: PitchDims | None = None,
         motion=None,
         margin: float = DEFAULT_MARGIN,
+        field=None,
     ) -> None:
+        """``dims``: the reference pitch the camera is calibrated on. ``field``: the
+        pitch played on, when it is a field placed on it (``openpitch.core.pitch.field.
+        PitchField``, docs/decisions/0024): positions and ``dims`` are then the
+        field's."""
         self.calibration = calibration
         self.camera: Camera = calibration.camera()
         self.dims = dims or PitchDims()
+        self.field = field if field is not None and field.ready else None
+        if self.field is not None:
+            from openpitch.core.pitch.field import FieldCamera
+
+            self.camera = FieldCamera(self.camera, self.field)  # type: ignore[assignment]
+            self.dims = self.field.dims
         #: ``openpitch.core.schema.motion.MotionTrack`` or None (a still camera).
         self.motion = motion
         self.margin = margin
@@ -254,7 +265,7 @@ def projector_for_analysis(
         track = MotionTrack.load(found) if found is not None else None
     elif motion:
         track = MotionTrack.load(motion)  # type: ignore[arg-type]
-    return Projector(view.calibration, view.pitch, track, margin)
+    return Projector(view.calibration, view.pitch, track, margin, view.field)
 
 
 def positions(
@@ -372,5 +383,59 @@ def save_calibration(
     old = annotations.view(view_id)
     dims = dims or (old.pitch if old is not None else None) or PitchDims()
     calibration = calibrate(points, lens, dims, author=author)
-    annotations.update_view(view_id, pitch=dims, calibration=calibration)
+    field = old.field if old is not None else None
+    if field is not None and calibration.ready:
+        from openpitch.core.pitch.field import place_field
+
+        field = place_field(field, calibration.camera(), author=author)  # same clicks
+    annotations.update_view(view_id, pitch=dims, calibration=calibration, field=field)
     return calibration, annotations.path
+
+
+def save_field(
+    video: str | os.PathLike[str],
+    points=None,
+    dims: PitchDims | None = None,
+    *,
+    add: bool = False,
+    author: str | None = None,
+    view_id: str | None = None,
+):
+    """Place the field played on (docs/decisions/0024) from ``points`` (``FieldPoint``,
+    marks clicked in the video) on the video's calibrated pitch, and save it with the
+    view. ``dims``: the field's size, when known (else it is measured). ``add``: add to
+    the saved points (a mark clicked again replaces its old click). ``points`` None and
+    not ``add``: remove the field. Returns the field (None: removed) and the annotations
+    file. Raises ``CalibrationError`` without a calibration."""
+    from openpitch.core.pitch.field import new_field, place_field
+    from openpitch.core.schema.analysis import DEFAULT_VIEW
+    from openpitch.core.schema.annotations import open_for_video
+    from openpitch.core.video import load_frame_index
+
+    video = Path(video)
+    annotations = open_for_video(video, load_frame_index(video))
+    view_id = view_id or DEFAULT_VIEW
+    old = annotations.view(view_id)
+    if points is None and not add:
+        annotations.update_view(view_id, field=None)
+        return None, annotations.path
+    if old is None or old.calibration is None or not old.calibration.ready:
+        raise CalibrationError(
+            "calibrate the camera on the full-size pitch first: openpitch pitch calibrate"
+        )
+    base = old.field if (add and old.field is not None) else None
+    if base is None or dims is not None:
+        base = (
+            new_field(dims)
+            if base is None
+            else base.model_copy(update={"dims": dims, "size_given": True})
+        )
+    merged = {p.name: p for p in (base.points if add else [])}
+    merged.update({p.name: p for p in points or []})
+    field = place_field(
+        base.model_copy(update={"points": list(merged.values())}),
+        old.calibration.camera(),
+        author=author,
+    )
+    annotations.update_view(view_id, field=field)
+    return field, annotations.path

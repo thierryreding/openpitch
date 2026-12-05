@@ -36,6 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from openpitch import __version__
 from openpitch.core.pitch.calibration import PitchCalibration
+from openpitch.core.pitch.field import PitchField
 from openpitch.core.pitch.model import PitchDims
 from openpitch.core.schema import userfile
 from openpitch.core.schema.analysis import DEFAULT_VIEW
@@ -258,7 +259,8 @@ class View(BaseModel):
     calibration. The pitch area is a polygon in source pixels around the pitch, drawn by
     the user (``openpitch.core.pitch.PitchArea``). The pitch is its size and markings
     (``openpitch.core.pitch.model.PitchDims``), and the calibration the clicked
-    landmarks with the camera fitted to them (docs/decisions/0019). Change one of them
+    landmarks with the camera fitted to them (docs/decisions/0019). A field is the
+    pitch played on when it is not that pitch (docs/decisions/0024). Change one of them
     with ``model_copy`` of the current view, so the others stay.
     """
 
@@ -274,8 +276,12 @@ class View(BaseModel):
     #: The pitch's size and markings (None: not entered; the standard full size is
     #: assumed where one is needed).
     pitch: PitchDims | None = None
-    #: The pitch calibration (docs/decisions/0019).
+    #: The pitch calibration (docs/decisions/0019), on the pitch above (the reference
+    #: pitch).
     calibration: PitchCalibration | None = None
+    #: The pitch played on when it is a field placed on the reference pitch (a
+    #: small-sided game's, docs/decisions/0024); None: the reference pitch itself.
+    field: PitchField | None = None
     #: Names and colours of the teams (docs/decisions/0020); empty: not named.
     teams: list[TeamInfo] = []
     author: str | None = None
