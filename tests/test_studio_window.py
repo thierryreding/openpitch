@@ -1389,3 +1389,44 @@ def test_a_data_pack_is_unpacked_on_opening(app, videos, tmp_path):
         assert w.job is None
     finally:
         w.close()
+
+
+def test_fixed_ball_spots_are_shown(app, window):
+    from openpitch.core.schema.analysis import (
+        AnalysisVideo,
+        AnalysisWriter,
+        Detection,
+        Frame,
+        Header,
+        default_analysis_path,
+    )
+
+    index = window.video.index
+    video = AnalysisVideo(
+        content_hash=index.content_hash, width=64, height=48, time_base="1/30", frame_count=90
+    )
+    spots = {
+        "radius": 3.0,
+        "slices": 12,
+        "share": 0.9,
+        "spots": [[20, 30, 0.95]],
+        "points": [[5, 6]],
+    }
+    path = default_analysis_path(window.video.path, index.content_hash)
+    path = path.with_name(path.name.replace(".analysis", ".tracks.analysis"))
+    header = Header(video=video, params={"stage": "track", "ball": {}, "ball_spots": spots})
+    with AnalysisWriter.open(path, header) as w:
+        for f in range(90):
+            dets = [Detection(cls="person", conf=0.9, bbox=(10, 10, 16, 30), track_id=2)]
+            w.write(Frame(frame=f, pts=index.pts_of(f), detections=dets))
+    window.loader.load(path)
+    _until(app, lambda: window.overlay is not None)
+    assert window.view.fixed_spots is None
+    window.show_fixed_spots_action.trigger()
+    assert window.view.fixed_spots == [(20, 30, 3.0), (5, 6, 3.0)]
+    assert "1 with ball candidates in at least 90% of 12 minutes, 1 clicked cones" in (
+        window.statusBar().currentMessage()
+    )
+    window.view.grab()  # paints the rings
+    window.show_fixed_spots_action.trigger()
+    assert window.view.fixed_spots is None

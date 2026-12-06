@@ -180,6 +180,9 @@ class VideoView(QWidget):
         #: own colour), and whether clicks mark teams (``teamClicked``).
         self.team_colors: list[str | None] = []
         self.marking_teams = False
+        #: Fixed spots ball selection left out (cones): ``(x, y, radius)`` in source
+        #: pixels of the reference picture (mapped like the area), or None.
+        self.fixed_spots: list[tuple[float, float, float]] | None = None
         #: The pitch area in source pixels, and the one being drawn.
         self.area: list[tuple[float, float]] | None = None
         self.area_draft: list[tuple[float, float]] | None = None
@@ -700,6 +703,8 @@ class VideoView(QWidget):
             self._paint_detections(p, target)
         if self.source_size is not None and (self.area or self.area_draft is not None):
             self._paint_area(p)
+        if self.source_size is not None and self.fixed_spots:
+            self._paint_fixed_spots(p)
         if self.labeling and self.source_size is not None:
             self._paint_label(p, target)
         if (
@@ -793,6 +798,29 @@ class VideoView(QWidget):
             p.drawLine(c - QPointF(6, 0), c + QPointF(6, 0))
             p.drawLine(c - QPointF(0, 6), c + QPointF(0, 6))
             p.drawText(c + QPointF(7, -5), label)
+
+    FIXED_COLOR = "#ff6040"
+
+    def set_fixed_spots(self, spots: list[tuple[float, float, float]] | None) -> None:
+        if spots != self.fixed_spots:
+            self.fixed_spots = spots
+            self.update()
+
+    def _paint_fixed_spots(self, p: QPainter) -> None:
+        """Dashed rings at the fixed spots (cones), where they are in this frame."""
+        assert self.fixed_spots is not None and self._target is not None
+        if self.area_map is not None:
+            return  # not drawn through the virtual camera
+        points = [(x, y) for x, y, _ in self.fixed_spots]
+        if self.area_warp is not None:
+            points = [(float(x), float(y)) for x, y in map_points(self.area_warp, points)]
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(QPen(QColor(self.FIXED_COLOR), 1.5, Qt.PenStyle.DashLine))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        scale = self._target.width() / self.source_size[0]  # type: ignore[index]
+        for (x, y), (_, _, r) in zip(points, self.fixed_spots, strict=True):
+            radius = max(5.0, r * scale)
+            p.drawEllipse(self.to_widget(x, y), radius, radius)
 
     def _paint_area(self, p: QPainter) -> None:
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -1387,6 +1415,14 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
             view, "Show people off the pitch", None, self._update_overlay
         )
         self.show_off_pitch_action.setCheckable(True)
+        self.show_fixed_spots_action = self._action(
+            view, "Show fixed ball spots", None, self._toggle_fixed_spots
+        )
+        self.show_fixed_spots_action.setCheckable(True)
+        self.show_fixed_spots_action.setToolTip(
+            "Rings where tracking found ball candidates nearly all the time (cones, marks)"
+            " and the clicked cones: never taken for the ball"
+        )
         self.all_whistles_action = self._action(
             view, "Show all whistle-like sounds", None, self._toggle_all_whistles
         )
@@ -1766,8 +1802,40 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
             source = (self.video.info.width, self.video.info.height)
             detections, off = self.virtual.detections(detections, off, source)
         self.view.set_detections(detections, off, self.team_colors(detections, frame))
+        self.view.set_fixed_spots(self._fixed_spots())
         self._update_pitch(frame, warp)
         self._update_label_view()
+
+    def _toggle_fixed_spots(self) -> None:
+        self._update_overlay()
+        if self.show_fixed_spots_action.isChecked():
+            self.statusBar().showMessage(self.fixed_spots_summary())
+
+    def _fixed_spots(self) -> list[tuple[float, float, float]] | None:
+        """The fixed ball spots of the tracked analysis on screen, when shown."""
+        if self.overlay is None or not self.show_fixed_spots_action.isChecked():
+            return None
+        from openpitch.core.track.ball import FixedSpots
+
+        found = self.overlay.analysis.header.params.get("ball_spots")
+        if not found:
+            return None
+        spots = FixedSpots.model_validate(found)
+        r = spots.radius
+        return [(x, y, r) for x, y, _ in spots.spots] + [(x, y, r) for x, y in spots.points]
+
+    def fixed_spots_summary(self) -> str:
+        """What the fixed spots of the analysis on screen are, for the status bar."""
+        from openpitch.core.track.ball import FixedSpots
+
+        found = self.overlay.analysis.header.params.get("ball_spots") if self.overlay else None
+        if not found:
+            return "No fixed ball spots: track the players again to find them."
+        spots = FixedSpots.model_validate(found)
+        return (
+            f"Fixed ball spots: {len(spots.spots)} with ball candidates in at least"
+            f" {spots.share:.0%} of {spots.slices} minutes, {len(spots.points)} clicked cones"
+        )
 
     def _ball_shown(self, detections: list[Detection]) -> list[Detection]:
         """Detection runs keep weak ball candidates for ball selection (dozens a frame);
@@ -3068,8 +3136,16 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
             area=self.view.area,
             periods=self.periods() or None,
             motion=self.motion_path,
+            fixed_points=self._field_marks(),
         )
         return self._run_job(job, label, "Tracking", done)
+
+    def _field_marks(self) -> list[tuple[float, float]] | None:
+        """The clicked marks (cones), never taken for the ball."""
+        from openpitch.core.pitch.project import cone_marks
+
+        view = self.annotations.view(DEFAULT_VIEW) if self.annotations else None
+        return cone_marks(view) or None
 
     def _track_reason(self) -> str | None:
         """Why Track players is unavailable now, or None when it is available."""

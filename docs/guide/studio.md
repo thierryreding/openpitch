@@ -320,6 +320,13 @@ filled-in position like a detected one. Without tracking, Studio shows only the 
 best with tiled detection (Detection settings > Tiles), since a ball on
 the far side is only a few pixels wide, and only on a camera that stays still.
 
+White cones look like a ball to the detector. Tracking leaves out spots where possible
+balls show up in nearly every minute of the playing time (90% by default), and the
+cones you clicked for the field or the calibration: the ball is never chosen there,
+though one rolling past is followed across. View > Show fixed ball spots draws them as
+dashed red rings, and the status bar says how many there are, so one look shows whether
+they are the cones. Tracking files made before this have none: run Track players again.
+
 ### Pitch area
 Tell Studio where the pitch is, so people next to it are left out:
 1. Analysis > Draw pitch area.
