@@ -191,6 +191,30 @@ def test_make_proxy_from_studio(app, window):
     assert window.video.proxy.path == proxy_module.proxy_cache_path(window.index.content_hash)
 
 
+def test_ruler_scrubs_over_clips(app, window):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    from openpitch.studio.timeline import RULER_H
+
+    window.seek(10)
+    window.mark_in()
+    window.seek(40)
+    window.mark_out()  # [10, 41), selected
+    window.cancel_mark()  # deselects
+    tl = window.timeline
+    tl.resize(900, tl.height())
+    x = round(tl.x_of(tl.time_of(25)))
+    left, none = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+    QTest.mousePress(tl, left, none, QPoint(x, RULER_H // 2))
+    QTest.mouseMove(tl, QPoint(round(tl.x_of(tl.time_of(30))), RULER_H // 2))
+    QTest.mouseRelease(tl, left, none, QPoint(round(tl.x_of(tl.time_of(30))), RULER_H // 2))
+    assert window.current == 30 and window.selected is None  # seeks, selects nothing
+    image = tl.grab().toImage()
+    px = round(tl.x_of(tl.time_of(30)))
+    assert image.pixelColor(px, RULER_H // 2).name() != image.pixelColor(2, 2).name()  # box
+
+
 def test_drag_clip_edges(app, window):
     from PySide6.QtCore import QPoint, QPointF, Qt
     from PySide6.QtTest import QTest

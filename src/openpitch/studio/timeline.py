@@ -6,9 +6,11 @@ frame), so variable frame rate footage is drawn true to time. Each clip is drawn
 the range as marked, and around it the keyframe-snapped range that the export copies
 (docs/decisions/0006).
 
-Mouse: click or drag to seek (``scrubbed``), clicking a clip also selects it. Dragging
-the edge of a clip's marked range moves its In or Out (``edgeDragged``). Wheel zooms
-around the pointer, Shift+wheel (or a horizontal wheel) pans.
+The playhead is a box on the ruler holding the current time, with a thin line under it
+through the lanes. Mouse: click or drag to seek (``scrubbed``); in the ruler band that
+always seeks, even over clips. Clicking a clip also selects it. Dragging the edge of a
+clip's marked range moves its In or Out (``edgeDragged``). Wheel zooms around the
+pointer, Shift+wheel (or a horizontal wheel) pans.
 
 Whistles (the video's whistles file) are ticks in a lane of their own at the bottom:
 the referee's in orange, the long ones (ends of halves) taller, other whistle-like
@@ -38,7 +40,9 @@ from PySide6.QtWidgets import QSizePolicy, QToolTip, QWidget
 
 from openpitch.core.video import FrameIndex
 
-RULER_H = 22
+RULER_H = 30
+#: The playhead's colour (its box on the ruler and its line).
+PLAYHEAD_COLOR = "#d9534f"
 CLIP_LANE_H = 26
 KEY_LANE_H = 10
 WHISTLE_LANE_H = 12
@@ -323,6 +327,10 @@ class Timeline(QWidget):
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() != Qt.MouseButton.LeftButton or self.index is None:
             return
+        if event.position().y() < RULER_H:  # the ruler band (and the playhead's box)
+            self._dragging = True
+            self._seek_to(event.position().x(), True)
+            return
         whistle = self.whistle_at(event.position())
         if whistle is not None:
             self.scrubbed.emit(self.frame_at_time(whistle.t), False)
@@ -393,7 +401,7 @@ class Timeline(QWidget):
         pal = self.palette()
         width, height = self.width(), self.height()
         p.fillRect(self.rect(), pal.base())
-        p.fillRect(QRectF(0, 0, width, RULER_H), pal.alternateBase())
+        p.fillRect(QRectF(0, 0, width, RULER_H), pal.window().color().darker(118))
         if self.index is None:
             return
         text = pal.text().color()
@@ -497,7 +505,30 @@ class Timeline(QWidget):
             p.drawLine(QPointF(x, RULER_H), QPointF(x, height))
             p.drawText(QPointF(x + 3, RULER_H + CLIP_LANE_H - 6), "In")
 
-        # Playhead: the frame on screen spans [start, next start).
+        self._draw_playhead(p, height)
+
+    def _draw_playhead(self, p: QPainter, height: float) -> None:
+        """A thin line through the lanes at the frame on screen (which spans [start,
+        next start)), under a box on the ruler with the current time in it."""
         x = self.x_of(self.time_of(self.playhead))
-        p.setPen(QPen(QColor("#d9534f"), 2))
-        p.drawLine(QPointF(x, 0), QPointF(x, height))
+        color = QColor(PLAYHEAD_COLOR)
+        p.setPen(QPen(color, 1.5))
+        p.drawLine(QPointF(x, RULER_H), QPointF(x, height))
+        font = QFont(self.font())
+        font.setPointSizeF(max(7.0, font.pointSizeF() * 0.85))
+        font.setBold(True)
+        p.setFont(font)
+        label = format_time(self.time_of(self.playhead))
+        metrics = p.fontMetrics()
+        box_w = metrics.horizontalAdvance(label) + 10
+        box_h = min(RULER_H - 6, metrics.height() + 4)
+        left = min(max(0.0, x - box_w / 2), max(0.0, self.width() - box_w))
+        box = QRectF(left, (RULER_H - box_h) / 2, box_w, box_h)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(color))
+        p.drawRoundedRect(box, 4, 4)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor("#ffffff")))
+        p.drawText(box, Qt.AlignmentFlag.AlignCenter, label)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)

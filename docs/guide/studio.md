@@ -64,7 +64,7 @@ has no untracked detections, so players cannot be detected or tracked again from
 | Ctrl+L | show or hide the clip list (hidden by itself while calibrating the pitch) |
 | Shift+T | next team conflict: two referees or goalkeepers at once (once teams were sampled; `openpitch teams check` lists them) |
 | Shift+H | team shape panel: heatmaps, width and depth, thirds |
-| click or drag in the timeline | go there |
+| click or drag in the timeline | go there (in the ruler at the top, or on the red time box, even over a clip) |
 | mouse wheel over the timeline | zoom in and out around the pointer |
 | Shift+wheel | scroll the timeline sideways |
 | + / - / 0 | zoom in / out / whole video |

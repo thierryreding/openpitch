@@ -9,9 +9,10 @@ by stream copy. Analysis views come later ([architecture.md](architecture.md)).
   on the right. Videos open from File > Open, the command line, or drag and drop.
 - Timeline (`studio/timeline.py`): x is time from the first frame, so variable frame
   rate footage is drawn true to time. A ruler with adaptive ticks, keyframe ticks once
-  they are at least 4 px apart, the clips, the pending In marker and the playhead. Wheel
-  zooms around the pointer, Shift+wheel pans, +/-/0 zoom in, out, whole video. Click or
-  drag to seek (keyframe preview while dragging, the exact frame on release). Dragging
+  they are at least 4 px apart, the clips, the pending In marker and the playhead: a
+  rounded box on the ruler with the current time, and a thin line under it through the
+  lanes. Wheel zooms around the pointer, Shift+wheel pans, +/-/0 zoom in, out, whole
+  video. Click or drag to seek (in the ruler band always, even over a clip) (keyframe preview while dragging, the exact frame on release). Dragging
   the edge of a clip moves its In or Out: the snapped range follows while dragging, the
   preview shows the clip's first or last frame, and the change is saved on release.
 - Each clip is drawn twice: the range as marked, and around it the keyframe-snapped
