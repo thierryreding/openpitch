@@ -582,6 +582,66 @@ def positions_cmd(
         )
 
 
+@pitch_cmd.command("far-ball")
+@click.argument("analysis", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option(
+    "--far",
+    default=12.0,
+    show_default=True,
+    help="A chosen ball further than this from every player is far (m).",
+)
+@click.option(
+    "--min-seconds",
+    default=0.5,
+    show_default=True,
+    help="List stretches of a far ball at least this long.",
+)
+@click.option("--top", default=15, show_default=True, help="How many stretches to list.")
+@click.option("--json", "as_json", is_flag=True, help="Print the report as JSON.")
+def far_ball_cmd(analysis: Path, far: float, min_seconds: float, top: int, as_json: bool) -> None:
+    """Where the chosen ball of a tracked ANALYSIS is far from every player: a check of
+    ball selection without labels.
+
+    Lists the longest stretches, with the time in the video (Ctrl+G in Studio), the
+    playing time, the ball's place on the pitch and how far it moved. A ball that stays
+    put far from the players, at the same place in several games, is likely a cone or a
+    spare ball; one that moves tens of meters in seconds is likely in the air. Needs a
+    calibration (openpitch pitch calibrate).
+    """
+    import json
+    from dataclasses import asdict
+
+    from openpitch.core.pitch.calibration import CalibrationError
+    from openpitch.core.pitch.far import far_ball
+
+    try:
+        report = far_ball(analysis, far=far, min_seconds=min_seconds)
+    except (CalibrationError, ValueError) as e:
+        raise click.ClickException(str(e)) from e
+    if as_json:
+        click.echo(json.dumps({**asdict(report), "far_seconds": report.far_seconds}, indent=2))
+        return
+    p50, p90, p99 = report.percentiles
+    click.echo(
+        f"{report.frames} frames with a chosen ball; nearest player median {p50:.1f} m,"
+        f" 90% within {p90:.1f} m, 99% within {p99:.1f} m"
+    )
+    click.echo(
+        f"far (more than {far:g} m from every player): {report.share:.1%} of frames;"
+        f" {len(report.stretches)} stretches of {min_seconds:g} s or more,"
+        f" {report.far_seconds:.0f} s in all"
+    )
+    for s in report.stretches[:top]:
+        h, rest = divmod(s.start, 3600)
+        clock = f"{int(h)}:{int(rest // 60):02d}:{rest % 60:04.1f}"
+        game = f"playing time {s.period}" if s.period else "outside playing time"
+        click.echo(
+            f"  {clock}  {game}  {s.seconds:4.1f} s  nearest player {s.nearest:4.1f} m"
+            f"  at ({s.x:.0f}, {s.y:.0f}) m, moved {s.moved:.1f} m"
+            f"  ({s.interpolated}/{s.frames} filled in, {s.outside} off the pitch)"
+        )
+
+
 def _segment(text: str, what: str):
     """``X1,Y1:X2,Y2`` -> two points."""
     a, sep, b = text.partition(":")

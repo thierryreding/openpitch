@@ -163,6 +163,7 @@ uv run openpitch pitch calibrate game.mp4 --length 64 --width 45 --box 12x26 --s
     -p centre=1920,620 -p left_box_far=1180,470 -p @-20,-15=1400,900
 uv run openpitch pitch check game.mp4
 uv run openpitch pitch positions game.mp4.analysis.jsonl --csv positions.csv
+uv run openpitch pitch far-ball game.mp4.tracks.analysis.jsonl
 ```
 `landmarks` lists the named points of a pitch of that size (meters from the centre
 spot, x to the right end as seen from the camera, y to the far touchline). Studio's
@@ -172,6 +173,14 @@ command line: each `-p NAME=X,Y` is a landmark and its pixel in the first frame
 @MX,MY=X,Y` a point at a position in meters (a cone). `--add` adds to the saved points,
 `--dry-run` only prints. The sizes default to a full-size pitch; enter those of the
 pitch you play on.
+
+`far-ball` checks ball selection without labels: it lists where the chosen ball was
+more than 12 m (`--far`) from every tracked player, longest first, with the time in the
+video (Ctrl+G in Studio), the playing time, the ball's place on the pitch and how far it
+moved. A ball that stays put at the same place in several games is likely a cone or a
+spare ball; one that moves tens of meters in seconds is likely in the air (its ground
+point is guessed from the box's bottom). The summary (share of frames, seconds in all)
+compares two tracking runs; `--json` prints it all.
 
 The lens is found by itself:
 - the cylinder of a stitched panorama;

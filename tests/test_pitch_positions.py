@@ -248,3 +248,46 @@ def test_cli_errors(video):
     analysis = _analysis(video, [(0.0, 0.0)], (0.0, 0.0))
     result = runner.invoke(main, ["pitch", "positions", str(analysis)])
     assert result.exit_code != 0 and "no pitch calibration" in result.output
+
+
+def test_far_ball_lists_where_the_chosen_ball_is_far_from_the_players(video):
+    from openpitch.core.pitch.far import far_ball
+
+    save_calibration(video, _points(), LENS, DIMS)
+    index = load_frame_index(video)
+    header = Header(
+        video=AnalysisVideo(
+            content_hash=index.content_hash,
+            path_hint=video.name,
+            width=64,
+            height=48,
+            time_base=str(index.time_base),
+            frame_count=len(index),
+        ),
+        params={"stage": "track"},
+    )
+    path = analysis_path(video)
+    n = len(index)
+    far_frames = range(n // 2, n)  # the second half: the ball 20 m away, standing still
+    with AnalysisWriter.open(path, header) as w:
+        for f in range(n):
+            ball = (20.0, 15.0) if f in far_frames else (1.0, 1.0)
+            dets = [
+                Detection(track_id=1, cls="player", conf=0.9, bbox=_box((0.0, 0.0))),
+                Detection(track_id=2, cls="ball", conf=0.5, bbox=_box(ball, height=1)),
+            ]
+            w.write(Frame(frame=f, pts=index.pts_of(f), detections=dets))
+    report = far_ball(path, min_seconds=0.1)
+    assert report.frames == n
+    assert report.share == pytest.approx(len(far_frames) / n)
+    (stretch,) = report.stretches
+    assert stretch.frames == len(far_frames) and stretch.track_id == 2
+    assert stretch.moved < 0.5 and stretch.nearest == pytest.approx(25.0, abs=0.5)
+    assert (round(stretch.x), round(stretch.y)) == (20, 15)
+
+    out = CliRunner().invoke(main, ["pitch", "far-ball", str(path), "--min-seconds", "0.1"])
+    assert out.exit_code == 0, out.output
+    assert "1 stretches of 0.1 s or more" in out.output and "at (20, 15) m" in out.output
+    out = CliRunner().invoke(main, ["pitch", "far-ball", str(path), "--json"])
+    assert out.exit_code == 0 and '"far_seconds"' in out.output
+
