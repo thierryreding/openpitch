@@ -10,7 +10,8 @@ The playhead is a box on the ruler holding the current time, with a thin line un
 through the lanes. Mouse: click or drag to seek (``scrubbed``); in the ruler band that
 always seeks, even over clips. Clicking a clip also selects it. Dragging the edge of a
 clip's marked range moves its In or Out (``edgeDragged``). Wheel zooms around the
-pointer, Shift+wheel (or a horizontal wheel) pans.
+pointer, Shift+wheel (or a horizontal wheel) pans, and so does a middle- or right-drag,
+as on the picture.
 
 Whistles (the video's whistles file) are ticks in a lane of their own at the bottom:
 the referee's in orange, the long ones (ends of halves) taller, other whistle-like
@@ -166,6 +167,9 @@ class Timeline(QWidget):
         self.show_all_whistles = False
         self._dragging = False
         self._edge_drag: tuple[str, str] | None = None
+        #: A middle- or right-drag panning the view: the button, the pointer's x and
+        #: the view's start when it began.
+        self._pan: tuple[Qt.MouseButton, float, float] | None = None
 
     # -- model ------------------------------------------------------------------------
 
@@ -325,7 +329,13 @@ class Timeline(QWidget):
         self.edgeDragged.emit(clip_id, edge, self._boundary_at(x), final)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
-        if event.button() != Qt.MouseButton.LeftButton or self.index is None:
+        if self.index is None:
+            return
+        if event.button() in (Qt.MouseButton.MiddleButton, Qt.MouseButton.RightButton):
+            self._pan = (event.button(), event.position().x(), self.view[0])
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            return
+        if event.button() != Qt.MouseButton.LeftButton:
             return
         if event.position().y() < RULER_H:  # the ruler band (and the playhead's box)
             self._dragging = True
@@ -347,7 +357,11 @@ class Timeline(QWidget):
         self._seek_to(event.position().x(), True)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
-        if self._edge_drag is not None:
+        if self._pan is not None:
+            _, x0, start = self._pan
+            dx = event.position().x() - x0
+            self.set_view(start - dx / max(1, self.width()) * self.span, self.span)
+        elif self._edge_drag is not None:
             self._drag_edge(event.position().x(), False)
         elif self._dragging:
             self._seek_to(event.position().x(), True)
@@ -357,6 +371,10 @@ class Timeline(QWidget):
             self.setCursor(cursor)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if self._pan is not None and event.button() == self._pan[0]:
+            self._pan = None
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+            return
         if event.button() != Qt.MouseButton.LeftButton:
             return
         if self._edge_drag is not None:

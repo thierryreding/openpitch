@@ -69,7 +69,7 @@ shows its key. The time is on their left, the frame on their right.
 | Shift+H | team shape panel: heatmaps, width and depth, thirds |
 | click or drag in the timeline | go there (in the ruler at the top, or on the red time box, even over a clip) |
 | mouse wheel over the timeline | zoom in and out around the pointer |
-| Shift+wheel | scroll the timeline sideways |
+| Shift+wheel, or middle- or right-drag on the timeline | scroll the timeline sideways (as on the picture) |
 | + / - / 0 | zoom in / out / whole video |
 | V / Shift+V | virtual camera / overview of a panorama (see "Watch a panorama") |
 | mouse wheel over the picture | zoom the picture in and out around the pointer |

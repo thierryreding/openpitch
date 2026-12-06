@@ -213,6 +213,26 @@ def test_transport_bar(app, window):
     assert not window.playing and window.play_action.toolTip().startswith("Play")
 
 
+def test_timeline_pans_with_middle_and_right_drag(app, window):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    tl = window.timeline
+    tl.resize(900, tl.height())
+    tl.set_view(1.0, 1.0)  # zoomed in: one second of three
+    none = Qt.KeyboardModifier.NoModifier
+    current = window.current
+    for button in (Qt.MouseButton.MiddleButton, Qt.MouseButton.RightButton):
+        tl.set_view(1.0, 1.0)
+        QTest.mousePress(tl, button, none, QPoint(600, 40))
+        assert tl.cursor().shape() == Qt.CursorShape.ClosedHandCursor
+        QTest.mouseMove(tl, QPoint(150, 40))  # half the width to the left: later
+        QTest.mouseRelease(tl, button, none, QPoint(150, 40))
+        assert abs(tl.view[0] - 1.5) < 1e-6 and abs(tl.span - 1.0) < 1e-6
+        assert tl.cursor().shape() == Qt.CursorShape.ArrowCursor
+    assert window.current == current  # panning never seeks
+
+
 def test_ruler_scrubs_over_clips(app, window):
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtTest import QTest
