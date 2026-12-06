@@ -199,6 +199,7 @@ class DiskWatch(QObject):
             errors += self._reopen_annotations()
         if "labels" in stale and w.labeler is not None:
             errors += self._reopen_labels()
+            w._labels_changed()
         if "analysis" in stale and w.overlay_path is not None:
             if w.overlay_path.exists():
                 w.loader.load(w.overlay_path)

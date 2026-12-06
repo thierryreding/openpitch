@@ -81,8 +81,13 @@ and the seam view.
   video opens and after the whistles job.
 - Marks are layers (`MarkLayer`: a key, a name, a colour, its `LayerMark`s): the
   referee's whistles, the other whistle-like sounds (with Show all), the team marks (each
-  in its class's colour) and the point events of the annotations, a layer per
-  `event_type`. Collapsed (the default) they share the one thin lane; expanded (the
+  in its class's colour), the point events of the annotations, a layer per
+  `event_type`, and the ball labels (`labels:*`: frames done with a ball, done without
+  one, rejected candidates, spare balls), from the labels file read without creating it
+  when the video opens, or the labeler's while labeling, refreshed after each label
+  and after a review. Playback > Next/Previous label (L, Shift+L, Alt+Right/Left) and
+  Next/Previous no-ball label (Alt+L, Alt+Shift+L) step through `label_stops()`; `[`
+  and `]` were not used because they need AltGr on a German keyboard. Collapsed (the default) they share the one thin lane; expanded (the
   triangle at the lane's left, or View > Marks in layers) each layer has a lane with its
   name, and the timeline grows while the preview gives up the space. A new kind of mark
   is a new layer. Hover and click work per lane as for whistles.

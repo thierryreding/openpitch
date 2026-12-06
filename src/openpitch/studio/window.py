@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -67,6 +68,7 @@ from openpitch.core.schema.annotations import (
     open_for_video,
     periods,
 )
+from openpitch.core.schema.labels import BALL, SPARE, Labels
 from openpitch.core.stitch.camerapath import PathCurve, fits, key_near, layout_id
 from openpitch.core.stitch.camerapath import with_key as path_with_key
 from openpitch.core.stitch.camerapath import without_key as path_without_key
@@ -947,6 +949,31 @@ class ClipList(QTreeWidget):
         return [item.data(0, Qt.ItemDataRole.UserRole) for item in self.selectedItems()]
 
 
+@dataclass(frozen=True)
+class LabelStop:
+    """A ball label as the timeline shows it and the label jumps go to."""
+
+    frame: int
+    #: ``BALL_LABEL``, ``NO_BALL_LABEL``, ``NOT_BALL_LABEL`` or ``SPARE_LABEL``.
+    kind: str
+    #: ``manual`` or ``verified``.
+    source: str
+
+
+BALL_LABEL, NO_BALL_LABEL, NOT_BALL_LABEL, SPARE_LABEL = (
+    "ball",
+    "no ball",
+    "not a ball",
+    "spare ball",
+)
+#: The label layers: kind -> (layer name, colour).
+LABEL_LAYERS = {
+    BALL_LABEL: ("Ball labels", "#2fb84a"),
+    NO_BALL_LABEL: ("No ball", "#5a5a5a"),
+    NOT_BALL_LABEL: ("Not a ball", "#e03030"),
+    SPARE_LABEL: ("Spare balls", "#ffc000"),
+}
+
 #: Colours of the point event layers, in turn.
 EVENT_COLORS = ["#2a9d8f", "#e9c46a", "#f4a261", "#8ab17d", "#457b9d", "#e76f51"]
 
@@ -1094,6 +1121,9 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         self.view_timer = QTimer(self, singleShot=True, interval=0)
         self.view_timer.timeout.connect(self._view_changed)
         self.labeler: BallLabeler | None = None
+        #: The video's labels file, read only for the timeline (None: there is none);
+        #: while labeling, the labeler's is shown instead.
+        self._labels: Labels | None = None
         #: The video's camera motion (``openpitch.core.schema.motion``), if measured.
         self.motion = None
         self.motion_path: Path | None = None
@@ -1268,6 +1298,15 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         play.addSeparator()
         self._action(play, "Next whistle", "W", lambda: self.jump_whistle(1))
         self._action(play, "Previous whistle", "Shift+W", lambda: self.jump_whistle(-1))
+        self._action(play, "Next label", ["L", "Alt+Right"], lambda: self.jump_label(1))
+        self._action(play, "Previous label", ["Shift+L", "Alt+Left"], lambda: self.jump_label(-1))
+        self._action(play, "Next no-ball label", "Alt+L", lambda: self.jump_label(1, NO_BALL_LABEL))
+        self._action(
+            play,
+            "Previous no-ball label",
+            "Alt+Shift+L",
+            lambda: self.jump_label(-1, NO_BALL_LABEL),
+        )
 
         clips = bar.addMenu("&Clips")
         self._action(clips, "Mark &In", "I", self.mark_in)
@@ -1710,6 +1749,7 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         self.view.hover_point = None
         self._set_area(None)
         self._stop_labeling()
+        self._labels = None
         self._exact_for = None
         self.exact_timer.stop()
         self.view.zoom.reset()
@@ -1750,6 +1790,7 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         view = self.annotations.view(DEFAULT_VIEW) if self.annotations else None
         self._set_area(view.area if view is not None else None)
         self._load_pitch(view)
+        self._load_labels()
         skipped = self.annotations.skipped if self.annotations else []
         note = f"; skipped a damaged line {skipped[0]} in the annotations" if skipped else ""
         self._show_saved_location()
@@ -1991,6 +2032,9 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         self.statusBar().showMessage(
             f"Reviewed: {self.review.saved_right} right, {self.review.saved_wrong} wrong"
         )
+        if self.labeler is None:
+            self._labels = labels
+        self._labels_changed()
         self.review = None
         return result
 
@@ -1998,6 +2042,7 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         if self.labeler is None:
             return
         done = self.labeler.done
+        self._labels = self.labeler.labels
         self.labeler = None
         self.disk.watch()
         self.view.labeling = False
@@ -2036,6 +2081,7 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
 
     def _label_step(self) -> None:
         assert self.labeler is not None
+        self._labels_changed()
         self._update_label_view()
         nxt = self.current + self.labeler.step
         if nxt < self._frames():
@@ -2079,6 +2125,7 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         if self.labeler is None or self.video is None:
             return
         self.labeler.clear(self.current, self._pts(self.current))
+        self._labels_changed()
         self._update_label_view()
 
     # -- pitch area -------------------------------------------------------------------
@@ -2844,7 +2891,99 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
             color = EVENT_COLORS[i % len(EVENT_COLORS)]
             name = kind.replace("_", " ").capitalize()
             layers.append(MarkLayer(f"event:{kind}", name, color, tuple(marks)))
+        layers += self._label_layers()
         self.timeline.set_layers(layers)
+
+    # -- ball labels on the timeline --------------------------------------------------
+
+    def _load_labels(self) -> None:
+        """The video's labels file for the timeline, read only: never created here."""
+        self._labels = None
+        video = self.video
+        if video is None or not video.index.content_hash:
+            return
+        from openpitch.core.schema.labels import LabelsError, find_labels
+
+        path = find_labels(video.index.content_hash, video.path)
+        if path is None:
+            return
+        try:
+            self._labels = Labels.load(path)
+        except (LabelsError, OSError, ValueError) as exc:
+            self.statusBar().showMessage(f"{path.name} could not be read: {exc}")
+
+    def shown_labels(self) -> Labels | None:
+        """The labels the timeline shows: the labeler's while labeling."""
+        return self.labeler.labels if self.labeler is not None else self._labels
+
+    def label_stops(self) -> list[LabelStop]:
+        """Every ball label, in frame order: frames done for the ball (with a ball or
+        without), rejected candidates, spare balls."""
+        labels = self.shown_labels()
+        if labels is None:
+            return []
+        stops: list[LabelStop] = []
+        done = set(labels.done_frames(BALL))
+        for f in done:
+            here = labels.at(f, BALL)
+            balls = [b for b in here if b.verdict == "object"]
+            if balls:
+                stops.append(LabelStop(f, BALL_LABEL, balls[-1].source))
+            else:  # "no ball" is only ever said by hand (N)
+                stops.append(LabelStop(f, NO_BALL_LABEL, "manual"))
+        for label in labels.labels:
+            if label.cls == BALL and label.verdict == "not":
+                stops.append(LabelStop(label.frame, NOT_BALL_LABEL, label.source))
+            elif label.cls == SPARE:
+                stops.append(LabelStop(label.frame, SPARE_LABEL, label.source))
+        stops.sort(key=lambda s: (s.frame, s.kind))
+        return stops
+
+    def _label_layers(self) -> list[MarkLayer]:
+        if self.index is None:
+            return []
+        stops = self.label_stops()
+        by_kind: dict[str, list[LayerMark]] = {kind: [] for kind in LABEL_LAYERS}
+        n = len(self.index)
+        for stop in stops:
+            if not 0 <= stop.frame < n:
+                continue
+            t = self.timeline.time_of(stop.frame)
+            text = f"{format_time(t)}: {stop.kind} ({stop.source})"
+            by_kind[stop.kind].append(LayerMark(t, 0.0, text, tall=True, source=stop))
+        return [
+            MarkLayer(f"labels:{kind}", name, color, tuple(by_kind[kind]))
+            for kind, (name, color) in LABEL_LAYERS.items()
+        ]
+
+    def _labels_changed(self) -> None:
+        """A label was set or cleared: show it on the timeline."""
+        self._refresh_layers()
+
+    def jump_label(self, direction: int, kind: str | None = None) -> None:
+        """Go to the next (1) or previous (-1) ball label, of ``kind`` only if given."""
+        if self.video is None:
+            return
+        stops = [s for s in self.label_stops() if kind is None or s.kind == kind]
+        if not stops:
+            what = f"{kind} labels" if kind else "ball labels"
+            self.statusBar().showMessage(f"No {what}: Analysis > Label the ball (B)")
+            return
+        if direction > 0:
+            ahead = [i for i, s in enumerate(stops) if s.frame > self.current]
+        else:
+            ahead = [i for i, s in enumerate(stops) if s.frame < self.current][::-1]
+        if not ahead:
+            where = "after" if direction > 0 else "before"
+            self.statusBar().showMessage(f"No more labels {where} here")
+            return
+        i = ahead[0]
+        here = [s for s in stops if s.frame == stops[i].frame]
+        self.pause()
+        self.seek(stops[i].frame)
+        first = next(j for j, s in enumerate(stops) if s.frame == stops[i].frame)
+        what = ", ".join(f"{s.kind} ({s.source})" for s in here)
+        self.statusBar().showMessage(f"label {first + 1} of {len(stops)}: {what}")
 
     def _refresh_clips(self) -> None:
         self._refresh_layers()

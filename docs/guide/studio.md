@@ -64,6 +64,8 @@ shows its key. The time is on their left, the frame on their right.
 | Home / End | start / end of the video |
 | Ctrl+G | go to a time (10:00.90, as the timeline shows it, or as `openpitch eval --frames` lists it) or a frame (f36018) |
 | W / Shift+W | next / previous referee whistle (once whistles were found) |
+| L / Shift+L (or Alt+Right / Alt+Left) | next / previous ball label (any kind) |
+| Alt+L / Alt+Shift+L | next / previous "no ball" label |
 | Ctrl+L | show or hide the clip list (hidden at first, remembered; hidden by itself while calibrating the pitch) |
 | Shift+T | next team conflict: two referees or goalkeepers at once (once teams were sampled; `openpitch teams check` lists them) |
 | Shift+H | team shape panel: heatmaps, width and depth, thirds |
@@ -540,9 +542,19 @@ your footage (and, later, what a model trains on). Analysis > Label the ball (**
   button to look elsewhere, Ctrl+0 shows the whole picture again.
 - **Click the ball.** Studio saves it and moves on half a second. A click near one of
   the detector's ball boxes takes that box exactly.
-- **N** if there is no ball in the picture (out of play, hidden).
+- **N** only if there is no ball in the picture (out of the picture, a break with no
+  ball in view). A ball hidden behind a player is not "no ball": skip the frame.
 - **Enter** accepts the ball Studio chose (after Track players), if it is right.
 - **Backspace** clears the frame, **Esc** or **B** ends.
+
+**Your labels on the timeline:** expand the marks (the triangle at their left, or View >
+Marks in layers) to see a lane each for ball labels (green), "no ball" (dark grey), "not a
+ball" (red) and spare balls (yellow); hovering a tick says what it is and whether you
+clicked it (manual) or confirmed Studio's choice (verified). **L** / **Shift+L** go to
+the next / previous label of any kind, **Alt+L** / **Alt+Shift+L** to the next /
+previous "no ball" only, and the status bar says which label it is ("label 12 of 220:
+no ball (manual)"). They work while labeling: jump, then click the ball, press N, or
+Backspace to clear a wrong label.
 
 **Faster, after Track players:** Analysis > Review the chosen ball shows Studio's chosen
 ball in 40 frames at once, each as a close-up from the full-resolution video. **Click**

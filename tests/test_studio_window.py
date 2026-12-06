@@ -1658,3 +1658,65 @@ def test_fixed_ball_spots_are_shown(app, window):
     window.view.grab()  # paints the rings
     window.show_fixed_spots_action.trigger()
     assert window.view.fixed_spots is None
+
+
+def test_ball_labels_show_on_the_timeline_and_can_be_jumped_to(app, window):
+    from openpitch.core.schema.annotations import VideoRef
+    from openpitch.core.schema.labels import SPARE, Label, Labels, find_labels, locate
+    from openpitch.studio.window import NO_BALL_LABEL
+
+    video = window.video
+    h = video.index.content_hash
+    # No labels file: nothing shown, and none is made by showing.
+    assert window.label_stops() == []
+    assert find_labels(h, video.path) is None
+    window.jump_label(1)
+    assert "No ball labels" in window.statusBar().currentMessage()
+
+    pts = video.index.pts_of
+    labels = Labels.open(locate(video.path, h), VideoRef(content_hash=h, time_base="1/30"))
+    labels.set_ball(10, pts(10), (5.0, 5.0, 9.0, 9.0), source="verified")
+    labels.set_ball(20, pts(20), None)
+    labels.put(Label(frame=30, pts=pts(30), cls="ball", bbox=(1, 1, 4, 4), verdict="not"))
+    labels.put(Label(frame=40, pts=pts(40), cls=SPARE, bbox=(1, 1, 4, 4), source="verified"))
+    labels.set_ball(50, pts(50), None)
+    window.open(video.path)
+    _until(app, lambda: window.video is not None and window.view.image is not None)
+
+    layers = {la.key: la for la in window.timeline.layers}
+    count = {k: len(la.marks) for k, la in layers.items() if k.startswith("labels:")}
+    assert count == {
+        "labels:ball": 1,
+        "labels:no ball": 2,
+        "labels:not a ball": 1,
+        "labels:spare ball": 1,
+    }
+    assert "verified" in layers["labels:ball"].marks[0].text
+
+    window.seek(0)
+    window.jump_label(1)
+    assert window.current == 10
+    assert window.statusBar().currentMessage() == "label 1 of 5: ball (verified)"
+    window.jump_label(1)
+    assert window.current == 20
+    window.jump_label(-1)
+    assert window.current == 10
+    window.jump_label(1, NO_BALL_LABEL)
+    assert window.current == 20
+    window.jump_label(1, NO_BALL_LABEL)
+    assert window.current == 50
+    assert window.statusBar().currentMessage() == "label 2 of 2: no ball (manual)"
+    window.jump_label(1, NO_BALL_LABEL)
+    assert window.current == 50 and "No more labels after" in window.statusBar().currentMessage()
+
+    # In label mode the layers follow each change: Backspace clears, a click labels.
+    window.toggle_labeling()
+    window.seek(20)
+    window.clear_ball_label()
+    nb = next(la for la in window.timeline.layers if la.key == "labels:no ball")
+    assert [m.source.frame for m in nb.marks] == [50]
+    window.label_no_ball()  # on frame 20 again: back to two
+    nb = next(la for la in window.timeline.layers if la.key == "labels:no ball")
+    assert sorted(m.source.frame for m in nb.marks) == [20, 50]
+    window.toggle_labeling()
+    assert len(window.label_stops()) == 5
