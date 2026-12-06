@@ -28,9 +28,11 @@ See [design/video.md](../design/video.md), "Checking footage".
 of a joined file, read from its parts next to it) and warns when it changed during the
 recording, or when the shutter was slow or ISO high for a while. For detection, set the
 exposure by hand before recording:
-- **Shutter** fixed and fast: 1/100 at 50 fps (1/120 at 60 fps) keeps the ball round
-  and is flicker-free under 50 Hz floodlights (1/120 under 60 Hz). Auto exposure goes
-  as slow as one frame interval when the light fades, and the ball smears.
+- **Shutter** fixed and fast. In daylight 1/250 or faster: a shot (about 25 m/s) moves
+  the ball 25 cm, more than its size, in 1/100 s, and 10 cm in 1/250 s. Under
+  floodlights 1/100 on 50 Hz mains (1/120 on 60 Hz), since faster shutters show the
+  lights' flicker; the ball smears more there, and only the light helps. Auto exposure
+  goes as slow as one frame interval when the light fades. 50 fps suits 50 Hz mains.
 - **ISO** as low as the light allows for a bright enough picture: 100-800 in daylight.
   Above about 3200 the noise starts to hide a small, far ball.
 - **White balance** fixed (e.g. 5500-6000 K in daylight), so shirt colours stay the
