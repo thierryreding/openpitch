@@ -1,6 +1,6 @@
 # 0029: A game's data is shared as one small pack, beside or inside its video
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-06
 
 ## Context
