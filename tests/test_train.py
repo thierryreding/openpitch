@@ -307,3 +307,16 @@ def test_ultralytics_fine_tunes(videos, tmp_path):
     tiles = cut_tiles(ts, paths, out)
     last = train("yolo26n.pt", tiles, out, epochs=1, imgsz=64, batch=4, device="cpu")
     assert last.exists() and last.stat().st_size > 0
+
+
+def test_exposure_ranges_merge():
+    from openpitch.core.train.manifest import ExposureRange
+
+    a = ExposureRange(iso=(800.0, 800.0), shutter=("1/100", "1/100"), wb_kelvin=(6000, 6000))
+    b = ExposureRange(
+        iso=(1600.0, 6400.0), shutter=("1/125", "1/63"), wb_kelvin=(3000, 3010), changing=["iso"]
+    )
+    m = ExposureRange.merge([a, b])
+    assert m.iso == (800.0, 6400.0) and m.shutter == ("1/125", "1/63")
+    assert m.wb_kelvin == (3000, 6000) and m.changing == ["iso"]
+    assert ExposureRange.merge([]) is None

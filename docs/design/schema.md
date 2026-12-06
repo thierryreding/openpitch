@@ -261,12 +261,13 @@ no file names, no pictures.
 
 | type | fields |
 |---|---|
-| `header` | `kind: "training-set"`, `settings` (`conf`, `per_second`, `person_conf`, `tile`, `shrink`, `min_visible`), `videos: [{content_hash, role: train\|hold_out, camera: {model, fov, stabilization, width, height}, detector, counts, far_ball, notes}]` |
+| `header` | `kind: "training-set"`, `settings` (`conf`, `per_second`, `person_conf`, `tile`, `shrink`, `min_visible`), `videos: [{content_hash, role: train\|hold_out, camera: {model, fov, stabilization, width, height}, detector, counts, far_ball, exposure?: {iso, shutter, wb_kelvin, changing}, notes}]` (`exposure`: DJI cameras, ranges as `[min, max]`, shutter `[fastest, slowest]` as `"1/n"`, `changing` the settings auto exposure changed) |
 | `item` | `content_hash`, `frame`, `pts`, `region` (`[x1, y1, x2, y2]` of the source frame, scaled to `tile`), `kind: positive\|negative`, `reason: manual\|verified\|tracker\|no_ball\|rejected`, `split: train\|val`, `shrunk` (only when true), `boxes: [{cls, bbox (source pixels), source: manual\|verified\|tracker\|base}]` |
 
 The model card next to trained weights (`<data>/models/<name>.json`,
 `openpitch.core.train.run.ModelCard`) holds the weights' digest, the base weights, the
-settings, the manifest's digest and counts, the cameras, the recordings trained on and
+settings, the manifest's digest and counts, the cameras, the exposure of the recordings
+trained on (merged ranges, as in the manifest), the recordings trained on and
 held out (fingerprints), the held-out scores and the license.
 
 Tracked as issues (drafts in [docs/issues/](../issues/)): pitch coordinate conventions per

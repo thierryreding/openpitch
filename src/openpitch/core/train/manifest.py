@@ -118,6 +118,36 @@ class CameraRef(BaseModel):
     height: int
 
 
+class ExposureRange(BaseModel):
+    """How a recording, or the recordings of a set, were exposed (DJI cameras):
+    ranges, and the settings that changed (auto exposure)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    iso: tuple[float, float] | None = None
+    #: Fastest and slowest, as ``"1/n"``.
+    shutter: tuple[str, str] | None = None
+    wb_kelvin: tuple[int, int] | None = None
+    changing: list[str] = []
+
+    @classmethod
+    def merge(cls, ranges: list[ExposureRange]) -> ExposureRange | None:
+        if not ranges:
+            return None
+
+        def span(values, key=None):
+            values = [v for r in values if r is not None for v in r]
+            return (min(values, key=key), max(values, key=key)) if values else None
+
+        shutter = span([r.shutter for r in ranges], key=Fraction)
+        return cls(
+            iso=span([r.iso for r in ranges]),
+            shutter=shutter,
+            wb_kelvin=span([r.wb_kelvin for r in ranges]),
+            changing=sorted({c for r in ranges for c in r.changing}),
+        )
+
+
 class VideoEntry(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -130,6 +160,7 @@ class VideoEntry(BaseModel):
     counts: dict[str, int] = {}
     #: The far side's ball size used for scaling (source pixels).
     far_ball: float | None = None
+    exposure: ExposureRange | None = None
     notes: list[str] = []
 
 
@@ -238,6 +269,18 @@ def _camera(video: Path, width: int, height: int) -> CameraRef:
         width=width,
         height=height,
     )
+
+
+def _exposure(video: Path) -> ExposureRange | None:
+    try:
+        from openpitch.core.video.dji import exposure_summary
+
+        e = exposure_summary(video)
+    except Exception:  # unreadable metadata is no metadata
+        return None
+    if e is None:
+        return None
+    return ExposureRange(iso=e.iso, shutter=e.shutter, wb_kelvin=e.wb_kelvin, changing=e.changing)
 
 
 def _rng(content_hash: str, frame: int, salt: str = "") -> np.random.Generator:
@@ -476,6 +519,7 @@ def _video_items(
         detector=next((m.name for m in header.models if m.role == "detector"), None),
         counts=dict(Counter(i.reason for i in items)),
         far_ball=far_ball,
+        exposure=_exposure(video),
         notes=notes,
     )
     return entry, items

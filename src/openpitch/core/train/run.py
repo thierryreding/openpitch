@@ -31,7 +31,12 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field
 
 from openpitch import __version__
-from openpitch.core.train.manifest import SetSettings, TrainingSet, training_dir
+from openpitch.core.train.manifest import (
+    ExposureRange,
+    SetSettings,
+    TrainingSet,
+    training_dir,
+)
 
 LICENSE = "AGPL-3.0"
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -104,6 +109,9 @@ class ModelCard(BaseModel):
     counts: dict[str, int]
     #: The camera models and modes the set came from (no serial numbers).
     cameras: list[dict]
+    #: The exposure of the recordings trained on (DJI cameras): ranges, and the
+    #: settings that changed in any of them.
+    exposure: ExposureRange | None = None
     #: Recordings by fingerprint: trained on, held out.
     trained_on: list[str]
     held_out: list[str]
@@ -142,6 +150,9 @@ def model_card(
         manifest_digest=ts.digest,
         counts=ts.counts(),
         cameras=cameras,
+        exposure=ExposureRange.merge(
+            [v.exposure for v in ts.header.videos if v.role == "train" and v.exposure]
+        ),
         trained_on=[v.content_hash for v in ts.header.videos if v.role == "train"],
         held_out=[v.content_hash for v in ts.header.videos if v.role == "hold_out"],
         scores=scores,
