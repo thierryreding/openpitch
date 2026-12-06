@@ -140,6 +140,17 @@ def _tagged_header(metadata: dict[str, str]) -> DjiHeader | None:
         return None
 
 
+def header_tags(path: str | os.PathLike[str]) -> dict[str, str]:
+    """The tag that keeps a DJI recording's header on a file made from it (a clip, a
+    recode), whose CAM meta track is not copied: so its FOV and stabilization, and with
+    them its camera profile, stay known. Empty for other files."""
+    try:
+        header = read_header(path)
+    except Exception:  # unreadable metadata is no metadata
+        return {}
+    return {} if header is None else {HEADER_KEY: header_tag(header)}
+
+
 def header_tag(header: DjiHeader) -> str:
     """The ``HEADER_KEY`` tag value for ``header``."""
     return header.model_dump_json(exclude_none=True)

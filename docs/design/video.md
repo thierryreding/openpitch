@@ -262,18 +262,30 @@ large. Rendered clips of a panorama are not carried.
   `clip` and `recode` steps only, to the recording (or the nearest file whose data is
   at hand). Time: seconds on the recording are seconds on the file plus the sum of the
   steps' `pts_offset` in their source's time base; a recording time lands on the file's
-  frame within half a frame (`FrameIndex.find_frame`), else it is outside. Pixels: the
-  product of the steps' scales (`source.width / made width`). A `stitch`, `join` or
-  `view` step on the way refuses (`CarryError`).
+  frame within half a frame (`FrameIndex.find_frame`), else it is outside. Pixels:
+  file pixel = (recording pixel - origin) * scale, composed over the steps
+  (`provenance.pixel_map`): each step's scale is its made size over its kept rectangle
+  (`crop`, else the source's whole picture), its crop origin adds (in recording
+  pixels, divided by the scale before it). A `stitch`, `join` or `view` step on the way
+  refuses (`CarryError`).
 - **What.** The annotations: every view with the pitch area, the calibration and the
-  field clicks scaled (the lens's focal length and principal point scale, the camera's
-  pose stays, so it is the same camera, not a new fit), the teams as named in the
+  field clicks moved and scaled (`lens.map_lens`: the principal point moves by the
+  origin and scales, the focal length scales, the camera's pose stays, so it is the
+  same camera, not a new fit), the teams as named in the
   single playing time the file overlaps (`teams_in`), the events inside (spans cut to
   the file) and the team marks inside. The labels and `done` frames inside. The motion
-  file's frames inside, homographies conjugated by the scale; the reference in effect
-  at the first frame moves to frame 0. Each analysis file's frames inside, boxes and
-  feet scaled, detections unchanged otherwise (the colour samples' `index` stays
-  valid). The colour samples of each carried detection run.
+  file's frames inside, homographies conjugated by the pixel map; the reference in
+  effect at the first frame moves to frame 0. Each analysis file's frames inside, boxes
+  and feet moved and scaled, detections unchanged otherwise. The colour samples of each
+  carried detection run.
+- **Through a crop** ([0028](../decisions/0028-recodes-cropped-to-the-pitch.md)).
+  Boxes (detections, team marks, labels, colour samples) outside the picture are
+  dropped, boxes cut by its edge clipped to it; feet stay where they are, outside or
+  not, since the camera still sees the ground there. Polygons (the pitch area, a run's
+  `area`) are clipped to the picture (`carry.clip_polygon`), an area left with fewer
+  than 3 points is dropped. A frame that lost detections renumbers them, and the
+  colour samples' `index` follows (`Mapping.reindexed`). Field and calibration clicks
+  move but are not clipped (they are the fit's evidence).
 - **Headers.** Analyses, colour samples and motion get a header for the file (its
   `AnalysisVideo`) and `derived_from {content_hash, path_hint, file, pts_start, pts_end,
   time_base}`: the recording, the file cut from and the range in its pts. Run
@@ -324,6 +336,22 @@ and container are independent options:
 - Source timestamps are kept (MKV rounds them to milliseconds). Audio is copied if the
   container can carry it, else encoded to AAC. `creation_time` is copied. Interrupted
   runs leave no partial file.
+- `--crop` ([0028](../decisions/0028-recodes-cropped-to-the-pitch.md),
+  `RecodeSettings.crop`) keeps a rectangle of the source before scaling, with FFmpeg's
+  `crop` filter (a filter graph set up on the first decoded frame, whose format a
+  hardware decoder picks), and records it as the step's `crop`. Even numbers only
+  (4:2:0 chroma); the height limit applies to the crop. `openpitch.core.video.crop`
+  chooses it: the bounding box of the view's pitch area, widened up to where the head
+  of a person 2 m tall standing on the area's outline is (the outline densified, each
+  point to the pitch and back up at 2 m through the calibration's camera; without a
+  calibration, 20% of the area's height), widened by 5% of its size on each side,
+  grown to the ratio around its centre (or, `fit="width"`, the picture's whole width),
+  moved inside the picture, made even. Too big for the picture: the largest rectangle
+  of the ratio, centred on the area, and `CropChoice.cut` says how much of the area is
+  outside. A DJI recording's header (FOV, stabilization) is kept as a tag on recodes
+  and clips, as `join` does, so a camera profile still matches; for a cropped file,
+  `lens_for_video` takes the profile (or known) lens of the recording's size and maps
+  it through the crop.
 - Decoding uses a hardware decoder when one works. On a real 17 minute Falcon recording,
   4K to 1080p with NVENC ran at about 3.7x realtime on an RTX 3080 laptop (about 8
   minutes for a 30 minute half); x264 `fast` is about half as fast. Whether Google Drive
@@ -335,7 +363,10 @@ container tag `org.openpitch.provenance` (`openpitch.core.video.provenance`,
 [0010](../decisions/0010-video-files-carry-provenance.md)): one step per operation from
 the original footage on, each naming its source by fingerprint, with its size, time base
 and pts offset. `recode` keeps timestamps (offset 0), `clip` shifts them by the pts of its
-first keyframe. A file made by `join` has a `join` step: `source` is the first part (no
+first keyframe. A `recode` that cropped has `crop: [x, y, w, h]` in its source's pixels
+([0028](../decisions/0028-recodes-cropped-to-the-pitch.md)): a pixel maps back as
+`(x, y) + pixel * (w, h) / made size`. Readers that do not know it map by a scale,
+which is wrong for a cropped file. A file made by `join` has a `join` step: `source` is the first part (no
 offset), and `inputs` lists every part with its fingerprint, `start` (pts of its first
 frame on the joined timeline, in the joined file's time base) and `part_start` (that
 frame's pts in the part); `ProvenanceStep.part_at` maps a joined time to the part and its

@@ -12,13 +12,16 @@ to the new file, as files of the new file:
   motion, frame by frame.
 
 Times move to the new file's timeline and its frames (matched by pts, half a frame's
-tolerance), pixels scale to its picture size. Copies are not links: the new files stand
+tolerance), pixels move and scale to its picture (a recode may have cropped, 0028:
+boxes outside the picture are dropped, boxes and the pitch area cut by its edge are
+clipped to it). Copies are not links: the new files stand
 alone. Analyses, colour samples and motion record where they were cut from
 (``derived_from``); their run parameters stay the recording's, with times, pixels and
 file names moved to the new file.
 
 Only lineage of ``clip`` and ``recode`` steps is followed: a ``stitch``, ``join`` or
-``view`` step changes the picture or the timeline by more than an offset and a scale.
+``view`` step changes the picture or the timeline by more than an offset, a crop and a
+scale.
 """
 
 from __future__ import annotations
@@ -35,7 +38,7 @@ from typing import Any
 import numpy as np
 
 from openpitch.core.video.index import FrameIndex, load_frame_index
-from openpitch.core.video.provenance import ProvenanceStep
+from openpitch.core.video.provenance import ProvenanceStep, pixel_map
 
 #: Called with the fraction done (0.0 .. 1.0). It may raise to cancel.
 ProgressCallback = Callable[[float], None]
@@ -68,6 +71,10 @@ class Mapping:
     #: File pixel = (recording pixel - origin) * scale.
     scale: tuple[float, float]
     origin: tuple[float, float] = (0.0, 0.0)
+    #: Detections dropped by a crop: per recording analysis file, per frame pts that
+    #: lost some, the new index of each detection (None: dropped). Colour samples refer
+    #: to detections by index.
+    reindexed: dict[str, dict[int, list[int | None]]] = field(default_factory=dict)
 
     @property
     def target_hash(self) -> str:
@@ -126,13 +133,30 @@ class Mapping:
     def xy(self, x: float, y: float) -> tuple[float, float]:
         return (x - self.origin[0]) * self.scale[0], (y - self.origin[1]) * self.scale[1]
 
-    def box(self, box) -> tuple[float, float, float, float]:
+    def box(self, box) -> tuple[float, float, float, float] | None:
+        """A box on the file's picture, clipped to it; None when it is outside."""
         x1, y1 = self.xy(box[0], box[1])
         x2, y2 = self.xy(box[2], box[3])
+        if not self.cropped:
+            return x1, y1, x2, y2
+        w, h = self.target_size
+        x1, x2 = max(0.0, x1), min(float(w), x2)
+        y1, y2 = max(0.0, y1), min(float(h), y2)
+        if x2 <= x1 or y2 <= y1:
+            return None
         return x1, y1, x2, y2
 
     def polygon(self, points) -> list[tuple[float, float]]:
-        return [self.xy(p[0], p[1]) for p in points]
+        """A polygon on the file's picture, clipped to it (empty when outside)."""
+        moved = [self.xy(p[0], p[1]) for p in points]
+        if not self.cropped:
+            return moved
+        return clip_polygon(moved, self.target_size)
+
+    @property
+    def cropped(self) -> bool:
+        """Whether the file shows only part of the recording's picture."""
+        return self.origin != (0.0, 0.0) or abs(self.scale[0] / self.scale[1] - 1) > 1e-3
 
     @property
     def matrix(self) -> np.ndarray:
@@ -159,6 +183,39 @@ class Mapping:
         return (self.scale[0] + self.scale[1]) / 2
 
 
+def clip_polygon(
+    points: list[tuple[float, float]], size: tuple[int, int]
+) -> list[tuple[float, float]]:
+    """``points`` clipped to the picture ``[0, w] x [0, h]`` (Sutherland-Hodgman)."""
+    w, h = size
+    edges = (
+        (lambda p: p[0] >= 0, lambda a, b: _cut(a, b, 0, 0.0)),
+        (lambda p: p[0] <= w, lambda a, b: _cut(a, b, 0, float(w))),
+        (lambda p: p[1] >= 0, lambda a, b: _cut(a, b, 1, 0.0)),
+        (lambda p: p[1] <= h, lambda a, b: _cut(a, b, 1, float(h))),
+    )
+    out = list(points)
+    for inside, cut in edges:
+        if not out:
+            break
+        src, out = out, []
+        for i, p in enumerate(src):
+            prev = src[i - 1]
+            if inside(p):
+                if not inside(prev):
+                    out.append(cut(prev, p))
+                out.append(p)
+            elif inside(prev):
+                out.append(cut(prev, p))
+    return [(float(x), float(y)) for x, y in out]
+
+
+def _cut(a, b, axis: int, value: float) -> tuple[float, float]:
+    t = (value - a[axis]) / (b[axis] - a[axis])
+    p = (a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]))
+    return (value, p[1]) if axis == 0 else (p[0], value)
+
+
 def mapping(
     target: str | os.PathLike[str],
     source_hash: str | None = None,
@@ -178,22 +235,16 @@ def mapping(
     found = _chain(steps, source_hash)
     if found is None:
         raise CarryError(f"{target.name} was not made from that recording")
-    k = found
     shift = Fraction(0)
-    sx = sy = 1.0
-    made = (info.width, info.height)
-    for i in range(len(steps) - 1, k - 1, -1):
-        step = steps[i]
+    for step in steps[found:]:
         if step.op not in _SIMPLE:
             raise CarryError(
                 f"{target.name} was made through a {step.op} step, whose pictures"
-                " or times do not map by a scale and an offset"
+                " or times do not map by a crop, a scale and an offset"
             )
         shift += step.pts_offset * Fraction(step.source.time_base)
-        sx *= made[0] / step.source.width
-        sy *= made[1] / step.source.height
-        made = (step.source.width, step.source.height)
-    source = steps[k].source
+    pixels = pixel_map(steps, (info.width, info.height), found)
+    source = steps[found].source
     return Mapping(
         source_hash=source.content_hash,
         source_name=source.file_name,
@@ -202,7 +253,8 @@ def mapping(
         index=index if index is not None else load_frame_index(target),
         target_size=(info.width, info.height),
         shift=shift,
-        scale=(sx, sy),
+        scale=pixels.scale,
+        origin=pixels.origin,
     )
 
 
@@ -487,7 +539,8 @@ def _n(n: int, word: str) -> str:
 def _view(m: Mapping, view, tb: Fraction, teams):
     update: dict[str, Any] = {"teams": teams}
     if view.area is not None:
-        update["area"] = m.polygon(view.area)
+        area = m.polygon(view.area)
+        update["area"] = area if len(area) >= 3 else None
     if view.calibration is not None:
         update["calibration"] = _calibration(m, view.calibration, tb)
     if view.field is not None:
@@ -513,37 +566,12 @@ def _pts(m: Mapping, pts: int | None, tb: Fraction) -> int | None:
 def _calibration(m: Mapping, calibration, tb: Fraction):
     """The calibration on the file's pixels: the clicks moved, the lens scaled, the
     camera's place and angles the same."""
-    from openpitch.core.pitch.lens import CylinderLens
+    from openpitch.core.pitch.lens import CylinderLens, map_lens
 
     lens = calibration.lens
     if isinstance(lens, CylinderLens):
         raise CarryError("a panorama's calibration does not carry")
-    sx, sy = m.scale
-    ox, oy = m.origin
-    w, h = m.target_size
-    if lens.kind == "pinhole":
-        lens = lens.model_copy(
-            update={
-                "width": w,
-                "height": h,
-                "fx": lens.fx * sx,
-                "fy": lens.fy * sy,
-                "cx": (lens.cx - ox) * sx,
-                "cy": (lens.cy - oy) * sy,
-            }
-        )
-    else:
-        focal_y = lens.focal_y if lens.focal_y is not None else lens.focal
-        lens = lens.model_copy(
-            update={
-                "width": w,
-                "height": h,
-                "focal": lens.focal * sx,
-                "focal_y": None if abs(sx - sy) < 1e-9 and lens.focal_y is None else focal_y * sy,
-                "cx": (lens.cx - ox) * sx,
-                "cy": (lens.cy - oy) * sy,
-            }
-        )
+    lens = map_lens(lens, m.origin, m.scale, m.target_size)
     points = [
         p.model_copy(update={"image": m.xy(*p.image), "pts": _pts(m, p.pts, tb)})
         for p in calibration.points
@@ -584,7 +612,10 @@ def _mark(m: Mapping, mark, tb: Fraction):
     frame = m.frame(mark.pts, tb)
     if frame is None:
         return None
-    return mark.model_copy(update={"frame": frame[0], "pts": frame[1], "bbox": m.box(mark.bbox)})
+    bbox = m.box(mark.bbox)
+    if bbox is None:
+        return None
+    return mark.model_copy(update={"frame": frame[0], "pts": frame[1], "bbox": bbox})
 
 
 # -- labels -----------------------------------------------------------------------------
@@ -632,12 +663,11 @@ def carry_labels(
         yield dump_record(header)
         for label in source.labels:
             frame = m.frame(label.pts, tb)
-            if frame is not None:
+            bbox = None if frame is None else m.box(label.bbox)
+            if frame is not None and bbox is not None:
                 counts[0] += 1
                 yield dump_record(
-                    label.model_copy(
-                        update={"frame": frame[0], "pts": frame[1], "bbox": m.box(label.bbox)}
-                    )
+                    label.model_copy(update={"frame": frame[0], "pts": frame[1], "bbox": bbox})
                 )
         for done in source.done_records:
             frame = m.frame(done.pts, tb)
@@ -780,6 +810,7 @@ def carry_analysis(
     )
     size = max(1, path.stat().st_size)
     frames = [0]
+    kept = m.reindexed.setdefault(str(path), {})
 
     def lines() -> Iterator[str]:
         yield dump_record(new_header)
@@ -795,7 +826,7 @@ def carry_analysis(
                     pts = int(hit.group(1))
                     if not a - m.index.frame_interval <= pts < b + m.index.frame_interval:
                         continue
-                    line = _frame_line(m, raw, tb)
+                    line = _frame_line(m, raw, tb, kept)
                     if line is not None:
                         frames[0] += 1
                         yield line
@@ -805,7 +836,7 @@ def carry_analysis(
                 except ValueError:
                     continue  # a torn last line
                 if record.get("type") == "frame":
-                    line = _frame_line(m, raw, tb)
+                    line = _frame_line(m, raw, tb, kept)
                     if line is not None:
                         frames[0] += 1
                         yield line
@@ -837,18 +868,35 @@ def carry_analysis(
     return target
 
 
-def _frame_line(m: Mapping, raw: bytes, tb: Fraction) -> str | None:
+def _frame_line(
+    m: Mapping, raw: bytes, tb: Fraction, kept: dict[int, list[int | None]]
+) -> str | None:
     record = json.loads(raw)
-    frame = m.frame(int(record["pts"]), tb)
+    source_pts = int(record["pts"])
+    frame = m.frame(source_pts, tb)
     if frame is None:
         return None
     record["frame"], record["pts"] = frame
     if record.get("homography") is not None:
         record["homography"] = m.from_image(record["homography"])
+    detections = []
+    new_index: list[int | None] = []
     for d in record.get("detections", ()):
-        d["bbox"] = [round(v, 1) for v in m.box(d["bbox"])]
+        bbox = m.box(d["bbox"])
+        if bbox is None:
+            new_index.append(None)
+            continue
+        new_index.append(len(detections))
+        d["bbox"] = [round(v, 1) for v in bbox]
+        # The foot stays where it is, outside the picture or not: the camera still
+        # sees the ground there.
         if d.get("foot") is not None:
             d["foot"] = [round(v, 1) for v in m.xy(*d["foot"])]
+        detections.append(d)
+    if "detections" in record:
+        record["detections"] = detections
+    if len(detections) < len(new_index):
+        kept[source_pts] = new_index
     return json.dumps(record, separators=(",", ":"))
 
 
@@ -866,7 +914,7 @@ def _params(
             spans = [m.span(int(s), int(e), tb) for s, e in value]
             out[key] = [list(s) for s in spans if s is not None]
         elif key == "area" and isinstance(value, list):
-            out[key] = [[round(c, 1) for c in m.xy(*p)] for p in value]
+            out[key] = [[round(c, 1) for c in p] for p in m.polygon(value)]
         elif key in ("start", "end") and "stride" in params and isinstance(value, int):
             out[key] = 0 if key == "start" else len(m.index)
         elif key == "file" and isinstance(value, str):
@@ -912,8 +960,11 @@ def carry_colors(
         tb = Fraction(header.video.time_base)
         run = detection_run(new_analysis, new_header)
         frames = [0]
+        kept = m.reindexed.get(str(source_analysis), {})
 
-        def lines(records=records, header=header, tb=tb, run=run, found=found, frames=frames):
+        def lines(
+            records=records, header=header, tb=tb, run=run, found=found, frames=frames, kept=kept
+        ):
             yield dump_record(
                 header.model_copy(
                     update={
@@ -938,9 +989,7 @@ def carry_colors(
                         update={
                             "frame": frame[0],
                             "pts": frame[1],
-                            "samples": [
-                                s.model_copy(update={"bbox": m.box(s.bbox)}) for s in record.samples
-                            ],
+                            "samples": _samples(m, record.samples, kept.get(record.pts)),
                         }
                     )
                 )
@@ -948,4 +997,19 @@ def carry_colors(
         _write_lines(target, lines())
         result.files.append(Carried("colours", str(target), str(found), _n(frames[0], "frame")))
         out.append(target)
+    return out
+
+
+def _samples(m: Mapping, samples, new_index: list[int | None] | None) -> list:
+    """Colour samples on the file: boxes moved, and when a crop dropped detections of
+    the frame, those samples dropped and the others' indexes moved."""
+    out = []
+    for s in samples:
+        index = s.index
+        if new_index is not None:
+            index = new_index[s.index] if s.index < len(new_index) else None
+        bbox = m.box(s.bbox)
+        if index is None or bbox is None:
+            continue
+        out.append(s.model_copy(update={"index": index, "bbox": bbox}))
     return out

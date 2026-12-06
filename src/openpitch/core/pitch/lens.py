@@ -307,6 +307,42 @@ def lens_from_profile(
     )
 
 
+def map_lens(
+    lens: PinholeLens | FisheyeLens,
+    origin: tuple[float, float],
+    scale: tuple[float, float],
+    size: tuple[int, int],
+) -> PinholeLens | FisheyeLens:
+    """The same lens on a picture cropped at ``origin`` and scaled by ``scale``, of
+    ``size`` (docs/decisions/0028): the principal point moves with the crop and scales,
+    the focal length scales; distortion is in normalized coordinates and stays."""
+    sx, sy = scale
+    ox, oy = origin
+    w, h = size
+    if isinstance(lens, PinholeLens):
+        return lens.model_copy(
+            update={
+                "width": w,
+                "height": h,
+                "fx": lens.fx * sx,
+                "fy": lens.fy * sy,
+                "cx": (lens.cx - ox) * sx,
+                "cy": (lens.cy - oy) * sy,
+            }
+        )
+    focal_y = lens.focal_y if lens.focal_y is not None else lens.focal
+    return lens.model_copy(
+        update={
+            "width": w,
+            "height": h,
+            "focal": lens.focal * sx,
+            "focal_y": None if abs(sx - sy) < 1e-9 and lens.focal_y is None else focal_y * sy,
+            "cx": (lens.cx - ox) * sx,
+            "cy": (lens.cy - oy) * sy,
+        }
+    )
+
+
 def lens_from_layout(layout, width: int, height: int) -> CylinderLens:
     """The lens of a panorama with the stitch layout ``layout`` (``PanoramaLayout``)."""
     return CylinderLens(
@@ -328,6 +364,7 @@ def lens_for_video(
     profile: str | os.PathLike[str] | None = None,
     focal: float | None = None,
     fisheye: bool | None = None,
+    lineage: bool = True,
 ) -> PinholeLens | FisheyeLens | CylinderLens:
     """The lens model of a video: a ``profile`` file or a ``focal`` length if given, else
     the panorama layout of a panorama, else the camera profile of its camera and mode
@@ -353,6 +390,9 @@ def lens_for_video(
     layout = find_layout(video)
     if layout is not None:
         return lens_from_layout(layout, width, height)
+    through = _through_crop(video, width, height) if lineage else None
+    if through is not None:
+        return through
     from openpitch.core.camera.share import find_profile
 
     found = find_profile(video, width, height)
@@ -378,6 +418,42 @@ def lens_for_video(
         cy=known.cy,
         source="known",
         note="DJI Osmo Action 6, Standard FOV",
+    )
+
+
+def _through_crop(
+    video: str | os.PathLike[str], width: int, height: int
+) -> PinholeLens | FisheyeLens | None:
+    """For a file cropped from its recording (docs/decisions/0028): the recording's
+    profile or known lens, mapped through the crop onto ``width`` x ``height``. None
+    when the file is not cropped, or the recording's lens is not known."""
+    from openpitch.core.video.probe import probe
+    from openpitch.core.video.provenance import pixel_map
+
+    try:
+        info = probe(video)
+    except Exception:
+        return None
+    steps = info.provenance
+    first = len(steps)
+    while first > 0 and steps[first - 1].op in ("clip", "recode"):
+        first -= 1
+    if first == len(steps):
+        return None
+    pixels = pixel_map(steps, (info.width, info.height), first)
+    if not pixels.cropped:
+        return None
+    sw, sh = pixels.source_size
+    lens = lens_for_video(video, sw, sh, lineage=False)
+    if lens.source not in ("profile", "known") or isinstance(lens, CylinderLens):
+        return None
+    # The file's own size may differ from width x height (a proxy of it).
+    fx, fy = width / info.width, height / info.height
+    return map_lens(
+        lens,
+        pixels.origin,
+        (pixels.scale[0] * fx, pixels.scale[1] * fy),
+        (width, height),
     )
 
 

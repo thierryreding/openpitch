@@ -106,8 +106,9 @@ Phase 1 was accepted on 2026-11-08. Phases 2-6 are still proposed.
    along the view (pitch area, calibration, field, teams named per playing time), the
    events, and the detections and tracks cut from the recording's analysis rather than
    detected again. One file per game is what is shared with coaches and players, and
-   what per-player tracking would work on. Next: cropping recodes to the pitch in 16:9
-   ([0028](../decisions/0028-recodes-cropped-to-the-pitch.md), proposed).
+   what per-player tracking would work on. Recodes can be cropped to the pitch in 16:9
+   (`openpitch recode --crop 16:9`), their data carried through the crop, built under
+   [0028](../decisions/0028-recodes-cropped-to-the-pitch.md) (accepted).
    Later: pitch sizes measured by the calibration where no map shows the pitch,
    [0025](../decisions/0025-pitch-sizes-measured-in-the-calibration.md) (accepted, not
    built).

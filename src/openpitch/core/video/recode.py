@@ -14,7 +14,13 @@ Video is converted to BT.709 limited range, what browsers, phones and tablets ex
 with the source's real matrix and range (``color``): full-range Falcon footage stays
 correct. Source timestamps are kept (MKV rounds them to milliseconds). Audio is copied
 when the container can carry it, else encoded to AAC. ``creation_time`` is copied, and the
-output records its lineage (``provenance``).
+output records its lineage (``provenance``), and a DJI recording's header is kept as a
+tag.
+
+A recode can crop before scaling (``RecodeSettings.crop``, docs/decisions/0028): the
+rectangle is recorded in the provenance step, so a file's data maps onto the crop
+(``openpitch.core.video.carry``). ``openpitch.core.video.crop`` chooses one around the
+pitch.
 
 Quality profiles map to a constant-quality value per encoder family (CRF for x264/x265,
 CQ for NVENC); smaller numbers mean better quality and bigger files.
@@ -114,6 +120,9 @@ class RecodeSettings:
     audio: str = "copy"
     #: Longest distance between keyframes, in seconds. Encoders may add more at scene cuts.
     keyframe_seconds: float = KEYFRAME_SECONDS
+    #: The rectangle ``(x, y, w, h)`` of the source to keep (source pixels, even
+    #: numbers), before scaling to ``height``. None: the whole picture.
+    crop: tuple[int, int, int, int] | None = None
 
 
 class RecodeResult(BaseModel):
@@ -206,6 +215,16 @@ def encoder_options(family: str, quality: int, preset: str) -> dict[str, str]:
     return {"rc": "vbr", "cq": str(quality), "b": "0", "preset": preset, "rc-lookahead": "20"}
 
 
+def check_crop(crop: tuple[int, int, int, int], width: int, height: int) -> None:
+    """Raises ``ValueError`` unless ``crop`` is an even-sized rectangle inside a
+    ``width`` x ``height`` picture, at even coordinates (4:2:0 chroma)."""
+    x, y, w, h = crop
+    if w < 2 or h < 2 or x < 0 or y < 0 or x + w > width or y + h > height:
+        raise ValueError(f"crop {x},{y},{w},{h} is not inside the {width}x{height} picture")
+    if any(v % 2 for v in crop):
+        raise ValueError(f"crop {x},{y},{w},{h} needs even numbers")
+
+
 def default_output(
     path: Path, height: int, output_dir: Path | None = None, container: str = "mp4"
 ) -> Path:
@@ -237,7 +256,10 @@ def recode(
         raise ValueError("output would overwrite the input")
     with av.open(str(src)) as probe_container:
         cc = probe_container.streams.video[0].codec_context
-        size = output_size(cc.width, cc.height, settings.height)
+        if settings.crop is not None:
+            check_crop(settings.crop, cc.width, cc.height)
+        kept = settings.crop[2:] if settings.crop is not None else (cc.width, cc.height)
+        size = output_size(kept[0], kept[1], settings.height)
     ffmpeg_encoder, family = resolve_encoder(settings.codec, settings.encoder, size)
     quality = settings.quality
     if quality is None:
@@ -309,7 +331,9 @@ def _recode(
             vin.thread_type = "AUTO"
         ain = inp.streams.audio[0] if inp.streams.audio and settings.audio != "none" else None
 
-        for key, value in recording_tags(inp.metadata).items():
+        from openpitch.core.video.dji import header_tags
+
+        for key, value in {**recording_tags(inp.metadata), **header_tags(src)}.items():
             out.metadata[key] = value
         # Timestamps are kept, so the step maps time without an offset.
         step = make_step(
@@ -320,12 +344,17 @@ def _recode(
             vin.codec_context.height,
             Fraction(vin.time_base),
             0,
+            crop=settings.crop,
         )
         add_step(inp.metadata, out.metadata, step)
 
-        width, height = output_size(
-            vin.codec_context.width, vin.codec_context.height, settings.height
+        kept = (
+            settings.crop[2:]
+            if settings.crop is not None
+            else (vin.codec_context.width, vin.codec_context.height)
         )
+        width, height = output_size(kept[0], kept[1], settings.height)
+        cropper = _Cropper(settings.crop) if settings.crop is not None else None
         tb = vin.time_base
         rate = vin.average_rate or vin.base_rate or 30
         vout = out.add_stream(ffmpeg_encoder, rate=rate)
@@ -378,7 +407,7 @@ def _recode(
                                 out.mux(p)
                 continue
             for frame in packet.decode():
-                for p in vout.encode(_convert(frame, width, height, source_color)):
+                for p in vout.encode(_convert(frame, width, height, source_color, cropper)):
                     out.mux(p)
                 frames += 1
                 if progress is not None and duration and frame.pts is not None:
@@ -400,9 +429,47 @@ def _recode(
     return width, height, frames, seconds, audio_mode
 
 
-def _convert(frame: av.VideoFrame, width: int, height: int, source: StreamColor) -> av.VideoFrame:
-    """Scale and convert to BT.709 limited-range yuv420p, keeping the frame's pts."""
+class _Cropper:
+    """Crops frames with ffmpeg's crop filter (set up on the first frame, whose format
+    a hardware decoder chooses)."""
+
+    def __init__(self, crop: tuple[int, int, int, int]) -> None:
+        self.crop = crop
+        self.graph: av.filter.Graph | None = None
+
+    def __call__(self, frame: av.VideoFrame) -> av.VideoFrame:
+        if self.graph is None:
+            x, y, w, h = self.crop
+            self.graph = av.filter.Graph()
+            buffer = self.graph.add_buffer(
+                width=frame.width,
+                height=frame.height,
+                format=frame.format.name,
+                time_base=frame.time_base or Fraction(1, 1000),
+            )
+            crop = self.graph.add("crop", f"{w}:{h}:{x}:{y}:exact=1")
+            sink = self.graph.add("buffersink")
+            buffer.link_to(crop)
+            crop.link_to(sink)
+            self.graph.configure()
+        self.graph.push(frame)
+        out = self.graph.pull()
+        out.pts = frame.pts
+        out.time_base = frame.time_base
+        return out
+
+
+def _convert(
+    frame: av.VideoFrame,
+    width: int,
+    height: int,
+    source: StreamColor,
+    cropper: _Cropper | None = None,
+) -> av.VideoFrame:
+    """Crop, scale and convert to BT.709 limited-range yuv420p, keeping the frame's pts."""
     color = frame_color(frame, source)
+    if cropper is not None:
+        frame = cropper(frame)
     if color.matrix == "rgb":
         out = frame.reformat(
             width=width,

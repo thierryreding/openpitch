@@ -322,10 +322,13 @@ def _demux_from(inp, index: FrameIndex, snapped: SnappedRange, streams):
 
 
 def _copy_metadata(inp, out, offset_s: float) -> None:
-    """Copy recording metadata. ``creation_time`` moves to the start of the clip."""
+    """Copy recording metadata. ``creation_time`` moves to the start of the clip; a DJI
+    recording's header is kept as a tag."""
+    from openpitch.core.video.dji import header_tags
     from openpitch.core.video.metadata import recording_tags
 
-    for key, value in recording_tags(inp.metadata, offset_s).items():
+    tags = {**recording_tags(inp.metadata, offset_s), **header_tags(inp.name)}
+    for key, value in tags.items():
         out.metadata[key] = value
 
 

@@ -53,6 +53,7 @@ uv run openpitch clip day.mp4 --period 1 -o "game 1.mp4"    # playing time 1
 uv run openpitch clip day.mp4 --period 2 --period 3 -d games/
 uv run openpitch clip day.mp4 12:30-13:15                  # any range
 uv run openpitch recode "game 1.mp4" --carry               # a smaller game, with its data
+uv run openpitch recode "game 1.mp4" --crop 16:9 --carry   # cut to the pitch, in 16:9
 uv run openpitch clip --carry "game 1 small.mp4"           # an export made earlier
 ```
 `clip` copies a range without re-encoding (it starts and ends on keyframes, so it can be
@@ -79,6 +80,19 @@ data is at hand next to FILE (or next to VIDEO when given), scaling pixels to a 
 size. `recode --carry` does the same right after recoding. `recode` alone writes only
 the video, since a recode of a whole recording would copy all its analyses. See
 [design/video.md](../design/video.md), "Clip export".
+
+`recode --crop 16:9` cuts the picture down before scaling: around the video's pitch area
+(drawn, taken over or made from the field), with room above the far side for a
+person's head (from the calibration, else estimated), a margin, and grown to 16:9. A 4:3
+camera on a mast mostly films sky, trees and the ground in front of it; without them a
+1080p game shows the players about twice as large. `--crop-fit width` keeps the
+picture's whole width and only cuts above and below. `--crop X,Y,W,H` gives the
+rectangle in the video's pixels (even numbers). The command prints the rectangle, and
+says how much of the pitch area is cut when it does not fit. The crop is recorded in
+the output's lineage, so `--carry` (now or later with `clip --carry`) moves the data
+onto it: boxes outside the crop are dropped, boxes and the pitch area cut by its edge
+are clipped, and the calibration stays the same camera. A camera profile still applies
+to the cropped file.
 
 ## How far the camera moved
 ```sh

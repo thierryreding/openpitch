@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 
 import click
@@ -132,6 +133,22 @@ def _summary(r: RecodeResult) -> str:
     help="Directory for outputs (default: next to each input).",
 )
 @click.option(
+    "--crop",
+    "crop_text",
+    metavar="RATIO|X,Y,W,H",
+    help="Crop before scaling (docs/decisions/0028): a ratio such as 16:9 chooses the"
+    " rectangle around the video's pitch area, with head room above the far side;"
+    " X,Y,W,H gives it in source pixels.",
+)
+@click.option(
+    "--crop-fit",
+    type=click.Choice(["tight", "width"]),
+    default="tight",
+    show_default=True,
+    help="With a ratio: tight around the pitch, or the picture's whole width (cuts only"
+    " above and below).",
+)
+@click.option(
     "--carry",
     "carry_data",
     is_flag=True,
@@ -156,6 +173,8 @@ def recode_cmd(
     no_hwdec: bool,
     output: Path | None,
     output_dir: Path | None,
+    crop_text: str | None,
+    crop_fit: str,
     carry_data: bool,
     force: bool,
 ) -> None:
@@ -165,6 +184,10 @@ def recode_cmd(
     the index in front so it streams well from cloud storage. NVENC encodes when it works
     here. Each output is named <input>_<height>p.<ext> unless -o is given. An
     interrupted run leaves no partial file behind.
+
+    --crop 16:9 cuts a 4:3 picture down to the pitch first (sky, trees and the ground in
+    front of the camera go), so players keep more pixels at the same height; the crop
+    is recorded in the output, so --carry maps its data onto it.
     """
     if output is not None and len(videos) > 1:
         raise click.UsageError("-o/--output works with a single input; use --output-dir")
@@ -193,6 +216,7 @@ def recode_cmd(
         )
 
     for src, dst in targets:
+        settings = dataclasses.replace(settings, crop=_crop(src, crop_text, crop_fit))
         with click.progressbar(length=1000, label=src.name, show_eta=True, file=None) as bar:
             done = [0]
 
@@ -212,6 +236,31 @@ def recode_cmd(
         click.echo(_summary(result))
         if carry_data:
             _carry(dst, src, force=force)
+
+
+def _crop(src: Path, text: str | None, fit: str) -> tuple[int, int, int, int] | None:
+    """The rectangle to keep of ``src``, and say how it was chosen."""
+    if text is None:
+        return None
+    from openpitch.core.video.crop import CropError, crop_for_video, parse_crop
+
+    try:
+        parsed = parse_crop(text)
+        if len(parsed) == 4:
+            return parsed  # type: ignore[return-value]
+        choice = crop_for_video(src, parsed, fit=fit)  # type: ignore[arg-type]
+    except (CropError, ValueError) as e:
+        raise click.ClickException(f"{src.name}: {e}") from e
+    x, y, w, h = choice.rect
+    how = (
+        "head room from the calibration"
+        if choice.head_room == "calibration"
+        else ("head room estimated (no calibration)")
+    )
+    click.echo(f"{src.name}: crop {x},{y},{w},{h} ({w}x{h} at {x},{y}), {how}")
+    if choice.cut > 0.005:
+        click.echo(f"  {choice.cut:.0%} of the pitch area is outside the crop")
+    return choice.rect
 
 
 def _carry(target: Path, source: Path, *, force: bool) -> None:

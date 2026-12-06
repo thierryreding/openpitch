@@ -13,8 +13,13 @@ source: ``source_pts = seconds / source.time_base + pts_offset``, where ``second
 the made file's pts times its time base. Image coordinates scale from the made file's
 size to ``source.width`` x ``source.height``.
 
-Readers ignore fields they do not know, so steps can gain fields (e.g. a crop) without a
-new version.
+A ``recode`` step may have cropped its source before scaling (docs/decisions/0028):
+``crop`` is ``[x, y, w, h]`` in the source's pixels, and a pixel of the made file maps
+back as ``source = (x, y) + pixel * (w, h) / made size``. ``pixel_map`` composes this
+over several steps.
+
+Readers ignore fields they do not know, so steps can gain fields without a new version
+(a reader that does not know ``crop`` maps a cropped file by a scale, which is wrong).
 
 A ``stitch`` step (docs/decisions/0012) made a panorama from two cameras. Its ``source``
 is the first (left) camera, whose timeline the panorama follows, so time maps back as
@@ -40,6 +45,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 from typing import Literal
@@ -107,6 +113,14 @@ class ProvenanceStep(BaseModel):
     #: (docs/decisions/0016): ``width``, ``height``, ``projection`` and ``camera_path``
     #: (keyframes in pts of the source, as in the annotations).
     view: dict | None = None
+    #: ``recode``: the rectangle ``[x, y, w, h]`` of the source (its pixels) that was
+    #: kept, before scaling (docs/decisions/0028). None: the whole picture.
+    crop: tuple[int, int, int, int] | None = None
+
+    @property
+    def kept(self) -> tuple[int, int, int, int]:
+        """The rectangle of the source this step's file shows."""
+        return self.crop or (0, 0, self.source.width, self.source.height)
 
     def source_pts(self, seconds: Fraction | float) -> int:
         """pts in the source of a time (seconds on the made file's timeline)."""
@@ -127,6 +141,45 @@ class ProvenanceStep(BaseModel):
         part = self.inputs[k]
         offset = pts - (part.start or 0)
         return k, round(offset * tb / Fraction(part.source.time_base)) + part.part_start
+
+
+@dataclass(frozen=True)
+class PixelMap:
+    """How a file's pixels relate to an earlier file's in its lineage: file pixel =
+    (source pixel - ``origin``) * ``scale``."""
+
+    source_size: tuple[int, int]
+    origin: tuple[float, float] = (0.0, 0.0)
+    scale: tuple[float, float] = (1.0, 1.0)
+
+    @property
+    def cropped(self) -> bool:
+        """Whether the file shows less than the source's whole picture."""
+        return self.origin != (0.0, 0.0) or abs(self.scale[0] / self.scale[1] - 1) > 1e-3
+
+
+def pixel_map(steps: list[ProvenanceStep], size: tuple[int, int], first: int = 0) -> PixelMap:
+    """Pixels of the file ``steps`` made (``size`` its picture) against the source of
+    ``steps[first]``, through the crops and scales of the steps from there. Only
+    meaningful for steps that map pixels by a crop and a scale (``clip``, ``recode``)."""
+    ox = oy = 0.0
+    sx = sy = 1.0
+    for i in range(first, len(steps)):
+        made = (
+            (steps[i + 1].source.width, steps[i + 1].source.height) if i + 1 < len(steps) else size
+        )
+        x, y, w, h = steps[i].kept
+        # (p - O) * S is this step's source pixel; minus its crop, times its scale.
+        ox += x / sx
+        oy += y / sy
+        sx *= made[0] / w
+        sy *= made[1] / h
+    source = steps[first].source if steps else None
+    return PixelMap(
+        source_size=(source.width, source.height) if source else size,
+        origin=(ox, oy),
+        scale=(sx, sy),
+    )
 
 
 def read_provenance(metadata: dict[str, str]) -> list[ProvenanceStep]:
@@ -153,6 +206,7 @@ def make_step(
     height: int,
     time_base: Fraction,
     pts_offset: int,
+    crop: tuple[int, int, int, int] | None = None,
 ) -> ProvenanceStep:
     return ProvenanceStep(
         op=op,
@@ -166,6 +220,7 @@ def make_step(
         pts_offset=pts_offset,
         created_at=_dt.datetime.now(_dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         tool=f"openpitch {__version__}",
+        crop=crop,
     )
 
 
