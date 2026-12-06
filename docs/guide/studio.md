@@ -102,7 +102,9 @@ suggestion, export it, delete it. **Delete** (or Backspace) deletes the selected
 
 The clip list beside the video (View > Clip list, Ctrl+L) is hidden at first; Studio
 remembers whether you show it. It lists every clip with its In, Out, length and
-exported range, and selects several clips at once (Ctrl- or Shift-click) for export.
+exported range, and selects several clips at once (Ctrl- or Shift-click). On the
+timeline, **Ctrl+click** a clip to add it to the selection (or take it out); export,
+Delete and P then act on all selected clips, and a plain click selects one again.
 
 **Why two ranges?** Clips are exported without re-encoding (fast and lossless), and
 such a cut can only start and end at a *keyframe*, which cameras write every 0.5 to 2

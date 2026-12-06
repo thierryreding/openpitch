@@ -1104,6 +1104,7 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         self.timeline = Timeline()
         self.timeline.scrubbed.connect(self._scrubbed)
         self.timeline.clipClicked.connect(self._select_clip)
+        self.timeline.clipToggled.connect(self._toggle_clip)
         self.timeline.edgeDragged.connect(self._edge_dragged)
         self.timeline.layersToggled.connect(self._layers_toggled)
         self.timeline.clipDoubleClicked.connect(self._rename_clip_at)
@@ -2723,8 +2724,31 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         return stored
 
     def _select_clip(self, event_id: str) -> None:
+        """A plain click: this clip alone is selected."""
+        self.clip_list.blockSignals(True)
+        self.clip_list.clearSelection()
+        self.clip_list.blockSignals(False)
         self.selected = event_id
         self._refresh_clips()
+
+    def _toggle_clip(self, event_id: str) -> None:
+        """Ctrl+click on the timeline: add the clip to the selection or take it out. The
+        clip list holds the selection, shown or not."""
+        for i in range(self.clip_list.topLevelItemCount()):
+            item = self.clip_list.topLevelItem(i)
+            if item.data(0, Qt.ItemDataRole.UserRole) == event_id:
+                self.clip_list.blockSignals(True)
+                item.setSelected(not item.isSelected())
+                self.clip_list.blockSignals(False)
+        ids = self.clip_list.selected_ids()
+        if self.selected not in ids:
+            self.selected = ids[-1] if ids else None
+        self.timeline.set_clips(self.timeline.clips, self.selected, ids)
+        self._update_enabled()
+        if len(ids) > 1:
+            self.statusBar().showMessage(
+                f"{len(ids)} selected: export, delete or P act on all of them"
+            )
 
     def _list_selection_changed(self) -> None:
         ids = self.clip_list.selected_ids()
@@ -2734,10 +2758,12 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
             if event is not None:
                 self.pause()
                 self.seek(self._frame_of(event.pts_start))
-            self.timeline.set_clips(self.timeline.clips, self.selected)
+            self.timeline.set_clips(self.timeline.clips, self.selected, ids)
         elif not ids and self.selected is not None:
             self.selected = None
             self.timeline.set_clips(self.timeline.clips, None)
+        else:
+            self.timeline.set_clips(self.timeline.clips, self.selected, ids)
 
     def _title_edited(self, item: QTreeWidgetItem, column: int) -> None:
         if column != 0 or self.annotations is None:
@@ -2824,6 +2850,10 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         self._refresh_layers()
         events = _clip_events(self.annotations)
         marks: list[ClipMark] = []
+        # Several clips selected (Ctrl+click) stay selected while one of them is edited.
+        keep = set(self.clip_list.selected_ids())
+        if self.selected not in keep:
+            keep = {self.selected} if self.selected else set()
         self.clip_list.blockSignals(True)
         self.clip_list.clear()
         clip_number = period_number = 0
@@ -2898,12 +2928,12 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
                 for column in range(item.columnCount()):
                     item.setFont(column, font)
             self.clip_list.addTopLevelItem(item)
-            if event.id == self.selected:
+            if event.id in keep:
                 item.setSelected(True)
         self.clip_list.blockSignals(False)
         if self.selected is not None and self.selected not in {m.id for m in marks}:
             self.selected = None
-        self.timeline.set_clips(marks, self.selected)
+        self.timeline.set_clips(marks, self.selected, self.clip_list.selected_ids())
         self._refresh_shape_ranges()
         self._update_enabled()
 

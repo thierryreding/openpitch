@@ -189,6 +189,8 @@ class Timeline(QWidget):
     #: (frame, dragging): seek there; ``dragging`` is true while the button is held.
     scrubbed = Signal(int, bool)
     clipClicked = Signal(str)
+    #: Ctrl+click on a clip: add it to the selection, or take it out.
+    clipToggled = Signal(str)
     #: (clip id, "in" or "out", position 0 .. n, final): an edge dragged to a boundary
     #: position (In: the first frame, Out: one past the last); final on release.
     edgeDragged = Signal(str, str, int, bool)
@@ -211,6 +213,8 @@ class Timeline(QWidget):
         self.pending_in: int | None = None
         self.clips: list[ClipMark] = []
         self.selected: str | None = None
+        #: Every selected clip (Ctrl+click selects several), ``selected`` among them.
+        self.selection: frozenset[str] = frozenset()
         self.whistles: list[WhistleMark] = []
         self.show_all_whistles = False
         #: Layers besides the whistles' (``set_layers``).
@@ -308,9 +312,11 @@ class Timeline(QWidget):
             self.ensure_visible(frame)
             self.update()
 
-    def set_clips(self, clips: list[ClipMark], selected: str | None) -> None:
+    def set_clips(self, clips: list[ClipMark], selected: str | None, selection=None) -> None:
+        """``selection``: every selected clip id (default: ``selected`` alone)."""
         self.clips = clips
         self.selected = selected
+        self.selection = frozenset(selection or ()) | ({selected} if selected else set())
         self.update()
 
     def set_pending_in(self, frame: int | None) -> None:
@@ -487,6 +493,9 @@ class Timeline(QWidget):
             self._edge_drag = edge
             return
         clip = self._clip_at(event.position())
+        if clip is not None and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            self.clipToggled.emit(clip)  # selects, without seeking
+            return
         if clip is not None:
             self.clipClicked.emit(clip)
         self._dragging = True
@@ -646,7 +655,7 @@ class Timeline(QWidget):
         highlight = pal.highlight().color()
         lane = QRectF(0, RULER_H + 2, width, CLIP_LANE_H - 4)
         for clip in self.clips:
-            selected = clip.id == self.selected
+            selected = clip.id in self.selection
             base = QColor("#3fa34d") if clip.period else QColor("#4a90d9")
             color = QColor(highlight if selected else base)
             snapped = QColor(color)

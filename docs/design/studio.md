@@ -25,7 +25,8 @@ by stream copy. Analysis views come later ([architecture.md](architecture.md)).
   ([0006](../decisions/0006-clip-markers-snap-to-keyframes.md)). The clip list shows
   In, Out, length and the exported range. Titles are edited in place. The timeline
   does the same without it: each bar has its title (playing time "Game N" until named),
-  a tooltip with In, Out, length and the export, a double click renames (Clips > Rename
+  a tooltip with In, Out, length and the export, Ctrl+click selects several (the
+  hidden list keeps the selection, `Timeline.selection`), a double click renames (Clips > Rename
   clip, F2), and a right click without dragging opens the clip's menu (rename, go to In
   or Out, playing time or clip, confirm a suggestion, export, delete; a right drag
   pans).

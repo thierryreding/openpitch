@@ -350,6 +350,40 @@ def test_clip_list_hidden_and_the_timeline_does_its_work(app, window, monkeypatc
     assert window.annotations.events == []
 
 
+def test_ctrl_click_selects_several_clips_on_the_timeline(app, window):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    from openpitch.studio.timeline import CLIP_LANE_H, RULER_H
+
+    for a, b in ((5, 20), (40, 60)):
+        window.seek(a)
+        window.mark_in()
+        window.seek(b)
+        window.mark_out()
+    window.cancel_mark()
+    tl = window.timeline
+    tl.resize(900, tl.height())
+    first, second = (m.id for m in tl.clips)
+    y = RULER_H + CLIP_LANE_H // 2
+    at = {i: QPoint(round(tl.x_of(tl.time_of(f))), y) for i, f in ((first, 12), (second, 50))}
+    ctrl, none = Qt.KeyboardModifier.ControlModifier, Qt.KeyboardModifier.NoModifier
+    left = Qt.MouseButton.LeftButton
+
+    QTest.mouseClick(tl, left, none, at[first])
+    QTest.mouseClick(tl, left, ctrl, at[second])
+    assert tl.selection == {first, second}
+    assert set(window.clip_list.selected_ids()) == {first, second}
+    window.toggle_period()  # acts on both, and both stay selected
+    assert all(e.event_type == "period" for e in window.annotations.events)
+    assert tl.selection == {first, second}
+    QTest.mouseClick(tl, left, ctrl, at[first])  # Ctrl+click again: out
+    assert tl.selection == {second} and window.selected == second
+    QTest.mouseClick(tl, left, none, at[first])  # a plain click: this one alone
+    assert tl.selection == {first}
+    assert window.clip_list.selected_ids() == [first]
+
+
 def test_ruler_scrubs_over_clips(app, window):
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtTest import QTest
