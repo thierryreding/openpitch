@@ -339,6 +339,14 @@ real ball among them (`openpitch.core.track.ball`).
   their share, clicked points), which Studio draws (View > Show fixed ball spots). With
   a motion file the candidates, and so the spots, are in the reference picture, like
   the clicked points; Studio maps them like the pitch area.
+- Result on those two cameras (playing time, about 65 minutes each; 56 and 66 spots
+  found, 9 and 7 clicked cones): the long rests on cones are gone. Far-off frames fell
+  from 7.2% to 6.0% (280 s to 178 s of far stretches) on one camera; on the other, 6.8%
+  to 7.4% (256 s to 246 s), since the path now rests in the first game at another spot
+  (a ball or cone there in that game only, not all day). Frames with a chosen ball fell
+  by 14% and 8%: the rests on cones, and some ball rolling along a line of cones, which
+  is dropped there. Labels will tell how much of that was the ball. Tracking took 8 and
+  10 minutes.
 - One path: dynamic programming over the frames picks at most one candidate per frame.
   Linking to a candidate a ball could have reached (up to 105 ball sizes per second,
   about 22 m/s, within 0.27 s or 8 analyzed frames, whichever is longer) earns a bonus, gaps cost per second, and starting a new
