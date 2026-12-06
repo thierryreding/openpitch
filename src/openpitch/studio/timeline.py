@@ -13,10 +13,13 @@ clip's marked range moves its In or Out (``edgeDragged``). Wheel zooms around th
 pointer, Shift+wheel (or a horizontal wheel) pans, and so does a middle- or right-drag,
 as on the picture.
 
-Whistles (the video's whistles file) are ticks in a lane of their own at the bottom:
-the referee's in orange, the long ones (ends of halves) taller, other whistle-like
-sounds faint and only with ``show_all_whistles``. Hovering a tick shows what it is,
-clicking it seeks there.
+Marks of events are ticks at the bottom, in layers (``MarkLayer``): the referee's
+whistles (the video's whistles file) in orange, the long ones (ends of halves) taller;
+other whistle-like sounds faint and only with ``show_all_whistles``; and whatever layers
+the window adds (``set_layers``: team marks, point events by type). Collapsed (the
+default), all layers share one lane; expanded (the triangle at the lane's left, or
+``set_expanded``), each layer has a lane of its own with its name. Hovering a tick shows
+what it is, clicking it seeks there.
 """
 
 from __future__ import annotations
@@ -47,6 +50,10 @@ PLAYHEAD_COLOR = "#d9534f"
 CLIP_LANE_H = 26
 KEY_LANE_H = 10
 WHISTLE_LANE_H = 12
+#: Height of a layer's lane when the marks are expanded.
+LAYER_H = 18
+#: The disclosure triangle's width at the left of the marks.
+TOGGLE_W = 16
 #: How close (pixels) the pointer must be to a whistle tick to hover or click it.
 WHISTLE_GRAB = 4.0
 WHISTLE_COLOR = "#e8730c"
@@ -142,6 +149,36 @@ class WhistleMark:
         )
 
 
+@dataclass(frozen=True)
+class LayerMark:
+    """A tick in a mark layer."""
+
+    #: Start, seconds from the first frame, and length (s; 0: a point).
+    t: float
+    seconds: float = 0.0
+    #: What hovering it shows.
+    text: str = ""
+    #: Drawn full height (else about half).
+    tall: bool = False
+    #: Its own colour (``#rrggbb``), else the layer's.
+    color: str | None = None
+    #: What it was made from (a ``WhistleMark``, an event), for callers.
+    source: object = None
+
+
+@dataclass(frozen=True)
+class MarkLayer:
+    """A type of event marks, one lane of its own when expanded."""
+
+    key: str
+    name: str
+    #: ``#rrggbb``; None: the palette's mid colour.
+    color: str | None
+    marks: tuple[LayerMark, ...] = ()
+    #: Drawn faint and short (sounds that are probably not the referee's).
+    faint: bool = False
+
+
 class Timeline(QWidget):
     #: (frame, dragging): seek there; ``dragging`` is true while the button is held.
     scrubbed = Signal(int, bool)
@@ -149,10 +186,11 @@ class Timeline(QWidget):
     #: (clip id, "in" or "out", position 0 .. n, final): an edge dragged to a boundary
     #: position (In: the first frame, Out: one past the last); final on release.
     edgeDragged = Signal(str, str, int, bool)
+    #: The mark layers were expanded (True) or collapsed into one lane.
+    layersToggled = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setMinimumHeight(RULER_H + CLIP_LANE_H + KEY_LANE_H + WHISTLE_LANE_H + 8)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setMouseTracking(True)  # for the edge cursor
         self.index: FrameIndex | None = None
@@ -165,6 +203,10 @@ class Timeline(QWidget):
         self.selected: str | None = None
         self.whistles: list[WhistleMark] = []
         self.show_all_whistles = False
+        #: Layers besides the whistles' (``set_layers``).
+        self.extra_layers: list[MarkLayer] = []
+        self.expanded = False
+        self._resize()
         self._dragging = False
         self._edge_drag: tuple[str, str] | None = None
         #: A middle- or right-drag panning the view: the button, the pointer's x and
@@ -188,13 +230,63 @@ class Timeline(QWidget):
         self.clips = []
         self.selected = None
         self.whistles = []
+        self.extra_layers = []
+        self._resize()
         self.update()
 
     def set_whistles(self, whistles: list[WhistleMark], show_all: bool | None = None) -> None:
         self.whistles = sorted(whistles, key=lambda w: w.t)
         if show_all is not None:
             self.show_all_whistles = show_all
+        self._resize()
         self.update()
+
+    def set_layers(self, layers: list[MarkLayer]) -> None:
+        """The mark layers besides the whistles' (empty ones are not drawn)."""
+        self.extra_layers = layers
+        self._resize()
+        self.update()
+
+    def set_expanded(self, expanded: bool) -> None:
+        if expanded != self.expanded:
+            self.expanded = expanded
+            self._resize()
+            self.update()
+            self.layersToggled.emit(expanded)
+
+    @property
+    def layers(self) -> list[MarkLayer]:
+        """The layers with marks, whistles first."""
+        referee = tuple(
+            LayerMark(w.t, w.seconds, w.describe(), w.tall, None, w)
+            for w in self.whistles
+            if w.referee
+        )
+        others = tuple(
+            LayerMark(w.t, w.seconds, w.describe(), False, None, w)
+            for w in self.whistles
+            if not w.referee
+        )
+        layers = [MarkLayer("whistles", "Referee whistles", WHISTLE_COLOR, referee)]
+        if self.show_all_whistles:
+            layers.append(MarkLayer("sounds", "Whistle-like sounds", None, others, faint=True))
+        return [layer for layer in [*layers, *self.extra_layers] if layer.marks]
+
+    def _lanes(self) -> list[list[MarkLayer]]:
+        """The layers drawn in each lane: all in one, or one each when expanded."""
+        layers = self.layers
+        if self.expanded:
+            return [[layer] for layer in layers] or [[]]
+        return [layers]
+
+    def _lane_h(self) -> float:
+        return LAYER_H if self.expanded else WHISTLE_LANE_H
+
+    def _height(self) -> int:
+        return int(self.whistle_top + len(self._lanes()) * self._lane_h() + 4)
+
+    def _resize(self) -> None:
+        self.setFixedHeight(self._height())
 
     @property
     def shown_whistles(self) -> list[WhistleMark]:
@@ -279,25 +371,52 @@ class Timeline(QWidget):
 
     @property
     def whistle_top(self) -> float:
+        """The top of the marks' lanes."""
         return RULER_H + CLIP_LANE_H + KEY_LANE_H + 4
 
-    def whistle_at(self, pos: QPointF) -> WhistleMark | None:
-        """The whistle tick under ``pos`` (the nearest one within ``WHISTLE_GRAB``)."""
-        if not self.whistle_top - 2 <= pos.y() <= self.whistle_top + WHISTLE_LANE_H + 2:
+    def _lane_at(self, y: float) -> int | None:
+        n, top = len(self._lanes()), self.whistle_top
+        if not top - 2 <= y <= top + n * self._lane_h() + 2:
             return None
-        best, best_d = None, WHISTLE_GRAB
-        for w in self.shown_whistles:
-            x0, x1 = self.x_of(w.t), self.x_of(w.t + w.seconds)
-            d = 0.0 if x0 <= pos.x() <= x1 else min(abs(pos.x() - x0), abs(pos.x() - x1))
-            if d <= best_d and (best is None or d < best_d or w.referee):
-                best, best_d = w, d
+        return min(max(0, int((y - top) // self._lane_h())), n - 1)
+
+    def on_toggle(self, pos: QPointF) -> bool:
+        """Whether ``pos`` is on the triangle that expands or collapses the layers."""
+        return pos.x() < TOGGLE_W and self._lane_at(pos.y()) == 0
+
+    def mark_at(self, pos: QPointF) -> LayerMark | None:
+        """The mark under ``pos`` (the nearest one within ``WHISTLE_GRAB``; strong ones
+        win over faint ones)."""
+        lane = self._lane_at(pos.y())
+        if lane is None:
+            return None
+        best, best_d, best_faint = None, WHISTLE_GRAB, True
+        for layer in self._lanes()[lane]:
+            for m in layer.marks:
+                x0, x1 = self.x_of(m.t), self.x_of(m.t + m.seconds)
+                d = 0.0 if x0 <= pos.x() <= x1 else min(abs(pos.x() - x0), abs(pos.x() - x1))
+                if d <= best_d and (best is None or d < best_d or (best_faint and not layer.faint)):
+                    best, best_d, best_faint = m, d, layer.faint
         return best
+
+    def whistle_at(self, pos: QPointF) -> WhistleMark | None:
+        """The whistle tick under ``pos``, if the mark there is a whistle."""
+        mark = self.mark_at(pos)
+        return mark.source if mark is not None and isinstance(mark.source, WhistleMark) else None
 
     def event(self, event: QEvent) -> bool:
         if event.type() == QEvent.Type.ToolTip:
-            whistle = self.whistle_at(QPointF(event.pos()))
-            if whistle is not None:
-                QToolTip.showText(event.globalPos(), whistle.describe(), self)
+            pos = QPointF(event.pos())
+            mark = self.mark_at(pos)
+            text = mark.text if mark is not None else None
+            if text is None and self.on_toggle(pos):
+                text = (
+                    "Collapse the marks into one lane"
+                    if self.expanded
+                    else ("Expand the marks: a lane per type")
+                )
+            if text:
+                QToolTip.showText(event.globalPos(), text, self)
             else:
                 QToolTip.hideText()
                 event.ignore()
@@ -341,9 +460,12 @@ class Timeline(QWidget):
             self._dragging = True
             self._seek_to(event.position().x(), True)
             return
-        whistle = self.whistle_at(event.position())
-        if whistle is not None:
-            self.scrubbed.emit(self.frame_at_time(whistle.t), False)
+        if self.on_toggle(event.position()):
+            self.set_expanded(not self.expanded)
+            return
+        mark = self.mark_at(event.position())
+        if mark is not None:
+            self.scrubbed.emit(self.frame_at_time(mark.t), False)
             return
         edge = self.edge_at(event.position())
         if edge is not None:
@@ -499,23 +621,7 @@ class Timeline(QWidget):
                 p.drawRect(inner)
             self._draw_keys(p, clip, inner)
 
-        # Whistles: the referee's in a strong colour (long ones taller), others faint.
-        top = self.whistle_top
-        lo = int(np.searchsorted([w.t for w in self.whistles], self.view[0] - 5.0))
-        for w in self.whistles[lo:]:
-            if w.t > self.view[1]:
-                break
-            if not (w.referee or self.show_all_whistles):
-                continue
-            x0, x1 = self.x_of(w.t), self.x_of(w.t + w.seconds)
-            if w.referee:
-                color = QColor(WHISTLE_COLOR)
-                h = WHISTLE_LANE_H if w.tall else WHISTLE_LANE_H * 0.55
-            else:
-                color = QColor(pal.mid().color())
-                color.setAlpha(140)
-                h = WHISTLE_LANE_H * 0.4
-            p.fillRect(QRectF(x0, top + WHISTLE_LANE_H - h, max(2.0, x1 - x0), h), color)
+        self._draw_marks(p)
 
         if self.pending_in is not None:
             x = self.x_of(self.time_of(self.pending_in))
@@ -524,6 +630,67 @@ class Timeline(QWidget):
             p.drawText(QPointF(x + 3, RULER_H + CLIP_LANE_H - 6), "In")
 
         self._draw_playhead(p, height)
+
+    def _draw_marks(self, p: QPainter) -> None:
+        """The mark lanes: ticks per layer, faint layers under strong ones; expanded,
+        each lane's name at its left, under the ticks so none is hidden; the disclosure
+        triangle at the first lane's."""
+        pal = self.palette()
+        lane_h = self._lane_h()
+        top = self.whistle_top
+        for i, lane in enumerate(self._lanes()):
+            y = top + i * lane_h
+            if self.expanded and i % 2:
+                band = QColor(pal.text().color())
+                band.setAlpha(12)
+                p.fillRect(QRectF(0, y, self.width(), lane_h), band)
+            if self.expanded:
+                name = lane[0].name if lane else "No marks"
+                font = QFont(self.font())
+                font.setPointSizeF(max(7.0, font.pointSizeF() * 0.8))
+                p.setFont(font)
+                width = p.fontMetrics().horizontalAdvance(name) + 8
+                back = QColor(pal.base().color())
+                back.setAlpha(190)
+                p.fillRect(QRectF(TOGGLE_W, y + 1, width, lane_h - 2), back)
+                faint = QColor(pal.text().color())
+                faint.setAlpha(170)
+                p.setPen(QPen(faint))
+                p.drawText(
+                    QRectF(TOGGLE_W + 4, y, width, lane_h),
+                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                    name,
+                )
+            for layer in sorted(lane, key=lambda la: not la.faint):
+                times = [m.t for m in layer.marks]
+                lo = int(np.searchsorted(times, self.view[0] - 5.0))
+                for m in layer.marks[lo:]:
+                    if m.t > self.view[1]:
+                        break
+                    if layer.faint:
+                        color = QColor(pal.mid().color())
+                        color.setAlpha(140)
+                        h = lane_h * 0.4
+                    else:
+                        color = QColor(m.color or layer.color or pal.mid().color().name())
+                        h = lane_h if m.tall else lane_h * 0.55
+                    x0, x1 = self.x_of(m.t), self.x_of(m.t + m.seconds)
+                    p.fillRect(QRectF(x0, y + lane_h - h, max(3.0, x1 - x0), h), color)
+        # The triangle: pointing right when collapsed, down when expanded.
+        back = QColor(pal.base().color())
+        back.setAlpha(200)
+        p.fillRect(QRectF(0, top, TOGGLE_W, lane_h), back)
+        cx, cy, r = TOGGLE_W / 2, top + lane_h / 2, min(4.5, lane_h / 2 - 1)
+        if self.expanded:
+            points = [(cx - r, cy - r / 2), (cx + r, cy - r / 2), (cx, cy + r * 0.7)]
+        else:
+            points = [(cx - r / 2, cy - r), (cx - r / 2, cy + r), (cx + r * 0.7, cy)]
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(pal.text().color()))
+        p.drawPolygon(QPolygonF([QPointF(x, y) for x, y in points]))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
 
     def _draw_playhead(self, p: QPainter, height: float) -> None:
         """A thin line through the lanes at the frame on screen (which spans [start,

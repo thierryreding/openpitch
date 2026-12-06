@@ -233,6 +233,49 @@ def test_timeline_pans_with_middle_and_right_drag(app, window):
     assert window.current == current  # panning never seeks
 
 
+def test_mark_layers_expand_and_seek(app, window):
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtTest import QTest
+
+    from openpitch.core.schema.annotations import Event
+    from openpitch.core.teams.marks import add_mark
+    from openpitch.studio.timeline import LAYER_H, TOGGLE_W
+
+    index = window.index
+    window.annotations.put(Event(event_type="goal", pts=index.pts_of(60), title="1:0"))
+    window.annotations.put(Event(event_type="corner", pts=index.pts_of(20)))
+    add_mark(
+        window.video.path,
+        frame=45,
+        pts=index.pts_of(45),
+        bbox=(1, 1, 5, 9),
+        team=0,
+        annotations=window.annotations,
+    )
+    window._refresh_clips()
+    tl = window.timeline
+    tl.resize(900, tl.height())
+    assert [la.name for la in tl.layers] == ["Team marks", "Corner", "Goal"]
+    collapsed = tl.height()
+    window.layers_action.trigger()
+    assert tl.expanded and tl.height() == collapsed - 12 + 3 * LAYER_H
+    image = tl.grab().toImage()  # paints the lanes and their names
+    assert image.width() == 900
+
+    def lane_y(i):
+        return round(tl.whistle_top + i * LAYER_H + LAYER_H - 3)
+
+    x = round(tl.x_of(tl.time_of(60)))
+    assert "1:0" in tl.mark_at(QPointF(x, lane_y(2))).text
+    assert tl.mark_at(QPointF(x, lane_y(1))) is None  # the corner lane: not there
+    QTest.mouseClick(tl, Qt.MouseButton.LeftButton, pos=QPoint(x, lane_y(2)))
+    assert window.current == 60
+    # The triangle collapses them again, and the View action follows.
+    QTest.mouseClick(tl, Qt.MouseButton.LeftButton, pos=QPoint(TOGGLE_W // 2, lane_y(0)))
+    assert not tl.expanded and not window.layers_action.isChecked()
+    assert tl.height() == collapsed
+
+
 def test_ruler_scrubs_over_clips(app, window):
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtTest import QTest

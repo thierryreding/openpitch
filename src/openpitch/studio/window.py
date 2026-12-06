@@ -87,6 +87,8 @@ from openpitch.studio.shape import ShapeTools
 from openpitch.studio.teams import TeamTools
 from openpitch.studio.timeline import (
     ClipMark,
+    LayerMark,
+    MarkLayer,
     Timeline,
     WhistleMark,
     format_time,
@@ -945,6 +947,10 @@ class ClipList(QTreeWidget):
         return [item.data(0, Qt.ItemDataRole.UserRole) for item in self.selectedItems()]
 
 
+#: Colours of the point event layers, in turn.
+EVENT_COLORS = ["#2a9d8f", "#e9c46a", "#f4a261", "#8ab17d", "#457b9d", "#e76f51"]
+
+
 def _clip_events(annotations: Annotations | None) -> list[Event]:
     """Clips and periods (playing time), in time order."""
     if annotations is None:
@@ -1099,6 +1105,7 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         self.timeline.scrubbed.connect(self._scrubbed)
         self.timeline.clipClicked.connect(self._select_clip)
         self.timeline.edgeDragged.connect(self._edge_dragged)
+        self.timeline.layersToggled.connect(self._layers_toggled)
         self.clip_list = ClipList()
         self.clip_list.itemSelectionChanged.connect(self._list_selection_changed)
         self.clip_list.itemChanged.connect(self._title_edited)
@@ -1442,6 +1449,14 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         self._action(view, "Zoom in", ["+", "="], lambda: self.timeline.zoom(2.0))
         self._action(view, "Zoom out", "-", lambda: self.timeline.zoom(0.5))
         self._action(view, "Whole video", "0", self.timeline.fit)
+        self.layers_action = self._action(
+            view, "Marks in &layers", None, self.timeline.set_expanded, video=False
+        )
+        self.layers_action.setCheckable(True)
+        self.layers_action.setToolTip(
+            "The timeline's marks (whistles, team marks, events) in a lane per type,"
+            " instead of all in one (also the triangle at the lane's left)"
+        )
         view.addSeparator()
         self.clip_list_action = self._action(view, "&Clip list", "Ctrl+L", self.toggle_clip_list)
         self.clip_list_action.setCheckable(True)
@@ -2725,7 +2740,34 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         snapped = plan_clip(self.index, event.pts_start, event.pts_end).snapped
         return snapped.start, snapped.end
 
+    def _layers_toggled(self, expanded: bool) -> None:
+        self.layers_action.setChecked(expanded)
+
+    def _refresh_layers(self) -> None:
+        """The timeline's mark layers from the annotations: team marks, and the point
+        events (goals, corners, ...) in a layer per type."""
+        if self.annotations is None or self.index is None:
+            self.timeline.set_layers([])
+            return
+        layers = [self._team_mark_layer()]
+        by_type: dict[str, list[LayerMark]] = {}
+        for event in sorted(
+            (e for e in self.annotations.events if not e.is_span), key=lambda e: e.pts
+        ):
+            t = self.timeline.time_of(self._frame_of(event.pts))
+            name = event.event_type.replace("_", " ")
+            text = f"{format_time(t)}: {event.title or name}"
+            if event.suggested:
+                text += " (suggested)"
+            by_type.setdefault(event.event_type, []).append(LayerMark(t, 0.0, text, source=event))
+        for i, (kind, marks) in enumerate(sorted(by_type.items())):
+            color = EVENT_COLORS[i % len(EVENT_COLORS)]
+            name = kind.replace("_", " ").capitalize()
+            layers.append(MarkLayer(f"event:{kind}", name, color, tuple(marks)))
+        self.timeline.set_layers(layers)
+
     def _refresh_clips(self) -> None:
+        self._refresh_layers()
         events = _clip_events(self.annotations)
         marks: list[ClipMark] = []
         self.clip_list.blockSignals(True)

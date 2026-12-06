@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 from openpitch.core.jobs import Job
 from openpitch.core.schema.analysis import DEFAULT_VIEW, Analysis, Detection
 from openpitch.core.teams.assign import CLASSES, TeamAssignment, TeamModel, conflict_moments
+from openpitch.studio.timeline import format_time
 
 #: Colours of classes without a colour of their own (no members yet).
 FALLBACK = {
@@ -300,6 +301,20 @@ class TeamTools:
         name = info.label if info is not None and info.label else "Team " + "AB"[team]
         return name if role == "player" else f"{name} goalkeeper"
 
+    def _team_mark_layer(self):
+        """The team marks as a timeline layer, each in its class's colour."""
+        from openpitch.core.teams.assign import class_key
+        from openpitch.studio.timeline import LayerMark, MarkLayer
+
+        marks = []
+        for m in sorted(self._team_marks(), key=lambda m: m.pts):
+            frame = self._frame_of(m.pts)
+            key = class_key(m.team, m.role)
+            t = self.timeline.time_of(frame)
+            text = f"{format_time(t)}: team mark, {self._class_name(key)}"
+            marks.append(LayerMark(t, 0.0, text, False, self._class_color(key), m))
+        return MarkLayer("team_marks", "Team marks", "#9b59b6", tuple(marks))
+
     def _class_color(self, key: str) -> str:
         team, role = CLASSES[key]
         info = self._team_infos().get(team) if team is not None else None
@@ -474,6 +489,7 @@ class TeamTools:
         except OSError as exc:
             QMessageBox.critical(self, "Could not save the mark", str(exc))
             return
+        self._refresh_layers()
         self._assign_teams()
 
 

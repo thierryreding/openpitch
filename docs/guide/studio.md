@@ -67,6 +67,7 @@ shows its key. The time is on their left, the frame on their right.
 | Ctrl+L | show or hide the clip list (hidden by itself while calibrating the pitch) |
 | Shift+T | next team conflict: two referees or goalkeepers at once (once teams were sampled; `openpitch teams check` lists them) |
 | Shift+H | team shape panel: heatmaps, width and depth, thirds |
+| click the triangle at the left of the marks (or View > Marks in layers) | marks in a lane per type (whistles, team marks, goals, ...) or all in one |
 | click or drag in the timeline | go there (in the ruler at the top, or on the red time box, even over a clip) |
 | mouse wheel over the timeline | zoom in and out around the pointer |
 | Shift+wheel, or middle- or right-drag on the timeline | scroll the timeline sideways (as on the picture) |

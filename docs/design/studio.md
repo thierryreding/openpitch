@@ -71,6 +71,13 @@ and the seam view.
   View > Show all whistle-like sounds is on, then drawn faint. Hovering a tick shows
   its time, length, pitch and peak; clicking it seeks there. The file is loaded when a
   video opens and after the whistles job.
+- Marks are layers (`MarkLayer`: a key, a name, a colour, its `LayerMark`s): the
+  referee's whistles, the other whistle-like sounds (with Show all), the team marks (each
+  in its class's colour) and the point events of the annotations, a layer per
+  `event_type`. Collapsed (the default) they share the one thin lane; expanded (the
+  triangle at the lane's left, or View > Marks in layers) each layer has a lane with its
+  name, and the timeline grows while the preview gives up the space. A new kind of mark
+  is a new layer. Hover and click work per lane as for whistles.
 
 ## Recent videos
 File > Open recent lists the last ten videos opened, newest first, and the open dialog
