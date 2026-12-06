@@ -34,9 +34,10 @@ Benchmark every candidate on real footage (4K Falcon, wide-angle Osmo, small-sid
 for small-player recall, tracking identity switches and speed.
 
 ## Training the ball detector: what the data says
-Not decided or built (training needs a decision record: where training images live,
-since they show minors and stay on the computer that made them, and that fine-tuned
-weights are derived from AGPL weights, 0007, and are never committed). Measured on two
+Not built; proposed in [0027](../decisions/0027-fine-tuning-the-detector-locally.md)
+(where training images live, since they show minors and stay on the computer that made
+them, and that fine-tuned weights are derived from AGPL weights, 0007, and are never
+committed). Measured on two
 recordings of the same camera model (4K, 50 fps), a full-size match filmed from about
 5 m and small-sided games on fields across a full-size pitch filmed from about 4 m:
 - **The ball is equally hard in both.** The tracker's chosen ball is a median 12 px
