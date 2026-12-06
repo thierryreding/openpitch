@@ -1,6 +1,6 @@
 # 0026: Files exported from a recording carry its view and analysis along
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-06
 
 ## Context

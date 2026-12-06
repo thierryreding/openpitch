@@ -1,6 +1,6 @@
 # 0025: Pitch sizes can be measured by the calibration
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-06
 
 ## Context
