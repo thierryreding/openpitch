@@ -47,3 +47,4 @@ Template:
 | [0023](0023-smoothed-positions-and-team-shape.md) | Positions are smoothed per track on load, and the first analysis is the team shape | accepted |
 | [0024](0024-a-field-on-the-calibrated-pitch.md) | The full-size pitch is calibrated first; a smaller field can be placed on it | accepted |
 | [0025](0025-pitch-sizes-measured-in-the-calibration.md) | Pitch sizes can be measured by the calibration | proposed |
+| [0026](0026-game-files-carry-their-view-and-analysis.md) | Files exported from a recording carry its view and analysis along | proposed |
