@@ -320,10 +320,11 @@ the full-resolution frame), picked evenly over the video among frames without a 
 label, keyframes first: a keyframe decodes on its own, any other frame needs the frames
 from the keyframe before it. On the 4K60 HEVC Osmo footage (a keyframe a second) that
 took a page from 76 s to 7 s in software and from 22 s to 3.4 s with NVDEC. Crops decode
-on a thread of their own, in frame order, and show as they arrive. Clicking a crop marks it
-wrong, right-clicking marks it unsure; saving labels the right ones as the ball
-(`verified`) and the wrong ones as negatives, which keeps those frames out of later
-pages. Unsure ones get no label (ground truth holds only what a person is sure of) and
+on a thread of their own, in frame order, and show as they arrive. A crop starts
+unjudged; clicking marks it the ball, right-clicking not a ball, "Mark the rest as ball"
+marks the unjudged ones the ball; saving labels the ball ones as the ball (`verified`)
+and the others as negatives, which keeps those frames out of later pages. Unjudged ones
+get no label (ground truth holds only what a person is sure of) and
 are skipped for as long as the dialog is open.
 
 ## Second camera

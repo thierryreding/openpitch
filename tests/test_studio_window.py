@@ -640,15 +640,22 @@ def test_review_dialog_labels_right_and_wrong(app, window):
         assert len(dialog.items) == PAGE
         _until(app, lambda: all(it.image is not None for it in dialog.items), timeout=60)
         dialog.grab()  # paints the crops
-        dialog.tiles[3].mousePressEvent(None)  # marks it wrong
+        dialog.tiles[3].mousePressEvent(None)  # a click: the ball
+        assert dialog.items[3].verdict is True
+        dialog._toggle(3, wrong=True)  # changed its mind: not a ball
         wrong = dialog.items[3].frame
-        dialog._toggle(7, unsure=True)  # a right click: not sure
-        dialog.grab()  # paints the "?"
-        unsure = dialog.items[7].frame
-        dialog._toggle(9, unsure=True)
-        dialog._toggle(9)  # changed its mind: wrong after all
-        assert not dialog.items[9].unsure and dialog.items[9].wrong
-        dialog._toggle(9)  # and right
+        dialog.grab()  # paints the cross
+        unsure = dialog.items[7].frame  # left unmarked
+        dialog._toggle(9)
+        dialog._toggle(9)  # the same click again takes it back
+        assert dialog.items[9].verdict is None
+        dialog._toggle(7)
+        dialog._toggle(7)  # unmarked again
+        dialog.items[7].image = None  # not decoded yet: the rest skips it
+        dialog.mark_rest()  # every other unmarked crop: the ball
+        assert dialog.items[7].verdict is None and dialog.items[3].verdict is False
+        dialog.items[7].image = dialog.items[8].image
+        dialog.grab()
         dialog.save()
         assert (dialog.saved_right, dialog.saved_wrong) == (PAGE - 2, 1)
         assert dialog.skipped == {unsure}

@@ -2,11 +2,12 @@
 """Reviewing the chosen ball as a grid of crops (docs/decisions/0013).
 
 Analysis > Review the chosen ball shows the chosen ball of a tracked analysis in many
-frames at once, each as a crop of the full-resolution frame around it. Clicking a crop
-marks it wrong, right-clicking marks it "not sure". Saving labels the right ones as the
-ball of their frame and the wrong ones as "not a ball" (a negative), leaves the unsure
-ones unlabeled (they are not shown again while the dialog is open), then shows the next
-page. Judging a crop takes far
+frames at once, each as a crop of the full-resolution frame around it. A crop starts
+unjudged; clicking marks it the ball, right-clicking marks it "not a ball", and "Mark
+the rest as ball" judges the unjudged ones as the ball. Saving labels the ones on the
+ball as the ball of their frame and the others as "not a ball" (a negative), leaves the
+unjudged ones unlabeled (they are not shown again while the dialog is open), then shows
+the next page. Judging a crop takes far
 less time than finding the ball in a frame, and the wrong ones are exactly the hard
 cases (boots, leaves, lights) a model has to learn.
 
@@ -62,9 +63,9 @@ class Item:
     #: The crop and where the ball is in it (crop pixels), once decoded.
     image: QImage | None = None
     box: tuple[float, float, float, float] | None = None
-    wrong: bool = False
-    #: Not sure: saved as nothing, so it stays unlabeled.
-    unsure: bool = False
+    #: The person's verdict: True on the ball, False not a ball, None not judged (saved
+    #: as nothing, so it stays unlabeled).
+    verdict: bool | None = None
 
 
 def pick(
@@ -77,7 +78,7 @@ def pick(
 ) -> list[Item]:
     """Up to ``count`` frames with a chosen ball and no ball label yet (neither the ball
     nor a rejected one), inside the playing time if ``periods``, spread evenly. Frames
-    in ``skip`` (judged unsure) are left out."""
+    in ``skip`` (left unjudged) are left out."""
     keyframes = set(index.keyframes)
     at_keys, others = [], []
     for f in sorted(analysis.frames):
@@ -162,7 +163,7 @@ class CropLoader(QObject):
 
 
 class Tile(QWidget):
-    #: The tile's index; True for "not sure" (a right click), False for wrong.
+    #: The tile's index; True for "not a ball" (a right click), False for the ball.
     toggled = Signal(int, bool)
 
     def __init__(self, i: int) -> None:
@@ -193,7 +194,7 @@ class Tile(QWidget):
         scale = TILE / item.image.width()
         p.drawImage(QRectF(0, 0, TILE, item.image.height() * scale), item.image)
         x1, y1, x2, y2 = item.box or (0, 0, 0, 0)
-        color = "#ff3030" if item.wrong else "#a0a0a0" if item.unsure else "#40ff40"
+        color = {True: "#40ff40", False: "#ff3030", None: "#e0e0e0"}[item.verdict]
         p.setPen(QPen(QColor(color), 2))
         pad = 4
         p.drawRect(
@@ -204,22 +205,19 @@ class Tile(QWidget):
                 (y2 - y1) * scale + 2 * pad,
             )
         )
-        if item.wrong:
+        if item.verdict is False:
             p.fillRect(self.rect(), QColor(255, 0, 0, 60))
             p.setPen(QPen(QColor("#ff3030"), 3))
             p.drawLine(6, 6, TILE - 6, TILE - 6)
             p.drawLine(TILE - 6, 6, 6, TILE - 6)
-        elif item.unsure:
-            p.fillRect(self.rect(), QColor(0, 0, 0, 120))
-            font = p.font()
-            font.setPointSize(28)
-            p.setFont(font)
-            p.setPen(QColor("#d0d0d0"))
-            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "?")
+        elif item.verdict:
+            p.setPen(QPen(QColor("#40ff40"), 4))
+            p.drawRect(QRectF(2, 2, TILE - 4, TILE - 4))
 
 
 class BallReview(QDialog):
-    """The review dialog: pages of crops, click marks wrong, Save labels them."""
+    """The review dialog: pages of crops, a click marks the ball, a right click not a
+    ball, Save labels them."""
 
     def __init__(
         self,
@@ -238,7 +236,7 @@ class BallReview(QDialog):
         self.items: list[Item] = []
         self.page = 0
         self.saved_right = self.saved_wrong = 0
-        #: Frames judged "not sure": not labeled, not shown again in this dialog.
+        #: Frames left unjudged: not labeled, not shown again in this dialog.
         self.skipped: set[int] = set()
         self.loader = CropLoader(video, index, hwaccel)
         self.loader.ready.connect(self._ready)
@@ -254,16 +252,20 @@ class BallReview(QDialog):
         self.save_button = QPushButton("Save and next page")
         self.save_button.setDefault(True)
         self.save_button.clicked.connect(self.save)
+        self.rest_button = QPushButton("Mark the rest as ball")
+        self.rest_button.setToolTip("Every crop not judged yet is on the ball")
+        self.rest_button.clicked.connect(self.mark_rest)
         close = QPushButton("Close")
         close.clicked.connect(self.reject)
         buttons = QHBoxLayout()
         buttons.addWidget(self.caption, 1)
         buttons.addWidget(close)
+        buttons.addWidget(self.rest_button)
         buttons.addWidget(self.save_button)
         layout = QVBoxLayout(self)
         hint = QLabel(
-            "Click every crop whose green box is not on the ball, right-click the ones"
-            " you are not sure about (they stay unlabeled), then save."
+            "Click the crops whose box is on the ball (green), right-click the ones that are"
+            " not a ball (red). Crops left unmarked stay unlabeled. Then save."
         )
         layout.addWidget(hint)
         layout.addLayout(grid)
@@ -276,6 +278,7 @@ class BallReview(QDialog):
         for tile, item in zip(self.tiles, [*self.items, *[None] * PAGE], strict=False):
             tile.set_item(item)
         self.save_button.setEnabled(bool(self.items))
+        self.rest_button.setEnabled(bool(self.items))
         self._caption()
         if self.items:
             self.loader.load(self.page, [(i, it.frame, it.bbox) for i, it in enumerate(self.items)])
@@ -283,11 +286,11 @@ class BallReview(QDialog):
     def _caption(self) -> None:
         left = len(pick(self.analysis, self.labels, self.index, 10**9, self.periods, self.skipped))
         self.caption.setText(
-            f"Saved {self.saved_right} right, {self.saved_wrong} wrong,"
-            f" {len(self.skipped)} not sure; {left} chosen balls not labeled yet"
+            f"Saved {self.saved_right} ball, {self.saved_wrong} not a ball,"
+            f" {len(self.skipped)} left unmarked; {left} chosen balls not labeled yet"
             if self.items
-            else f"Saved {self.saved_right} right, {self.saved_wrong} wrong,"
-            f" {len(self.skipped)} not sure; nothing left"
+            else f"Saved {self.saved_right} ball, {self.saved_wrong} not a ball,"
+            f" {len(self.skipped)} left unmarked; nothing left"
         )
 
     @Slot(int, int, object, object)
@@ -301,22 +304,29 @@ class BallReview(QDialog):
     def _failed(self, message: str) -> None:
         self.caption.setText(f"Could not decode: {message}")
 
-    def _toggle(self, i: int, unsure: bool = False) -> None:
+    def _toggle(self, i: int, wrong: bool = False) -> None:
+        """A click marks the ball, a right click (``wrong``) not a ball; the same click
+        again takes the mark back."""
         item = self.items[i]
-        if unsure:
-            item.unsure, item.wrong = not item.unsure, False
-        else:
-            item.wrong, item.unsure = not item.wrong, False
+        verdict = not wrong
+        item.verdict = None if item.verdict is verdict else verdict
         self.tiles[i].update()
+
+    def mark_rest(self) -> None:
+        """Mark every decoded crop not judged yet as on the ball."""
+        for item, tile in zip(self.items, self.tiles, strict=False):
+            if item.image is not None and item.verdict is None:
+                item.verdict = True
+                tile.update()
 
     def save(self) -> None:
         """Label the decoded crops of this page, then show the next page."""
         for item in self.items:
             if item.image is None:
                 continue  # not seen: not judged
-            if item.unsure:
+            if item.verdict is None:
                 self.skipped.add(item.frame)
-            elif item.wrong:
+            elif not item.verdict:
                 label = Label(
                     frame=item.frame,
                     pts=item.pts,
