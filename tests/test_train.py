@@ -14,7 +14,7 @@ from openpitch.core.detect.base import Detections
 from openpitch.core.schema import analysis as A
 from openpitch.core.schema.annotations import PERIOD, Annotations, Event, VideoRef, View
 from openpitch.core.schema.annotations import annotations_path as ann_path
-from openpitch.core.schema.labels import Label, Labels
+from openpitch.core.schema.labels import SPARE, Label, Labels
 from openpitch.core.schema.labels import locate as labels_locate
 from openpitch.core.train import SetSettings, build_set, load_set, save_set
 from openpitch.core.train.manifest import place
@@ -86,6 +86,8 @@ def _make(tmp_path: Path, name: str, labeled: bool = True, gop: int = 15) -> Pat
         labels.set_ball(20, pts(20), (40.0, 52.0, 44.0, 56.0))
         labels.set_ball(30, pts(30), None)
         labels.put(Label(frame=45, pts=pts(45), cls="ball", bbox=(100, 10, 104, 14), verdict="not"))
+        spare = Label(frame=35, pts=pts(35), cls=SPARE, bbox=(100, 10, 104, 14), source="verified")
+        labels.put(spare)
     return path
 
 
@@ -128,6 +130,12 @@ def test_the_training_set(videos):
     assert by[30, "no_ball"].kind == "negative" and not [
         x for x in by[30, "no_ball"].boxes if x.cls == "ball"
     ]
+    # A spare ball is a ball for the detector.
+    spare = by[35, "spare"]
+    assert spare.kind == "positive"
+    assert [(x.bbox, x.source) for x in spare.boxes if x.cls == "ball"] == [
+        ((100, 10, 104, 14), "verified")
+    ]
     rejected = by[45, "rejected"]
     assert rejected.kind == "negative"
     x1, y1, x2, y2 = rejected.region
@@ -135,7 +143,7 @@ def test_the_training_set(videos):
     assert all(i.region[2] - i.region[0] <= W and i.region[3] - i.region[1] <= H for i in train)
 
     # The held-out video gives only its hand labels, as the validation split.
-    assert {i.reason for i in held} == {"manual", "no_ball", "rejected"}
+    assert {i.reason for i in held} == {"manual", "no_ball", "rejected", "spare"}
     assert {i.split for i in held} == {"val"}
     entries = {v.content_hash: v for v in ts.header.videos}
     assert entries[hb].role == "hold_out" and entries[ha].counts["tracker"] == len(tracker)

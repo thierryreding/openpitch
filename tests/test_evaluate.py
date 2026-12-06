@@ -18,7 +18,7 @@ from openpitch.core.schema.analysis import (
     Header,
 )
 from openpitch.core.schema.annotations import VideoRef
-from openpitch.core.schema.labels import Label, Labels, labels_path
+from openpitch.core.schema.labels import SPARE, Label, Labels, labels_path
 
 HASH = "opfp1:" + "ab" * 32
 VIDEO = AnalysisVideo(
@@ -71,6 +71,13 @@ def test_ball_scores(tmp_path):
     assert s.on_negatives == 1
     assert s.precision == pytest.approx(1 / 4) and s.recall == pytest.approx(1 / 3)
     assert s.detector_recall == pytest.approx(2 / 3)  # frames 0 and 1, not 3
+
+    # A spare ball labeled where the ball was chosen (frame 5, not done for the ball):
+    # counted as a choice on a spare, the frame still not scored.
+    labels = Labels.load(tmp_path / "g.mp4.labels.jsonl")
+    labels.put(Label(frame=5, pts=5, cls=SPARE, bbox=(95, 95, 105, 105), source="verified"))
+    s = score_ball(analysis, labels)
+    assert s.on_spares == 1 and s.frames == 5
 
     detect_only = Analysis.load(_analysis(tmp_path / "d.analysis.jsonl", chosen=False))
     s = score_ball(detect_only, Labels.load(tmp_path / "g.mp4.labels.jsonl"))

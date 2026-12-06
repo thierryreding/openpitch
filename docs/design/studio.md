@@ -340,8 +340,10 @@ label, keyframes first: a keyframe decodes on its own, any other frame needs the
 from the keyframe before it. On the 4K60 HEVC Osmo footage (a keyframe a second) that
 took a page from 76 s to 7 s in software and from 22 s to 3.4 s with NVDEC. Crops decode
 on a thread of their own, in frame order, and show as they arrive. A crop starts
-unjudged; clicking marks it the ball, right-clicking not a ball, "Mark the rest as ball"
-marks the unjudged ones the ball; saving labels the ball ones as the ball (`verified`)
+unjudged; clicking marks it the ball, right-clicking not a ball, Shift+click or a
+middle click a spare ball (class `spare_ball`, not the ball in play), "Mark the rest
+as ball" marks the unjudged ones the ball; saving labels the ball ones as the ball
+(`verified`), the spares as `spare_ball` labels (the frame stays not done for the ball)
 and the others as negatives, which keeps those frames out of later pages. Unjudged ones
 get no label (ground truth holds only what a person is sure of) and
 are skipped for as long as the dialog is open.

@@ -98,8 +98,9 @@ class Item(BaseModel):
     region: tuple[int, int, int, int]
     kind: Literal["positive", "negative"]
     #: What made it: ``manual``/``verified`` (a hand label), ``tracker``, ``no_ball`` (a
-    #: frame done without a ball), ``rejected`` (a candidate a person rejected).
-    reason: Literal["manual", "verified", "tracker", "no_ball", "rejected"]
+    #: frame done without a ball), ``rejected`` (a candidate a person rejected),
+    #: ``spare`` (a ball not in play, labeled: a ball for the detector).
+    reason: Literal["manual", "verified", "spare", "tracker", "no_ball", "rejected"]
     split: Literal["train", "val"]
     #: Cut from a larger region, so that the ball is the far side's size.
     shrunk: bool = Field(default=False, exclude_if=lambda v: not v)
@@ -399,7 +400,7 @@ def _video_items(
 ) -> tuple[VideoEntry, list[Item]]:
     from openpitch.core.schema.analysis import read_header
     from openpitch.core.schema.annotations import find_annotations, periods_of
-    from openpitch.core.schema.labels import Labels, find_labels
+    from openpitch.core.schema.labels import SPARE, Labels, find_labels
     from openpitch.core.video import load_frame_index
 
     index = load_frame_index(video)
@@ -419,15 +420,21 @@ def _video_items(
     done = set(labels.done_frames(BALL)) if labels is not None else set()
     rejected: dict[int, list] = {}
     labeled: dict[int, list] = {}
+    spares: set[int] = set()
     if labels is not None:
         for label in labels.labels:
+            if label.cls == SPARE and label.verdict == "object":
+                # A ball, though not in play: the detector should find it.
+                labeled.setdefault(label.frame, []).append(label)
+                spares.add(label.frame)
+                continue
             if label.cls != BALL:
                 continue
             if label.verdict == "not":
                 rejected.setdefault(label.frame, []).append(label)
             elif label.frame in done:
                 labeled.setdefault(label.frame, []).append(label)
-    hand_frames = done | set(rejected)
+    hand_frames = done | set(rejected) | spares
     area_box = None
     annotations_path = find_annotations(content_hash, video)
     if annotations_path is not None:
@@ -477,9 +484,12 @@ def _video_items(
         balls = [
             Box(cls=BALL, bbox=label.bbox, source=label.source) for label in labeled.get(frame, [])
         ]
-        for label in balls:
+        kinds = [
+            "spare" if label.cls == SPARE else label.source for label in labeled.get(frame, [])
+        ]
+        for label, reason in zip(balls, kinds, strict=True):
             region = place(_center(label.bbox), settings.tile, width, height, rng)
-            items.append(item(frame, info, region, label.source, balls))
+            items.append(item(frame, info, region, reason, balls))
         if frame in done and not balls:
             if info.chosen is not None:
                 at = _center(info.chosen)

@@ -93,6 +93,8 @@ def eval_cmd(
             f" ({s.correct} right, {s.wrong_place} elsewhere, {s.when_none} with no ball there,"
             f" {s.on_negatives} on labeled non-balls)"
         )
+        if s.on_spares:
+            click.echo(f"  chosen ball on a labeled spare ball: {s.on_spares} frames")
         for name, part in (("detected", s.detected), ("interpolated", s.interpolated)):
             if not part.chosen:
                 continue

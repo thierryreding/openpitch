@@ -249,7 +249,7 @@ located like the annotations file. Coordinates only, never images.
 | type | fields |
 |---|---|
 | `header` | `kind: "labels"`, `video: {content_hash, path_hint, time_base}` |
-| `label` | `id`, `frame`, `pts`, `cls`, `bbox` (source pixels), `verdict: object\|not` (`not`: a negative, e.g. a rejected ball candidate), `source: manual\|verified`, `author`, `created_at`. A later label with the same id supersedes it. |
+| `label` | `id`, `frame`, `pts`, `cls`, `bbox` (source pixels), `verdict: object\|not` (`not`: a negative, e.g. a rejected ball candidate; class `spare_ball`: a ball that is not the one in play, which leaves the frame not done for `ball`), `source: manual\|verified`, `author`, `created_at`. A later label with the same id supersedes it. |
 | `done` | `frame`, `pts`, `classes`: every object of these classes in the frame is labeled (no label means none there). A later `done` for the frame replaces it. |
 | `delete` | `id` of a label to hide |
 

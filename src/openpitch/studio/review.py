@@ -3,9 +3,12 @@
 
 Analysis > Review the chosen ball shows the chosen ball of a tracked analysis in many
 frames at once, each as a crop of the full-resolution frame around it. A crop starts
-unjudged; clicking marks it the ball, right-clicking marks it "not a ball", and "Mark
+unjudged; clicking marks it the ball, right-clicking marks it "not a ball", Shift+click
+or a middle click marks it a spare ball (a ball, but not the one in play), and "Mark
 the rest as ball" judges the unjudged ones as the ball. Saving labels the ones on the
-ball as the ball of their frame and the others as "not a ball" (a negative), leaves the
+ball as the ball of their frame, the spares as spare balls (``SPARE``: a ball for the
+detector, a wrong choice for ball selection) and the others as "not a ball" (a
+negative), leaves the
 unjudged ones unlabeled (they are not shown again while the dialog is open), then shows
 the next page. Judging a crop takes far
 less time than finding the ball in a frame, and the wrong ones are exactly the hard
@@ -43,7 +46,7 @@ from PySide6.QtWidgets import (
 
 from openpitch.core.schema.analysis import Analysis
 from openpitch.core.schema.annotations import in_periods
-from openpitch.core.schema.labels import BALL, Label, Labels
+from openpitch.core.schema.labels import BALL, SPARE, Label, Labels
 from openpitch.core.video import FrameIndex
 
 #: Crops per page.
@@ -53,6 +56,7 @@ COLUMNS = 8
 CROP_BALLS = 8
 MIN_CROP = 96
 TILE = 150
+SPARE_COLOR = "#ffc000"
 
 
 @dataclass
@@ -63,9 +67,9 @@ class Item:
     #: The crop and where the ball is in it (crop pixels), once decoded.
     image: QImage | None = None
     box: tuple[float, float, float, float] | None = None
-    #: The person's verdict: True on the ball, False not a ball, None not judged (saved
-    #: as nothing, so it stays unlabeled).
-    verdict: bool | None = None
+    #: The person's verdict: ``ball``, ``not`` (not a ball), ``spare`` (a ball, not the
+    #: one in play), or None: not judged (saved as nothing, so it stays unlabeled).
+    verdict: str | None = None
 
 
 def pick(
@@ -82,7 +86,7 @@ def pick(
     keyframes = set(index.keyframes)
     at_keys, others = [], []
     for f in sorted(analysis.frames):
-        if f in skip or labels.is_done(f, BALL) or labels.at(f, BALL):
+        if f in skip or labels.is_done(f, BALL) or labels.at(f, BALL) or labels.at(f, SPARE):
             continue
         if not in_periods(analysis.frames[f].pts, periods):
             continue
@@ -163,8 +167,9 @@ class CropLoader(QObject):
 
 
 class Tile(QWidget):
-    #: The tile's index; True for "not a ball" (a right click), False for the ball.
-    toggled = Signal(int, bool)
+    #: The tile's index and the verdict its click gives: ``ball`` (a click), ``not`` (a
+    #: right click), ``spare`` (Shift+click or a middle click).
+    toggled = Signal(int, str)
 
     def __init__(self, i: int) -> None:
         super().__init__()
@@ -178,8 +183,14 @@ class Tile(QWidget):
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if self.item is not None and self.item.image is not None:
-            right = event is not None and event.button() == Qt.MouseButton.RightButton
-            self.toggled.emit(self.i, right)
+            verdict = "ball"
+            if event is not None:
+                shift = event.modifiers() & Qt.KeyboardModifier.ShiftModifier
+                if event.button() == Qt.MouseButton.RightButton:
+                    verdict = "not"
+                elif event.button() == Qt.MouseButton.MiddleButton or shift:
+                    verdict = "spare"
+            self.toggled.emit(self.i, verdict)
 
     def paintEvent(self, event: QPaintEvent) -> None:
         p = QPainter(self)
@@ -194,7 +205,9 @@ class Tile(QWidget):
         scale = TILE / item.image.width()
         p.drawImage(QRectF(0, 0, TILE, item.image.height() * scale), item.image)
         x1, y1, x2, y2 = item.box or (0, 0, 0, 0)
-        color = {True: "#40ff40", False: "#ff3030", None: "#e0e0e0"}[item.verdict]
+        color = {"ball": "#40ff40", "not": "#ff3030", "spare": SPARE_COLOR, None: "#e0e0e0"}[
+            item.verdict
+        ]
         p.setPen(QPen(QColor(color), 2))
         pad = 4
         p.drawRect(
@@ -205,14 +218,22 @@ class Tile(QWidget):
                 (y2 - y1) * scale + 2 * pad,
             )
         )
-        if item.verdict is False:
+        if item.verdict == "not":
             p.fillRect(self.rect(), QColor(255, 0, 0, 60))
             p.setPen(QPen(QColor("#ff3030"), 3))
             p.drawLine(6, 6, TILE - 6, TILE - 6)
             p.drawLine(TILE - 6, 6, 6, TILE - 6)
-        elif item.verdict:
+        elif item.verdict == "ball":
             p.setPen(QPen(QColor("#40ff40"), 4))
             p.drawRect(QRectF(2, 2, TILE - 4, TILE - 4))
+        elif item.verdict == "spare":
+            p.setPen(QPen(QColor(SPARE_COLOR), 4, Qt.PenStyle.DashLine))
+            p.drawRect(QRectF(2, 2, TILE - 4, TILE - 4))
+            font = p.font()
+            font.setBold(True)
+            p.setFont(font)
+            p.setPen(QColor(SPARE_COLOR))
+            p.drawText(QRectF(6, 4, TILE - 12, 24), Qt.AlignmentFlag.AlignLeft, "spare")
 
 
 class BallReview(QDialog):
@@ -235,7 +256,7 @@ class BallReview(QDialog):
         self.periods = periods
         self.items: list[Item] = []
         self.page = 0
-        self.saved_right = self.saved_wrong = 0
+        self.saved_right = self.saved_wrong = self.saved_spare = 0
         #: Frames left unjudged: not labeled, not shown again in this dialog.
         self.skipped: set[int] = set()
         self.loader = CropLoader(video, index, hwaccel)
@@ -265,7 +286,8 @@ class BallReview(QDialog):
         layout = QVBoxLayout(self)
         hint = QLabel(
             "Click the crops whose box is on the ball (green), right-click the ones that are"
-            " not a ball (red). Crops left unmarked stay unlabeled. Then save."
+            " not a ball (red), Shift+click or middle-click a ball that is not the one in"
+            " play (a spare, yellow). Crops left unmarked stay unlabeled. Then save."
         )
         layout.addWidget(hint)
         layout.addLayout(grid)
@@ -287,10 +309,11 @@ class BallReview(QDialog):
         left = len(pick(self.analysis, self.labels, self.index, 10**9, self.periods, self.skipped))
         self.caption.setText(
             f"Saved {self.saved_right} ball, {self.saved_wrong} not a ball,"
-            f" {len(self.skipped)} left unmarked; {left} chosen balls not labeled yet"
+            f" {self.saved_spare} spare, {len(self.skipped)} left unmarked;"
+            f" {left} chosen balls not labeled yet"
             if self.items
             else f"Saved {self.saved_right} ball, {self.saved_wrong} not a ball,"
-            f" {len(self.skipped)} left unmarked; nothing left"
+            f" {self.saved_spare} spare, {len(self.skipped)} left unmarked; nothing left"
         )
 
     @Slot(int, int, object, object)
@@ -304,19 +327,18 @@ class BallReview(QDialog):
     def _failed(self, message: str) -> None:
         self.caption.setText(f"Could not decode: {message}")
 
-    def _toggle(self, i: int, wrong: bool = False) -> None:
-        """A click marks the ball, a right click (``wrong``) not a ball; the same click
-        again takes the mark back."""
+    def _toggle(self, i: int, verdict: str = "ball") -> None:
+        """Give crop ``i`` a verdict (``ball``, ``not``, ``spare``); the same click again
+        takes it back."""
         item = self.items[i]
-        verdict = not wrong
-        item.verdict = None if item.verdict is verdict else verdict
+        item.verdict = None if item.verdict == verdict else verdict
         self.tiles[i].update()
 
     def mark_rest(self) -> None:
         """Mark every decoded crop not judged yet as on the ball."""
         for item, tile in zip(self.items, self.tiles, strict=False):
             if item.image is not None and item.verdict is None:
-                item.verdict = True
+                item.verdict = "ball"
                 tile.update()
 
     def save(self) -> None:
@@ -326,7 +348,14 @@ class BallReview(QDialog):
                 continue  # not seen: not judged
             if item.verdict is None:
                 self.skipped.add(item.frame)
-            elif not item.verdict:
+            elif item.verdict == "spare":
+                self.labels.put(
+                    Label(
+                        frame=item.frame, pts=item.pts, cls=SPARE, bbox=item.bbox, source="verified"
+                    )
+                )
+                self.saved_spare += 1
+            elif item.verdict == "not":
                 label = Label(
                     frame=item.frame,
                     pts=item.pts,

@@ -5,7 +5,9 @@ JSONL, append-only, like the annotations file and located the same way
 (``openpitch.core.schema.userfile``): ``<video file name>.labels.jsonl`` next to the
 video, or in the user data directory. Records:
 - ``label``: an object (or, with ``verdict: "not"``, a negative: "this is not a ball")
-  of a class in one frame, as a box in source pixels;
+  of a class in one frame, as a box in source pixels. Class ``spare_ball`` is a ball
+  that is not the one in play (a spare by the touchline): a ball for the detector, a
+  wrong choice for ball selection;
 - ``done``: every object of these classes in this frame is labeled, so no label means
   none there (a frame without a ball is ``done`` for the ball, without a label);
 - ``delete``: hides a label.
@@ -33,6 +35,10 @@ SCHEMA_VERSION = 0
 SUFFIX = ".labels.jsonl"
 FOLDER = "labels"
 BALL = "ball"
+#: A ball, but not the one in play (a spare): the detector is right to find it, ball
+#: selection wrong to choose it. Labeling one says nothing about the ball in play, so
+#: it does not make the frame ``done`` for the ball.
+SPARE = "spare_ball"
 
 
 def _now() -> str:

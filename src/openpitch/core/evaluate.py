@@ -27,7 +27,7 @@ from pydantic import BaseModel, Field
 
 from openpitch.core.schema.analysis import Analysis, Detection, Frame
 from openpitch.core.schema.annotations import in_periods
-from openpitch.core.schema.labels import BALL, Label, Labels
+from openpitch.core.schema.labels import BALL, SPARE, Label, Labels
 
 
 class ChosenScores(BaseModel):
@@ -81,6 +81,8 @@ class BallScores(BaseModel):
     when_none: int
     #: Chosen balls on a labeled negative (a box marked "not a ball").
     on_negatives: int
+    #: Chosen balls on a labeled spare ball (any frame with one, done or not).
+    on_spares: int = 0
     #: Frames with a ball where some candidate was on it.
     candidate_hits: int
     precision: float
@@ -185,6 +187,19 @@ def score_ball(
                 )
         if frames and chosen_scored and balls and not picked:
             errors.append(_error(frame, t, "missed", balls, hit))
+    on_spares = 0
+    if chosen_scored:
+        for f in sorted({label.frame for label in labels.labels if label.cls == SPARE}):
+            frame = analysis.frames.get(f)
+            if frame is None or not in_periods(frame.pts, periods):
+                continue
+            spares = labels.at(f, SPARE)
+            on_spares += any(
+                _on(d, s, tolerance)
+                for d in frame.detections
+                if d.cls == BALL and d.track_id is not None
+                for s in spares
+            )
     for part in parts.values():
         part.precision = part.correct / part.chosen if part.chosen else 0.0
         part.recall = part.correct / with_ball if with_ball else 0.0
@@ -204,6 +219,7 @@ def score_ball(
         wrong_place=total("wrong_place"),
         when_none=total("when_none"),
         on_negatives=total("on_negatives"),
+        on_spares=on_spares,
         candidate_hits=candidate_hits,
         precision=correct / chosen if chosen else 0.0,
         recall=correct / with_ball if with_ball else 0.0,

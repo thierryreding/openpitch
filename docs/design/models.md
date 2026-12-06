@@ -68,7 +68,8 @@ recordings of the same camera model (4K, 50 fps), a full-size match filmed from 
   `conf` (0.35), not interpolated, inside the playing time, the first of each
   `1 / per_second` second slot (frames with hand labels take no slot). Negatives: frames
   done without a ball (a tile around the ball the tracker or detector saw there) and
-  rejected candidates. People: the analysis's person detections from 0.5, which are
+  rejected candidates. Spare balls (`spare_ball` labels) are positives: a ball not in
+  play is still a ball for the detector; choosing it is ball selection's error. People: the analysis's person detections from 0.5, which are
   the base model's. Tiles are squares of the detector's tile size (1280) placed at a
   random offset (seeded by fingerprint and frame, so a set is the same when built
   again) around the ball; a box cut by the tile's edge is kept when a quarter of it is

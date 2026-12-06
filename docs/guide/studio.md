@@ -554,6 +554,12 @@ you reopen the review). When most are right, mark the wrong ones and press **Mar
 rest as ball**. Clicking again undoes a mark. The next 40 follow. Frames marked "not a
 ball" are left for clicking the ball in them.
 
+**Spare balls** (by the touchline, behind a goal): **Shift+click** or **middle-click**
+the close-up (yellow, "spare"). It is a ball, just not the one in play: `openpitch
+eval` counts the choice as wrong, and training (`openpitch train`) learns it as a ball,
+so the detector keeps finding balls and the tracker learns to choose. Do not
+right-click spares: "not a ball" would teach the detector that a ball is not one.
+
 A few hundred frames, spread over different parts of the game, are enough to measure.
 Labels are saved in `game.mp4.labels.jsonl` next to the video (or in the data folder).
 They hold positions only, no pictures. Then, on the command line:

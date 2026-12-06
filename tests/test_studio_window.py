@@ -858,8 +858,8 @@ def test_review_dialog_labels_right_and_wrong(app, window):
         _until(app, lambda: all(it.image is not None for it in dialog.items), timeout=60)
         dialog.grab()  # paints the crops
         dialog.tiles[3].mousePressEvent(None)  # a click: the ball
-        assert dialog.items[3].verdict is True
-        dialog._toggle(3, wrong=True)  # changed its mind: not a ball
+        assert dialog.items[3].verdict == "ball"
+        dialog._toggle(3, "not")  # changed its mind: not a ball
         wrong = dialog.items[3].frame
         dialog.grab()  # paints the cross
         unsure = dialog.items[7].frame  # left unmarked
@@ -868,18 +868,29 @@ def test_review_dialog_labels_right_and_wrong(app, window):
         assert dialog.items[9].verdict is None
         dialog._toggle(7)
         dialog._toggle(7)  # unmarked again
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        QTest.mouseClick(
+            dialog.tiles[5], Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier
+        )
+        assert dialog.items[5].verdict == "spare"
+        spare = dialog.items[5].frame
         dialog.items[7].image = None  # not decoded yet: the rest skips it
         dialog.mark_rest()  # every other unmarked crop: the ball
-        assert dialog.items[7].verdict is None and dialog.items[3].verdict is False
+        assert dialog.items[7].verdict is None and dialog.items[3].verdict == "not"
         dialog.items[7].image = dialog.items[8].image
         dialog.grab()
         dialog.save()
-        assert (dialog.saved_right, dialog.saved_wrong) == (PAGE - 2, 1)
+        assert (dialog.saved_right, dialog.saved_wrong, dialog.saved_spare) == (PAGE - 3, 1, 1)
         assert dialog.skipped == {unsure}
         shown = [it.frame for it in dialog.items]
         assert len(dialog.items) == 5 and wrong not in shown and unsure not in shown
+        assert spare not in shown
         again = Labels.load(labels.path)
-        assert len(again.done_frames("ball")) == PAGE - 2
+        assert len(again.done_frames("ball")) == PAGE - 3
+        # A spare is a ball, not the one in play: labeled, the frame not done.
+        assert len(again.at(spare, "spare_ball")) == 1 and not again.is_done(spare, "ball")
         assert [label.verdict for label in again.at(wrong, "ball")] == ["not"]
         assert again.at(unsure, "ball") == [] and not again.is_done(unsure, "ball")
     finally:
