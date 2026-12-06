@@ -43,7 +43,9 @@ def _ball(frame: int) -> tuple[float, float, float, float]:
     return (x, 50.0, x + size, 50.0 + size)
 
 
-def _make(tmp_path: Path, name: str, labeled: bool = True, gop: int = 15) -> Path:
+def _make(
+    tmp_path: Path, name: str, labeled: bool = True, gop: int = 15, skip: frozenset = frozenset()
+) -> Path:
     path = make_video(tmp_path / name, VideoSpec(frames=90, width=W, height=H, gop=gop))
     index = load_frame_index(path)
     pts = index.pts_of
@@ -73,6 +75,8 @@ def _make(tmp_path: Path, name: str, labeled: bool = True, gop: int = 15) -> Pat
     tracks = path.with_name(path.name + ".tracks.analysis.jsonl")
     with A.AnalysisWriter.open(tracks, header) as w:
         for f in range(90):
+            if f in skip:
+                continue
             conf = 0.2 if f == 50 else 0.6
             dets = [
                 A.Detection(track_id=2, cls="person", conf=0.9, bbox=(30.0, 40.0, 38.0, 60.0)),
@@ -149,6 +153,23 @@ def test_the_training_set(videos):
     assert entries[hb].role == "hold_out" and entries[ha].counts["tracker"] == len(tracker)
     assert entries[ha].far_ball == pytest.approx(4.0)
     assert entries[ha].camera.width == W and entries[ha].detector == "base.pt"
+
+
+def test_labels_on_frames_the_analysis_skipped(tmp_path):
+    # Frame 20 (manual ball) and 30 (no ball) are not analyzed: their people come from a
+    # neighbour, at their own time. Frame 45 has no analyzed neighbour: left out.
+    a = _make(tmp_path, "a.mp4", skip=frozenset({20, 30, 44, 45, 46}))
+    ts = build_set([a], [], SetSettings(tile=TILE, per_second=0.0))
+    pts = load_frame_index(a).pts_of
+    by = {(i.frame, i.reason): i for i in ts.items}
+    manual = by[20, "manual"]
+    assert manual.kind == "positive" and manual.pts == pts(20)
+    assert any(x.cls == "person" for x in manual.boxes)
+    assert by[30, "no_ball"].pts == pts(30)
+    assert (45, "rejected") not in by
+    notes = ts.header.videos[0].notes
+    assert any("2 labeled frames not analyzed" in n for n in notes)
+    assert any("1 labeled frames are not in the analysis" in n for n in notes)
 
 
 def test_the_manifest_has_no_file_names(videos, tmp_path):

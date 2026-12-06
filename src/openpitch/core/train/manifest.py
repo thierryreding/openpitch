@@ -342,9 +342,10 @@ def _scan(
     time_base: Fraction,
     per_second: float,
     cancel: Callable[[], None] | None = None,
+    near: set[int] | frozenset[int] = frozenset(),
 ):
-    """One pass over the analysis: the frames in ``wanted``, and the tracker's positives
-    (one per slot of ``1 / per_second`` seconds) with their people."""
+    """One pass over the analysis: the frames in ``wanted`` and ``near``, and the tracker's
+    positives (one per slot of ``1 / per_second`` seconds) with their people."""
     from openpitch.core.schema.analysis import Frame, iter_records
     from openpitch.core.schema.annotations import in_periods
 
@@ -375,7 +376,7 @@ def _scan(
             if slot not in slots:
                 slots.add(slot)
                 take = True
-        if not (take or record.frame in wanted):
+        if not (take or record.frame in wanted or record.frame in near):
             continue
         info = _FrameInfo(record.pts)
         info.people = [
@@ -390,6 +391,21 @@ def _scan(
         if take:
             tracker.append(record.frame)
     return frames, tracker, sizes
+
+
+def _borrow(frames: dict[int, _FrameInfo], frame: int, pts: int | None) -> _FrameInfo | None:
+    """The people of ``frame`` from an analyzed neighbour, for a frame the analysis skipped."""
+    if pts is None:
+        return None
+    for near in (frame - 1, frame + 1):
+        other = frames.get(near)
+        if other is not None:
+            info = _FrameInfo(pts)
+            info.people = other.people
+            info.chosen = other.chosen
+            info.candidates = other.candidates
+            return info
+    return None
 
 
 def _video_items(
@@ -446,13 +462,17 @@ def _video_items(
             area_box = (pts[:, 0].min(), pts[:, 1].min(), pts[:, 0].max(), pts[:, 1].max())
 
     per_second = settings.per_second if role == "train" else 0.0
+    # A strided analysis skips frames, and a hand label may fall on one: its people are
+    # then taken from a neighbouring analyzed frame (one frame away, so a few pixels).
+    near = {f + d for f in hand_frames for d in (-1, 1)}
     frames, tracker, sizes = _scan(
-        analysis, hand_frames, settings, periods, time_base, per_second, cancel
+        analysis, hand_frames, settings, periods, time_base, per_second, cancel, near - hand_frames
     )
     far_ball = float(np.percentile(sizes, 25)) if sizes else None
     split: Literal["train", "val"] = "train" if role == "train" else "val"
     items: list[Item] = []
     missing = 0
+    borrowed = 0
 
     def people_in(info: _FrameInfo, region) -> list[Box]:
         return [
@@ -478,8 +498,11 @@ def _video_items(
     for frame in sorted(hand_frames):
         info = frames.get(frame)
         if info is None:
-            missing += 1
-            continue
+            info = _borrow(frames, frame, index.pts_of(frame) if 0 <= frame < len(index) else None)
+            if info is None:
+                missing += 1
+                continue
+            borrowed += 1
         rng = _rng(content_hash, frame)
         balls = [
             Box(cls=BALL, bbox=label.bbox, source=label.source) for label in labeled.get(frame, [])
@@ -504,6 +527,8 @@ def _video_items(
         for label in rejected.get(frame, []):
             region = place(label.center, settings.tile, width, height, rng)
             items.append(item(frame, info, region, "rejected", balls))
+    if borrowed:
+        notes.append(f"{borrowed} labeled frames not analyzed: people from the next frame")
     if missing:
         notes.append(f"{missing} labeled frames are not in the analysis: left out")
 

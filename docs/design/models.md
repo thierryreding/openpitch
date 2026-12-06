@@ -97,8 +97,11 @@ recordings of the same camera model (4K, 50 fps), a full-size match filmed from 
   `<data>/training/NAME.manifest.jsonl`. `DetectorSpec.weights` names trained weights
   by NAME; they win over a known model of the same name.
 
-Simplified in this version: labels of frames the analysis did not analyze (a detection
-stride) are left out, since their people are not known; negatives other than labeled
+A label on a frame the analysis skipped (a detection stride) takes its people from the
+analyzed frame next to it, one frame away, so they are off by a few pixels at most; a
+label with no analyzed neighbour is left out.
+
+Simplified in this version: negatives other than labeled
 frames and rejected candidates (such as the tracker's low-confidence choices a person
 did not check) are not used; augmentation is Ultralytics' default; there is no Studio
 command yet.
