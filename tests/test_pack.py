@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Data packs for sharing a game's data (docs/decisions/0029)."""
 
+import sys
 import zipfile
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -42,6 +44,7 @@ from openpitch.core.video.probe import probe
 from videogen import VideoSpec, make_video
 
 FRAMES = 30
+FAKE = Path(__file__).with_name("fake_rclone.py")
 
 
 def _box(frame: int, k: int) -> tuple[float, float, float, float]:
@@ -248,7 +251,9 @@ def test_a_pack_inside_the_video(game, tmp_path, ext):
         assert find_colors(tracks) is not None
 
 
-def test_cli_pack_and_unpack(game, tmp_path):
+def test_cli_pack_unpack_and_upload(game, tmp_path):
+    from openpitch.core.config import config_path
+
     path, _, _ = game
     runner = CliRunner()
     res = runner.invoke(main, ["pack", str(path)])
@@ -264,3 +269,24 @@ def test_cli_pack_and_unpack(game, tmp_path):
     res = runner.invoke(main, ["pack", str(path), "--embed", "-o", str(tmp_path / "e.mp4")])
     assert res.exit_code == 0, res.output
     assert embedded_pack(tmp_path / "e.mp4") is not None
+
+    launcher = tmp_path / "rclone"
+    launcher.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{FAKE}" "$@"\n')
+    launcher.chmod(0o755)
+    remote = tmp_path / "remote"
+    config_path().parent.mkdir(parents=True, exist_ok=True)
+    config_path().write_text(f"[upload.club]\nremote = '{remote}'\nrclone = '{launcher}'\n")
+    res = runner.invoke(main, ["upload", "-y", "--folder", "g", str(path)])
+    assert res.exit_code == 0, res.output
+    assert sorted(p.name for p in (remote / "g").iterdir()) == ["game.mp4", "game.mp4.opk"]
+    res = runner.invoke(main, ["upload", "-y", "--folder", "g", str(path)])
+    assert res.exit_code == 0, res.output  # the same pack again: skipped, not refused
+    res = runner.invoke(main, ["upload", "-y", "--folder", "e", "--embed", str(path)])
+    assert res.exit_code == 0, res.output
+    assert [p.name for p in (remote / "e").iterdir()] == ["game.mp4"]
+    assert embedded_pack(remote / "e" / "game.mp4") is not None
+    res = runner.invoke(main, ["upload", "-y", "--folder", "n", "--no-data", str(path)])
+    assert [p.name for p in (remote / "n").iterdir()] == ["game.mp4"]
+    bare = make_video(tmp_path / "bare.mp4", VideoSpec(frames=6, gop=6))
+    res = runner.invoke(main, ["upload", "-y", "--folder", "b", str(bare)])
+    assert res.exit_code == 0 and "no data to pack" in res.output

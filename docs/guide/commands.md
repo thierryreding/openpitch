@@ -94,6 +94,38 @@ onto it: boxes outside the crop are dropped, boxes and the pitch area cut by its
 are clipped, and the calibration stays the same camera. A camera profile still applies
 to the cropped file.
 
+## Share a game with its data
+```sh
+uv run openpitch pack "game 1.mp4"               # game 1.mp4.opk beside it
+uv run openpitch pack "game 1.mp4" --embed       # game 1_data.mp4, the pack inside
+uv run openpitch unpack "game 1.mp4"             # the pack beside it, else inside it
+uv run openpitch upload --folder Cup "game 1.mp4"            # the video and its pack
+uv run openpitch upload --folder Cup --embed "game 1.mp4"    # one file
+uv run openpitch upload --folder Cup --no-data "game 1.mp4"  # the video alone
+```
+A game's data files are large (a 15-minute 4K game's tracks file is about 80 MB). A
+data pack holds what a coach needs to watch it: the annotations, the tracked players
+and ball (boxes rounded to half a pixel) and their shirt colours, compressed, about 2
+MB a game. Untracked detections (most of a tracks file), labels and camera motion are
+left out. Studio unpacks a pack when it opens a video with no data of its own, and
+`unpack` does the same: the usual files are written next to the video, and the pack
+is never changed. Unpacking keeps files the video has already; `--force` replaces
+them (its annotations are kept under another name).
+
+A pack beside its video belongs to it by fingerprint, and is refused for another
+video. `--embed` writes a copy of the video (stream copy, same format) with the pack
+inside it: an attachment in MKV, a box of its own at the end of an MP4, which players
+skip. The copy is a new file with a lineage step (`embed`) back to the plain video, so
+data made on it maps back to the video it was copied from. Tools that rewrite MP4s
+may drop the box; the video still plays.
+
+`upload` sends each video's pack along by default (made in OpenPitch's cache folder,
+so nothing is written next to the video), the copy with the pack inside with
+`--embed`, and the video alone with `--no-data`. A video with no data goes alone, with
+a note. A pack made again from the same data is the same file, so uploading it again
+is skipped; a copy with the pack inside is new each time, so uploading it again needs
+`--replace`. See [design/sharing.md](../design/sharing.md).
+
 ## How far the camera moved
 ```sh
 uv run openpitch motion game.mp4                 # measure (needs the cv extra), then summarize

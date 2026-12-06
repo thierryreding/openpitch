@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import tempfile
 from pathlib import Path
 
 import click
@@ -46,6 +47,12 @@ def _list(config: dict) -> None:
     is_flag=True,
     help="Replace different files of the same name on the destination (default: fail).",
 )
+@click.option(
+    "--embed",
+    is_flag=True,
+    help="Put each video's data pack inside a copy of it, uploaded under its name.",
+)
+@click.option("--no-data", is_flag=True, help="Upload the videos alone, without their data.")
 @click.option("-y", "--yes", is_flag=True, help="Do not ask before uploading.")
 @click.option("--list", "list_", is_flag=True, help="List the configured destinations.")
 def upload_cmd(
@@ -54,6 +61,8 @@ def upload_cmd(
     folder: str | None,
     dry_run: bool,
     replace: bool,
+    embed: bool,
+    no_data: bool,
     yes: bool,
     list_: bool,
 ) -> None:
@@ -63,6 +72,11 @@ def upload_cmd(
     unchanged are skipped, and a different file of the same name is only replaced with
     --replace. Uses rclone (rclone.org), which must be installed with a remote set up
     ('rclone config'). Run with --list to see the config file and the destinations.
+
+    Each video goes with its data (docs/decisions/0029): a small pack, <video>.opk,
+    holding its annotations, tracks and shirt colours, which Studio unpacks when it
+    opens the video. --embed puts the pack inside a copy of the video instead (one
+    file), --no-data leaves it out.
     """
     try:
         config = load_config()
@@ -76,7 +90,46 @@ def upload_cmd(
     except (ConfigError, UploadError, ValueError) as e:
         hint = f" (config file: {config_path()})" if not isinstance(e, ValueError) else ""
         raise click.ClickException(f"{e}{hint}") from e
+    if embed and no_data:
+        raise click.UsageError("use either --embed or --no-data")
 
+    with tempfile.TemporaryDirectory(prefix="openpitch-upload-", dir=_workdir()) as workdir:
+        if not no_data:
+            files = _with_data(files, Path(workdir), embed)
+        _upload(files, destination, target, folder, dry_run, replace, yes)
+
+
+def _workdir() -> Path:
+    from openpitch.core.cache import cache_dir
+
+    path = cache_dir() / "upload"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _with_data(files: tuple[Path, ...], workdir: Path, embed: bool) -> tuple[Path, ...]:
+    from openpitch.core.pack import with_data
+
+    label = "copying with the data inside" if embed else "packing data"
+    with click.progressbar(length=1000, label=label, file=None) as bar:
+        done = [0]
+
+        def progress(fraction: float) -> None:
+            step = int(fraction * 1000)
+            if step > done[0]:
+                bar.update(step - done[0])
+                done[0] = step
+
+        try:
+            prepared = with_data(list(files), workdir, inside=embed, progress=progress)
+        except (ValueError, OSError) as e:
+            raise click.ClickException(str(e)) from e
+    for name, note in prepared.notes:
+        click.echo(f"  {name}: {note}")
+    return tuple(prepared.files)
+
+
+def _upload(files, destination, target, folder, dry_run, replace, yes) -> None:
     total = sum(f.stat().st_size for f in files)
     click.echo(f"{len(files)} file(s), {_fmt_bytes(total)} -> {target}")
     originals = 0
