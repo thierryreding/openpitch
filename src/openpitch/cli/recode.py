@@ -131,7 +131,17 @@ def _summary(r: RecodeResult) -> str:
     type=click.Path(file_okay=False, path_type=Path),
     help="Directory for outputs (default: next to each input).",
 )
-@click.option("-f", "--force", is_flag=True, help="Overwrite existing outputs.")
+@click.option(
+    "--carry",
+    "carry_data",
+    is_flag=True,
+    help="Also write the input's data (view, analyses, colours, labels, motion) next to"
+    " each output, scaled to its size (docs/decisions/0026). Off by default: a whole"
+    " recording's analyses are large.",
+)
+@click.option(
+    "-f", "--force", is_flag=True, help="Overwrite existing outputs (and, with --carry, data)."
+)
 def recode_cmd(
     videos: tuple[Path, ...],
     profile: str,
@@ -146,6 +156,7 @@ def recode_cmd(
     no_hwdec: bool,
     output: Path | None,
     output_dir: Path | None,
+    carry_data: bool,
     force: bool,
 ) -> None:
     """Re-encode VIDEOS to smaller MP4 files for sharing, e.g. 4K to 1080p.
@@ -199,3 +210,21 @@ def recode_cmd(
             except (ValueError, OSError) as e:
                 raise click.ClickException(f"{src.name}: {e}") from e
         click.echo(_summary(result))
+        if carry_data:
+            _carry(dst, src, force=force)
+
+
+def _carry(target: Path, source: Path, *, force: bool) -> None:
+    """Copy ``source``'s data onto the recode ``target`` and say what was written."""
+    from openpitch.core.video.carry import CarryError, carry
+
+    try:
+        result = carry(target, source, force=force)
+    except CarryError as e:
+        raise click.ClickException(f"{target.name}: {e}") from e
+    for f in result.files:
+        click.echo(f"  {f.kind}: {Path(f.path).name} ({f.summary})")
+    for note in result.notes:
+        click.echo(f"  {note}")
+    if result.empty and not result.notes:
+        click.echo(f"  no data of {source.name} found to carry")

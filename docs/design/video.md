@@ -255,7 +255,9 @@ in-process with PyAV, so no ffmpeg binary is needed.
 `openpitch.core.video.carry` copies a recording's data onto a file exported from it,
 as that file's own files. `openpitch clip` does it after each copied clip (`--no-carry`
 leaves it out, `--carry FILE` does it afterwards), and so does Studio's export
-(`export_clips(carry=True)`). Rendered clips of a panorama are not carried.
+(`export_clips(carry=True)`). `openpitch recode --carry` does it after each recode, from
+the recode's input; `recode` alone does not, since a whole recording's analyses are
+large. Rendered clips of a panorama are not carried.
 - **Mapping.** The file's lineage ([Provenance](#provenance)) is followed back, through
   `clip` and `recode` steps only, to the recording (or the nearest file whose data is
   at hand). Time: seconds on the recording are seconds on the file plus the sum of the

@@ -362,3 +362,20 @@ def test_teams_name_cli_per_playing_time(recording):
     )
     assert res.exit_code == 0, res.output
     assert "team 1: B2" in res.output and "team 0: Home" in res.output
+
+
+def test_recode_cli_carries_on_request(recording, tmp_path):
+    path, _ = recording
+    game = _export(recording, tmp_path)
+    runner = CliRunner()
+    small = tmp_path / "small.mp4"
+    args = ["recode", str(game), "--height", "24", "--encoder", "software", "-o", str(small)]
+    res = runner.invoke(main, args)
+    assert res.exit_code == 0, res.output
+    assert not (tmp_path / "small.mp4.annotations.jsonl").exists()
+    carry(game, path)
+    res = runner.invoke(main, [*args, "--carry", "--force"])
+    assert res.exit_code == 0, res.output
+    assert "annotations: small.mp4.annotations.jsonl" in res.output
+    view = Annotations.load(tmp_path / "small.mp4.annotations.jsonl").view()
+    assert view.area[0] == (2, 20)

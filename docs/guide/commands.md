@@ -52,6 +52,7 @@ it stays in the parts. See [design/video.md](../design/video.md), "Multi-segment
 uv run openpitch clip day.mp4 --period 1 -o "game 1.mp4"    # playing time 1
 uv run openpitch clip day.mp4 --period 2 --period 3 -d games/
 uv run openpitch clip day.mp4 12:30-13:15                  # any range
+uv run openpitch recode "game 1.mp4" --carry               # a smaller game, with its data
 uv run openpitch clip --carry "game 1 small.mp4"           # an export made earlier
 ```
 `clip` copies a range without re-encoding (it starts and ends on keyframes, so it can be
@@ -75,7 +76,9 @@ recording later reach an exported game only when it is exported again.
 `--carry FILE` gives the data to a file exported before, or to a recode of one (`clip`,
 then `recode --height 1080`): it follows the file's lineage to the nearest file whose
 data is at hand next to FILE (or next to VIDEO when given), scaling pixels to a recode's
-size. See [design/video.md](../design/video.md), "Clip export".
+size. `recode --carry` does the same right after recoding. `recode` alone writes only
+the video, since a recode of a whole recording would copy all its analyses. See
+[design/video.md](../design/video.md), "Clip export".
 
 ## How far the camera moved
 ```sh
