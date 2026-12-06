@@ -541,8 +541,11 @@ your footage (and, later, what a model trains on). Analysis > Label the ball (**
   Ctrl+=), then click: a far ball is only a few pixels of the whole picture. While you
   label, the view follows the ball you clicked; drag with the middle or right mouse
   button to look elsewhere, Ctrl+0 shows the whole picture again.
-- **Click the ball.** Studio saves it and moves on half a second. A click near one of
-  the detector's ball boxes takes that box exactly.
+- **Click the ball.** Studio saves it and moves on half a second, to a frame the
+  detector looked at (with "Every 2nd frame" it skips the others). A click near one of
+  the detector's ball boxes takes that box exactly. The caption says "not analyzed" on a
+  frame the detector skipped: a label there still trains, but `openpitch eval` cannot
+  score it.
 - **N** only if there is no ball in the picture (out of the picture, a break with no
   ball in view). A ball hidden behind a player is not "no ball": skip the frame.
 - **Enter** accepts the ball Studio chose (after Track players), if it is right.

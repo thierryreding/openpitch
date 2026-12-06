@@ -336,7 +336,8 @@ person; smoothed, 2.1 m/s.
 Analysis > Label the ball writes ground truth to the labels file
 ([0013](../decisions/0013-labels-file-for-ground-truth.md)); the logic is in
 `openpitch.studio.labeling`, without Qt. A click labels the ball and moves on half a
-second; N marks the frame as having no ball; Enter takes the chosen ball of a tracked
+second, to the next analyzed frame within one stride (a label there is scored, and
+trained with its own people); N marks the frame as having no ball; Enter takes the chosen ball of a tracked
 analysis. A click within 1.5 sizes of a ball candidate of exactly that frame (also the
 weak ones that are not drawn) takes the candidate's box: it is exact at full resolution,
 while the click lands on the scaled preview. Elsewhere the label is a box of the last

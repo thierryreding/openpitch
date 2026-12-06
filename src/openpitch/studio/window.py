@@ -2081,6 +2081,8 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
             state = "no ball"
         else:
             state = "not labeled"
+        if self.overlay is not None and frame not in self.overlay.analysis.frames:
+            state += " · not analyzed"  # not scored, and trained on the next frame's people
         self.view.label_caption = f"{state} · {self.labeler.done} frames labeled"
         self.view.update()
 
@@ -2099,9 +2101,20 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         assert self.labeler is not None
         self._labels_changed()
         self._update_label_view()
-        nxt = self.current + self.labeler.step
+        nxt = self._label_target(self.current + self.labeler.step)
         if nxt < self._frames():
             self.seek(nxt)
+
+    def _label_target(self, frame: int) -> int:
+        """The analyzed frame at or after ``frame``, within one stride: a label there is
+        scored by ``openpitch eval`` and trained on with its own people."""
+        overlay = self.overlay
+        if overlay is None or overlay.stride <= 1:
+            return frame
+        i = int(np.searchsorted(overlay.frames, frame))
+        if i < len(overlay.frames) and overlay.frames[i] - frame < overlay.stride:
+            return int(overlay.frames[i])
+        return frame
 
     def _label_clicked(self, x: float, y: float) -> None:
         if self.labeler is None or self.video is None:

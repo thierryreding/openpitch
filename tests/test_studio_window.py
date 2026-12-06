@@ -791,6 +791,48 @@ def test_label_the_ball(app, window):
     assert Labels.load(labels.path).done_frames("ball") == [step, 2 * step]
 
 
+def test_labeling_moves_on_to_analyzed_frames(app, window):
+    from openpitch.core.schema.analysis import (
+        AnalysisVideo,
+        AnalysisWriter,
+        Detection,
+        Frame,
+        Header,
+        default_analysis_path,
+    )
+
+    index = window.video.index
+    video = AnalysisVideo(
+        content_hash=index.content_hash, width=64, height=48, time_base="1/30", frame_count=90
+    )
+    path = default_analysis_path(window.video.path, index.content_hash)
+    detect = {"stage": "detect", "stride": 2}
+    header = Header(video=video, params={"stage": "track", "detections": {"params": detect}})
+    with AnalysisWriter.open(path, header) as w:
+        for f in range(0, 90, 2):
+            ball = Detection(cls="ball", conf=0.1, bbox=(30, 20, 34, 24), track_id=1)
+            w.write(Frame(frame=f, pts=index.pts_of(f), detections=[ball]))
+    window.loader.load(path)
+    _until(app, lambda: window.overlay is not None)
+
+    window.label_action.trigger()
+    step = window.labeler.step
+    assert step % 2 == 1  # half a second at 30 fps: would land on skipped frames
+    window.label_no_ball()
+    assert window.current == step + 1
+    window.label_no_ball()
+    assert window.current == 2 * step + 2
+    window.seek(1)
+    _until(app, lambda: window.shown == 1)
+    window._update_label_view()
+    assert "not analyzed" in window.view.label_caption
+    window.seek(2)
+    _until(app, lambda: window.shown == 2)
+    window._update_label_view()
+    assert "not analyzed" not in window.view.label_caption
+    window.cancel_mark()
+
+
 def _tracked_with_ball(window, every=1, filled=()):
     from openpitch.core.schema.analysis import (
         AnalysisVideo,
