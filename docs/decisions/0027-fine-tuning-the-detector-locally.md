@@ -1,6 +1,6 @@
 # 0027: The detector is fine-tuned locally, on labels and checked tracker choices
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-06
 
 ## Context

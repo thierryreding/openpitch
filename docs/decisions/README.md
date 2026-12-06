@@ -48,6 +48,6 @@ Template:
 | [0024](0024-a-field-on-the-calibrated-pitch.md) | The full-size pitch is calibrated first; a smaller field can be placed on it | accepted |
 | [0025](0025-pitch-sizes-measured-in-the-calibration.md) | Pitch sizes can be measured by the calibration | accepted |
 | [0026](0026-game-files-carry-their-view-and-analysis.md) | Files exported from a recording carry its view and analysis along | accepted |
-| [0027](0027-fine-tuning-the-detector-locally.md) | The detector is fine-tuned locally, on labels and checked tracker choices | proposed |
+| [0027](0027-fine-tuning-the-detector-locally.md) | The detector is fine-tuned locally, on labels and checked tracker choices | accepted |
 | [0028](0028-recodes-cropped-to-the-pitch.md) | Recodes can be cropped to the pitch, in 16:9 | accepted |
 | [0029](0029-a-data-pack-for-sharing-games.md) | A game's data is shared as one small pack, beside or inside its video | proposed |
