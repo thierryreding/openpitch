@@ -1106,6 +1106,8 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         self.timeline.clipClicked.connect(self._select_clip)
         self.timeline.edgeDragged.connect(self._edge_dragged)
         self.timeline.layersToggled.connect(self._layers_toggled)
+        self.timeline.clipDoubleClicked.connect(self._rename_clip_at)
+        self.timeline.clipMenuRequested.connect(self._clip_menu)
         self.clip_list = ClipList()
         self.clip_list.itemSelectionChanged.connect(self._list_selection_changed)
         self.clip_list.itemChanged.connect(self._title_edited)
@@ -1185,6 +1187,8 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         self._init_shape_tools()
 
         self._make_actions()
+        # The clip list is off unless it was shown last time: the timeline has it all.
+        self.show_clip_list(self.recent.option("clip_list", False))
         self._update_enabled()
 
     # -- actions ----------------------------------------------------------------------
@@ -1284,6 +1288,11 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         self._action(
             clips, "&Delete clip", [QKeySequence.StandardKey.Delete, "Backspace"], self.delete_clips
         )
+        self.rename_action = self._action(clips, "&Rename clip…", "F2", self.rename_clip)
+        self.rename_action.setToolTip(
+            "A title for the selected clip or playing time (also a double click on its bar)"
+        )
+        clips.addAction(self.export_action)
         clips.addSeparator()
         self.set_key_action = self._action(clips, "Set camera &keyframe", "K", self.set_camera_key)
         self.set_key_action.setToolTip(
@@ -1460,8 +1469,10 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         view.addSeparator()
         self.clip_list_action = self._action(view, "&Clip list", "Ctrl+L", self.toggle_clip_list)
         self.clip_list_action.setCheckable(True)
-        self.clip_list_action.setChecked(True)
-        self.clip_list_action.setToolTip("Show or hide the list of clips beside the video")
+        self.clip_list_action.setToolTip(
+            "Show or hide the list of clips beside the video (remembered); the timeline"
+            " shows their titles, and its right-click menu does what the list does"
+        )
         self.show_detections_action = self._action(
             view, "Show detections", "D", self._update_overlay
         )
@@ -1513,7 +1524,9 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
             menu.setToolTipsVisible(True)
 
     def toggle_clip_list(self) -> None:
-        self.show_clip_list(not self.clip_list.isVisible())
+        visible = not self.clip_list.isVisible()
+        self.show_clip_list(visible)
+        self.recent.set_option("clip_list", visible)
 
     def show_clip_list(self, visible: bool) -> None:
         self.clip_list.setVisible(visible)
@@ -2740,6 +2753,47 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         snapped = plan_clip(self.index, event.pts_start, event.pts_end).snapped
         return snapped.start, snapped.end
 
+    def rename_clip(self) -> None:
+        """Ask for a title for the selected clip or playing time; empty: the default."""
+        event = self.annotations.get(self.selected) if self.annotations and self.selected else None
+        if event is None:
+            self.statusBar().showMessage("Select a clip first (click it on the timeline)")
+            return
+        what = "playing time" if event.event_type == PERIOD else "clip"
+        title, ok = QInputDialog.getText(
+            self, f"Rename the {what}", "Title:", text=event.title or ""
+        )
+        if ok and (title.strip() or None) != event.title:
+            self._put(event.model_copy(update={"title": title.strip() or None}))
+
+    def _rename_clip_at(self, event_id: str) -> None:
+        self._select_clip(event_id)
+        self.rename_clip()
+
+    def clip_menu(self, event_id: str) -> QMenu:
+        """The right-click menu of a clip's bar: what the clip list and the Clips menu do
+        with the selected clip, for this one (it gets selected)."""
+        self._select_clip(event_id)
+        event = self.annotations.get(event_id) if self.annotations is not None else None
+        menu = QMenu(self)
+        if event is None:
+            return menu
+        period = event.event_type == PERIOD
+        menu.addAction("Rename…", self.rename_clip)
+        menu.addAction("Go to In", lambda: self.seek(self._frame_of(event.pts_start)))
+        menu.addAction("Go to Out", lambda: self.seek(max(0, self._frame_of(event.pts_end) - 1)))
+        menu.addSeparator()
+        menu.addAction("Make it a clip" if period else "Make it playing time", self.toggle_period)
+        if _has_suggestion(event):
+            menu.addAction("Confirm suggestion", self.confirm_suggestions)
+        menu.addAction("Export…", self.export_dialog)
+        menu.addSeparator()
+        menu.addAction("Delete", self.delete_clips)
+        return menu
+
+    def _clip_menu(self, event_id: str, pos) -> None:
+        self.clip_menu(event_id).exec(pos)
+
     def _layers_toggled(self, expanded: bool) -> None:
         self.layers_action.setChecked(expanded)
 
@@ -2786,9 +2840,11 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
                 period_number += 1
                 exported = "playing time"
                 default = f"Playing time {period_number}"
+                label = event.title or f"Game {period_number}"
             else:
                 clip_number += 1
                 default = f"Clip {clip_number}"
+                label = event.title or default
             if event.suggested:
                 exported = (
                     f"suggested ({event.confidence:.1f}), C confirms"
@@ -2804,6 +2860,12 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
                     exported += " (suggested, C confirms)"
                 if self.virtual is not None and fits(path, self.virtual.layout) is False:
                     exported += " (made for another stitch)"
+            t_in, t_out = self.timeline.time_of(start), self.timeline.time_of(end)
+            tip = (
+                f"{event.title or default}\nIn {format_time(t_in)}, Out {format_time(t_out)},"
+                f" {format_time(t_out - t_in)} long\n{exported}\n"
+                "Double-click to rename, right-click for more"
+            )
             marks.append(
                 ClipMark(
                     event.id,
@@ -2815,9 +2877,10 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
                     event.suggested,
                     keys,
                     path is not None and path.suggested,
+                    label,
+                    tip,
                 )
             )
-            t_in, t_out = self.timeline.time_of(start), self.timeline.time_of(end)
             item = QTreeWidgetItem(
                 [
                     event.title or default,

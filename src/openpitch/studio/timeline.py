@@ -28,7 +28,7 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -63,6 +63,8 @@ MIN_KEY_SPACING = 4.0
 MIN_SPAN = 1.0
 #: How close (pixels) the pointer must be to a clip edge to drag it.
 EDGE_GRAB = 5.0
+#: A right-drag shorter than this (pixels) is a click: the clip's menu, not a pan.
+PAN_SLOP = 4.0
 
 _STEPS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600]
 
@@ -126,6 +128,10 @@ class ClipMark:
     #: marks inside the clip; hollow while the path is a suggestion.
     keys: tuple[int, ...] = ()
     path_suggested: bool = False
+    #: Drawn on the bar where it fits (its title, "Game 2", "Clip 3").
+    label: str = ""
+    #: What hovering the bar shows (In, Out, length, what the export makes of it).
+    tip: str = ""
 
 
 @dataclass(frozen=True)
@@ -188,6 +194,10 @@ class Timeline(QWidget):
     edgeDragged = Signal(str, str, int, bool)
     #: The mark layers were expanded (True) or collapsed into one lane.
     layersToggled = Signal(bool)
+    #: A clip's bar was double-clicked: rename it.
+    clipDoubleClicked = Signal(str)
+    #: (clip id, global position): a right click on a clip's bar, without dragging.
+    clipMenuRequested = Signal(str, QPoint)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -409,6 +419,10 @@ class Timeline(QWidget):
             pos = QPointF(event.pos())
             mark = self.mark_at(pos)
             text = mark.text if mark is not None else None
+            if text is None:
+                clip = self._clip_at(pos)
+                mark = next((c for c in self.clips if c.id == clip), None)
+                text = mark.tip if mark is not None and mark.tip else None
             if text is None and self.on_toggle(pos):
                 text = (
                     "Collapse the marks into one lane"
@@ -494,8 +508,15 @@ class Timeline(QWidget):
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if self._pan is not None and event.button() == self._pan[0]:
+            button, x0, _ = self._pan
             self._pan = None
             self.setCursor(Qt.CursorShape.ArrowCursor)
+            moved = abs(event.position().x() - x0) > PAN_SLOP
+            if button == Qt.MouseButton.RightButton and not moved:
+                clip = self._clip_at(event.position())
+                if clip is not None:
+                    pos = event.globalPosition().toPoint()
+                    self.clipMenuRequested.emit(clip, pos)
             return
         if event.button() != Qt.MouseButton.LeftButton:
             return
@@ -505,6 +526,13 @@ class Timeline(QWidget):
         elif self._dragging:
             self._dragging = False
             self._seek_to(event.position().x(), False)
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
+        if event.button() != Qt.MouseButton.LeftButton or self.index is None:
+            return
+        clip = self._clip_at(event.position())
+        if clip is not None and self.edge_at(event.position()) is None:
+            self.clipDoubleClicked.emit(clip)
 
     def wheelEvent(self, event: QWheelEvent) -> None:
         delta = event.angleDelta()
@@ -518,6 +546,26 @@ class Timeline(QWidget):
         event.accept()
 
     # -- painting ---------------------------------------------------------------------
+
+    def _draw_label(self, p: QPainter, clip: ClipMark, inner: QRectF, color: QColor) -> None:
+        """The clip's label on its bar, shortened with "…", where 3 letters fit."""
+        if not clip.label:
+            return
+        font = QFont(self.font())
+        font.setPointSizeF(max(7.0, font.pointSizeF() * 0.8))
+        p.setFont(font)
+        metrics = p.fontMetrics()
+        visible = inner.intersected(QRectF(0, inner.top(), self.width(), inner.height()))
+        room = visible.width() - 6
+        if room < metrics.horizontalAdvance("Cl…"):
+            return
+        text = metrics.elidedText(clip.label, Qt.TextElideMode.ElideRight, int(room))
+        p.setPen(QPen(color))
+        p.drawText(
+            visible.adjusted(3, 0, -3, 0),
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            text,
+        )
 
     def _draw_keys(self, p: QPainter, clip: ClipMark, inner: QRectF) -> None:
         """The camera path's keyframes: small triangles on the clip's lower edge."""
@@ -619,6 +667,8 @@ class Timeline(QWidget):
             if selected:
                 p.setPen(QPen(text, 1))
                 p.drawRect(inner)
+            tall = QRectF(inner.left(), lane.top(), inner.width(), lane.height())
+            self._draw_label(p, clip, tall, text if clip.suggested else QColor("#ffffff"))
             self._draw_keys(p, clip, inner)
 
         self._draw_marks(p)

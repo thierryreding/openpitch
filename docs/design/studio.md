@@ -5,7 +5,9 @@ the clipping MVP: open a video, play and scrub it, mark clips on a timeline, exp
 by stream copy. Analysis views come later ([architecture.md](architecture.md)).
 
 ## Window
-- Preview on top, a transport row, the timeline below, the clip list on the right. The
+- Preview on top, a transport row, the timeline below, the clip list on the right
+  (hidden unless View > Clip list was turned on: remembered in `studio-state.json`'s
+  `options`, `studio/recent.py`; the preview then takes the width). The
   transport row is an icon bar in the middle (start, previous keyframe, previous frame,
   play/pause, next frame, next keyframe, end: `QToolButton`s whose default action is the
   Playback menu's action, so they follow its enabled state and show its shortcut), the
@@ -21,7 +23,12 @@ by stream copy. Analysis views come later ([architecture.md](architecture.md)).
 - Each clip is drawn twice: the range as marked, and around it the keyframe-snapped
   range that the export copies, so the preview matches the export
   ([0006](../decisions/0006-clip-markers-snap-to-keyframes.md)). The clip list shows
-  In, Out, length and the exported range. Titles are edited in place.
+  In, Out, length and the exported range. Titles are edited in place. The timeline
+  does the same without it: each bar has its title (playing time "Game N" until named),
+  a tooltip with In, Out, length and the export, a double click renames (Clips > Rename
+  clip, F2), and a right click without dragging opens the clip's menu (rename, go to In
+  or Out, playing time or clip, confirm a suggestion, export, delete; a right drag
+  pans).
 - Keys: Space play/pause; Left/Right one frame; Shift+Left/Right previous/next keyframe;
   Ctrl+Left/Right 10 s; Home/End. I marks In and O marks Out of a new clip; Out includes
   the frame on screen. Shift+I and Shift+O move the selected clip's In or Out to the

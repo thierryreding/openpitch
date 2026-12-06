@@ -276,6 +276,80 @@ def test_mark_layers_expand_and_seek(app, window):
     assert tl.height() == collapsed
 
 
+def test_clip_list_hidden_and_the_timeline_does_its_work(app, window, monkeypatch):
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QInputDialog
+
+    from openpitch.studio.recent import Recent
+    from openpitch.studio.timeline import CLIP_LANE_H, RULER_H
+
+    # Hidden by default; the toggle is remembered.
+    assert not window.clip_list.isVisible() and not window.clip_list_action.isChecked()
+    window.clip_list_action.trigger()
+    assert window.clip_list.isVisible() and Recent().option("clip_list", False) is True
+    window.clip_list_action.trigger()
+    assert not window.clip_list.isVisible() and Recent().option("clip_list", True) is False
+
+    window.seek(10)
+    window.mark_in()
+    window.seek(40)
+    window.mark_out()  # [10, 41)
+    window.cancel_mark()
+    tl = window.timeline
+    tl.resize(900, tl.height())
+    (mark,) = tl.clips
+    assert mark.label == "Clip 1" and "In 00:00.333" in mark.tip
+    y = RULER_H + CLIP_LANE_H // 2
+    x = round(tl.x_of(tl.time_of(25)))
+
+    # Double-click renames.
+    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("Nice pass", True))
+    QTest.mouseDClick(tl, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(x, y))
+    (event,) = window.annotations.events
+    assert event.title == "Nice pass" and tl.clips[0].label == "Nice pass"
+
+    # A right click without dragging asks for the clip's menu; a right drag pans.
+    asked = []
+    tl.clipMenuRequested.disconnect()
+    tl.clipMenuRequested.connect(lambda clip, pos: asked.append(clip))
+    right, none = Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier
+    QTest.mousePress(tl, right, none, QPoint(x, y))
+    QTest.mouseRelease(tl, right, none, QPoint(x + 1, y))
+    assert asked == [event.id]
+    tl.set_view(0.5, 1.0)
+    QTest.mousePress(tl, right, none, QPoint(x, y))
+    QTest.mouseMove(tl, QPoint(x - 300, y))
+    QTest.mouseRelease(tl, right, none, QPoint(x - 300, y))
+    assert asked == [event.id] and tl.view[0] > 0.5
+
+    # The menu does what the list did: playing time, rename, delete.
+    window.selected = None
+    menu = window.clip_menu(event.id)
+    assert window.selected == event.id
+    texts = [a.text() for a in menu.actions() if a.text()]
+    assert texts == [
+        "Rename…",
+        "Go to In",
+        "Go to Out",
+        "Make it playing time",
+        "Export…",
+        "Delete",
+    ]
+    menu.actions()[1].trigger()
+    assert window.current == 10
+    next(a for a in menu.actions() if a.text() == "Make it playing time").trigger()
+    assert window.annotations.events[0].event_type == "period"
+    assert window.timeline.clips[0].label == "Nice pass"
+    assert tl.mark_at(QPointF(x, y)) is None  # the clip lane holds no marks
+    # Every clip action is in the Clips menu.
+    clips_menu = next(a.menu() for a in window.menuBar().actions() if a.text() == "&Clips")
+    names = {a.text() for a in clips_menu.actions()}
+    assert {"&Rename clip…", "&Export clips…", "&Delete clip", "&Playing time"} <= names
+    next(a for a in window.clip_menu(event.id).actions() if a.text() == "Delete").trigger()
+    assert window.annotations.events == []
+
+
 def test_ruler_scrubs_over_clips(app, window):
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtTest import QTest

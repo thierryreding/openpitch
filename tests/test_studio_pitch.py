@@ -79,6 +79,7 @@ def test_calibrate_by_clicking_landmarks(app, window):
     from openpitch.core.schema.annotations import Annotations
 
     assert window.calibrate_action.isEnabled()
+    window.show_clip_list(True)  # hidden by default; shown, it makes room while calibrating
     window.calibrate_action.trigger()
     assert window.calibrating and window.calibrate_dock.isVisible()
     # The clip list makes room for the picture, and comes back afterwards (below).

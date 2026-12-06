@@ -64,7 +64,7 @@ shows its key. The time is on their left, the frame on their right.
 | Home / End | start / end of the video |
 | Ctrl+G | go to a time (10:00.90, as the timeline shows it, or as `openpitch eval --frames` lists it) or a frame (f36018) |
 | W / Shift+W | next / previous referee whistle (once whistles were found) |
-| Ctrl+L | show or hide the clip list (hidden by itself while calibrating the pitch) |
+| Ctrl+L | show or hide the clip list (hidden at first, remembered; hidden by itself while calibrating the pitch) |
 | Shift+T | next team conflict: two referees or goalkeepers at once (once teams were sampled; `openpitch teams check` lists them) |
 | Shift+H | team shape panel: heatmaps, width and depth, thirds |
 | click the triangle at the left of the marks (or View > Marks in layers) | marks in a lane per type (whistles, team marks, goals, ...) or all in one |
@@ -86,22 +86,29 @@ frame label says when the picture shows the proxy.
 
 ## Mark clips
 1. Go to where the clip should start and press **I** (In).
-2. Go to where it should end and press **O** (Out). The clip appears in the list on the
-   right and on the timeline.
+2. Go to where it should end and press **O** (Out). The clip appears on the timeline,
+   with its title on its bar ("Clip 1", playing time "Game 1", until you name them).
 
-I and O always start a new clip. To change a clip, select it (click it in the list or
-on the timeline), then:
+I and O always start a new clip. To change a clip, select it (click it on the timeline,
+or in the clip list), then:
 - **Shift+I** / **Shift+O** move its In / Out to the current position, or
 - drag its edge on the timeline.
 
-Double-click a title in the list to rename the clip. **Delete** (or Backspace) deletes
-the selected clips, **Esc** cancels a pending In and deselects.
+Hovering a clip's bar shows its In, Out, length and what the export copies.
+Double-click the bar (or **F2**) to rename the clip. **Right-click** it for a menu:
+rename, go to its In or Out, make it playing time (or a clip again), confirm a
+suggestion, export it, delete it. **Delete** (or Backspace) deletes the selected clips,
+**Esc** cancels a pending In and deselects. Everything is in the Clips menu too.
+
+The clip list beside the video (View > Clip list, Ctrl+L) is hidden at first; Studio
+remembers whether you show it. It lists every clip with its In, Out, length and
+exported range, and selects several clips at once (Ctrl- or Shift-click) for export.
 
 **Why two ranges?** Clips are exported without re-encoding (fast and lossless), and
 such a cut can only start and end at a *keyframe*, which cameras write every 0.5 to 2
 seconds. So the export may start a little before your In and end a little after your
-Out. The timeline shows this exported range around the marked one, and the list's
-"Exported" column gives its times.
+Out. The timeline shows this exported range around the marked one, and the bar's
+tooltip (or the list's "Exported" column) gives its times.
 
 **Where clips are saved.** Clips are saved as you go, in a small file next to the
 video: `game.mp4.annotations.jsonl`. Copy it along with the video and the clips come
