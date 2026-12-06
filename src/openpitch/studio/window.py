@@ -963,6 +963,9 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         self._job_failed = None  # called with the error, instead of a message box
         self._job_title = ""
         self._reopen_at = 0
+        #: The video a data pack was unpacked for (once per video), and what to say.
+        self._unpacked: Path | None = None
+        self._unpacked_note: str | None = None
         self.use_proxy = True
         #: Extra keyword arguments for ``detect_video`` (tests pass a fake detector).
         #: Tiling and stride come from Analysis > Detection settings.
@@ -1655,6 +1658,44 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         self.disk.opened()
         frame, self._reopen_at = self._reopen_at, 0
         self.seek(min(frame, len(video.index) - 1))
+        if self._unpacked_note:
+            self.statusBar().showMessage(self._unpacked_note)
+            self._unpacked_note = None
+        self._unpack_data(video)
+
+    def _unpack_data(self, video: OpenedVideo) -> Job | None:
+        """A video with no data of its own but a data pack beside or inside it
+        (docs/decisions/0029, e.g. a game downloaded from a shared drive): unpack it in
+        the background, then open the video again with its data."""
+        from openpitch.core.pack import embedded_pack, has_data, pack_path, unpack_job
+
+        content_hash = video.index.content_hash
+        if not content_hash or self.job is not None or self._unpacked == video.path:
+            return None
+        if has_data(video.path, content_hash):
+            return None
+        if pack_path(video.path).is_file():
+            where = f"{pack_path(video.path).name} beside it"
+        elif embedded_pack(video.path) is not None:
+            where = "the pack inside it"
+        else:
+            return None
+        path = video.path
+        self._unpacked = path
+
+        def done(result) -> None:
+            if self.video is None or self.video.path != path:
+                return
+            if not result.files:
+                self.statusBar().showMessage(f"Nothing unpacked from {where}")
+                return
+            self._reopen_at = self.current
+            self.open(path)
+            kinds = ", ".join(kind for kind, _ in result.files)
+            self._unpacked_note = f"Unpacked the data of {path.name} from {where}: {kinds}"
+
+        label = f"Unpacking the data of {path.name} from {where}…"
+        return self._run_job(Job(unpack_job, path), label, "Unpacking data", done)
 
     # -- analysis overlay -------------------------------------------------------------
 

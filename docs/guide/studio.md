@@ -41,6 +41,15 @@ a small copy, a *proxy*, and still shows the exact frame of the original once yo
 
 Clips are always exported from the original, at full quality.
 
+**A game with its data pack.** A game shared with its data (`openpitch upload`, or
+`openpitch pack`) comes as the video and a small `.opk` file beside it, or as one video
+with the pack inside it. Opening such a video, with no data of its own yet, unpacks the
+pack in the background and opens the video again with its teams, tracks and clips
+(the status bar says so). From then on it is like any other video: clips, events and
+team marks you add are saved in its own files, never in the pack. The pack has the
+tracked players and the ball and their shirt colours, so teams can be corrected; it
+has no untracked detections, so players cannot be detected or tracked again from it.
+
 ## Play and move around
 
 | Key | |

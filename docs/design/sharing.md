@@ -42,6 +42,38 @@ rclone = "rclone"                # the program, if not on PATH (optional)
 - Google Drive's web uploader keeps pausing on multi-GB files; rclone resumes and chunks
   them.
 
+## Data packs
+[0029](../decisions/0029-a-data-pack-for-sharing-games.md), `openpitch.core.pack`:
+a game's data, small, for sharing. `openpitch pack VIDEO [--embed]`, `openpitch unpack
+VIDEO [PACK]`, and `openpitch upload` sends each video's pack (`with_data`: made in a
+temporary folder under the cache directory; `--embed` uploads a copy with the pack
+inside under the video's name instead; `--no-data` neither). The layout is in
+[schema.md](schema.md), "Data pack".
+- **What.** The annotations as they are; the newest tracks file (`stage: track`), its
+  tracked detections only, as integer columns; the colour samples of those detections,
+  re-indexed. Labels, camera motion and the detections file stay behind. On a
+  recording of four 12-minute games: 7.4 MB from 430 MB of data (annotations, tracks,
+  colours), packed in 26 s and unpacked in 10 s; a quarter of the detections are
+  tracked. Teams assigned from the unpacked tracks and colours match the originals.
+- **Deterministic.** Fixed ZIP dates and no time in the manifest: the same data makes
+  the same bytes, so an upload of a pack made again is skipped. A copy with the pack
+  inside is not (its `embed` step has a creation time).
+- **Unpacking** writes the usual files: the annotations (bound to the video: its
+  fingerprint, and for an embedded pack its lineage), `<video>.tracks.analysis.jsonl`
+  (header as packed, with the video's fingerprint and name, and `detections.file`
+  renamed to `<video>.analysis.jsonl`, which need not exist) and the colour samples
+  named after that (`<video>.colors.jsonl`, matched by the detection run's digest as
+  before). Next to the video, else in the user data directory. Existing files are kept
+  unless forced; an annotations file with nothing but its header (Studio makes one on
+  opening) counts as none. Studio (`MainWindow._unpack_data`) unpacks as a job when a
+  video without data has a pack beside or inside it, then opens it again.
+- **Inside a video.** `embed` stream-copies the video's picture and first audio track
+  into a new file of the same format with an `embed` provenance step, and the pack as a
+  Matroska attachment (`application/x-openpitch-pack`) or a top-level MP4 `uuid` box
+  (`PACK_UUID`) appended after the rest. It checks that the copy has the same time base
+  and frames as the video, since the pack's times are the video's. The pack inside names
+  no video and is bound to its file when unpacked.
+
 ## Still open
 - `recode --upload NAME`: upload each recode as soon as it is done.
 - Consent, access control and retention for footage of minors (issue 07).

@@ -1327,3 +1327,58 @@ def test_unavailable_actions_say_why(app, window):
     assert window.waits.isVisibleTo(window) and "Sorting" in window.waits.text()
     window._reset_teams()
     assert not window.waits.isVisibleTo(window)
+
+
+def test_a_data_pack_is_unpacked_on_opening(app, videos, tmp_path):
+    """A video with no data of its own and a pack beside it (docs/decisions/0029)."""
+    from openpitch.core.pack import make_pack, pack_path
+    from openpitch.core.schema import analysis as A
+    from openpitch.core.schema.annotations import Annotations, Event, VideoRef
+    from openpitch.core.schema.annotations import annotations_path as ann_path
+    from openpitch.core.video import load_frame_index
+    from openpitch.studio.window import MainWindow
+
+    made = tmp_path / "made"
+    made.mkdir()
+    src = made / "game.mp4"
+    src.write_bytes(videos["regular"].read_bytes())
+    index = load_frame_index(src)
+    ref = VideoRef(content_hash=index.content_hash, time_base=str(index.time_base))
+    Annotations.open(ann_path(src), ref).put(Event(event_type="goal", pts=index.pts_of(40)))
+    video = A.AnalysisVideo(
+        content_hash=index.content_hash,
+        width=64,
+        height=48,
+        time_base=str(index.time_base),
+        frame_count=len(index),
+    )
+    header = A.Header(video=video, params={"stage": "track", "detections": {"params": {}}})
+    tracks = src.with_name(src.name + ".tracks.analysis.jsonl")
+    with A.AnalysisWriter.open(tracks, header) as w:
+        for f in range(0, 90, 3):
+            box = (10.0, 10.0, 20.0, 30.0)
+            w.write(A.Frame(frame=f, pts=index.pts_of(f), detections=[
+                A.Detection(track_id=3, cls="person", conf=0.9, bbox=box),
+            ]))  # fmt: skip
+    make_pack(src)
+
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    game = shared / "game.mp4"
+    game.write_bytes(src.read_bytes())
+    pack_path(src).rename(pack_path(game))
+    w = MainWindow(hwaccel=None)
+    w.show()
+    try:
+        w.open(game)
+        _until(app, lambda: w.video is not None and w.job is not None)
+        _until(app, lambda: w.job is None and w.video is not None, timeout=60)
+        _until(app, lambda: w.annotations is not None and len(w.annotations.events) == 1)
+        assert game.with_name("game.mp4.tracks.analysis.jsonl").exists()
+        assert "Unpacked the data of game.mp4" in w.statusBar().currentMessage()
+        # Opened again: it has data now, nothing to unpack.
+        w.open(game)
+        _until(app, lambda: w.video is not None)
+        assert w.job is None
+    finally:
+        w.close()
