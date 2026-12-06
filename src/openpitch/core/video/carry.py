@@ -43,8 +43,9 @@ from openpitch.core.video.provenance import ProvenanceStep, pixel_map
 #: Called with the fraction done (0.0 .. 1.0). It may raise to cancel.
 ProgressCallback = Callable[[float], None]
 
-#: Steps whose time maps by an offset and whose pixels map by a scale.
-_SIMPLE = ("clip", "recode")
+#: Steps whose time maps by an offset and whose pixels map by a crop and a scale (an
+#: ``embed`` step by neither, docs/decisions/0029).
+_SIMPLE = ("clip", "recode", "embed")
 
 #: The start of a frame line, for skipping frames outside the range without parsing.
 _FRAME_PTS = re.compile(rb'^\{"type":"frame","frame":-?\d+,"pts":(-?\d+)')

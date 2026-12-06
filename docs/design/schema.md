@@ -209,6 +209,26 @@ header continues, a file of another run is replaced.
 | `header` | `kind: "colors"`, `video` (as in the analysis header), `detections: {file, digest}` (the detection run: its file name and `params_digest` of its parameters; a tracked analysis made from it matches by the digest), `params: {sample, shirt, periods?}` |
 | `frame` | `frame`, `pts`, `samples: [{index, bbox, colors: [[L, a, b, weight], ...], shirt}]`: per detection (its index in the analysis frame and its box) the dominant shirt colours in CIELAB (D65), heaviest first, weights summing to 1, and the share of the shirt region left after removing the grass |
 
+## Data pack (per game, for sharing)
+[0029](../decisions/0029-a-data-pack-for-sharing-games.md); `openpitch.core.pack`,
+format version 1. A ZIP file of LZMA-compressed members, `<video file name>.opk`
+beside the video or inside it (see [sharing.md](sharing.md), "Data packs"):
+
+| member | content |
+|---|---|
+| `manifest.json` | `format: "openpitch-pack"`, `version`, `video: {content_hash, path_hint, time_base}` (null inside a video), `parts: {annotations?: {file}, tracks?: {file, classes, columns: {name: dtype}, frames, detections, all_detections}, colors?: {file, samples}}` |
+| `annotations.jsonl` | the annotations file as it is |
+| `tracks/header.json` | the tracks file's header line |
+| `tracks/<column>.<dtype>` | little-endian integer columns (dtypes in `columns`). Per analyzed frame: `frame`, `pts` (deltas from the previous frame), `count` (its tracked detections). Per tracked detection, in file order: `track`, `cls` (index into `classes`), `conf` (thousandths), `x`, `y`, `w`, `h` (half pixels, each the delta from the same track's previous detection), `flags` (1 interpolated, 2 foot, 4 team). Per detection with a foot: `foot_x`, `foot_y` (half pixels from the box's bottom centre); with a team: `team` |
+| `tracks/calibrations.jsonl` | the tracks file's `calibration` lines, if any |
+| `tracks/frames.jsonl` | `[frame number in order, {fields}]` for frames with fields other than `frame`, `pts`, `detections` (a homography) |
+| `tracks/detections.jsonl` | `[detection number, {fields}]` for fields the columns do not hold |
+| `colors/header.json` | the colour samples file's header line |
+| `colors/samples.jsonl` | per sampled frame `[frame, pts, [[index, shirt, colors], ...]]`; `index` counts the frame's tracked detections; a sample's box is its detection's |
+
+Unpacked, the members make an annotations file, a tracks analysis and a colour samples
+file as above, with boxes on half pixels.
+
 ## Pitch library (per user)
 [0021](../decisions/0021-pitch-library-and-measuring-on-a-map.md); implemented
 as `openpitch.core.pitch.library`, `schema_version` 0. `pitches.jsonl` in the user data

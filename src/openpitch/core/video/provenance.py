@@ -39,6 +39,11 @@ camera. Time maps back as for a ``clip`` step (``pts_offset`` is the pts of its 
 frame). Image coordinates map back through ``view``: the picture size and the camera
 path, evaluated at the source pts, then the panorama layout of the ``stitch`` step
 before it. Since a view is no longer a panorama, ``find_layout`` stops at this step.
+
+An ``embed`` step (docs/decisions/0029) copied its source by stream copy to put a data
+pack inside it: the same pictures and timestamps (``pts_offset`` 0, no scale), a new
+file with its own fingerprint. Data made on the file maps back to the plain video as
+through a ``clip`` step that kept everything.
 """
 
 from __future__ import annotations
@@ -98,7 +103,7 @@ StitchInput = StepInput
 class ProvenanceStep(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    op: Literal["clip", "recode", "stitch", "join", "view"]
+    op: Literal["clip", "recode", "stitch", "join", "view", "embed"]
     source: SourceRef
     #: Added to a time converted to source pts (see the module docstring).
     pts_offset: int
@@ -199,7 +204,7 @@ def read_provenance(metadata: dict[str, str]) -> list[ProvenanceStep]:
 
 
 def make_step(
-    op: Literal["clip", "recode", "stitch", "join", "view"],
+    op: Literal["clip", "recode", "stitch", "join", "view", "embed"],
     src: Path,
     content_hash: str,
     width: int,

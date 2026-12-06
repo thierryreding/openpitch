@@ -436,7 +436,7 @@ def _through_crop(
         return None
     steps = info.provenance
     first = len(steps)
-    while first > 0 and steps[first - 1].op in ("clip", "recode"):
+    while first > 0 and steps[first - 1].op in ("clip", "recode", "embed"):
         first -= 1
     if first == len(steps):
         return None

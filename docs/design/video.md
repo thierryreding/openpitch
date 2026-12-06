@@ -393,6 +393,12 @@ back through the path and the layout of the `stitch` step before it, not by a sc
 `find_layout` stops at a `view` step, so the rendered clip is not taken for a panorama.
 Readers that do not know `view` see no lineage.
 
+A copy of a video with its data pack inside
+([0029](../decisions/0029-a-data-pack-for-sharing-games.md), [sharing.md](sharing.md),
+"Data packs") has an `embed` step: `source` is the plain video, offset 0, the same
+size. It maps like a `clip` that kept everything, so carrying (`_SIMPLE`) and a crop's
+profile lens go through it. Readers that do not know `embed` see no lineage.
+
 ## Encoder comparison
 Measured with `tools/benchmarks/encoder_matrix.py` and `bdrate.py` on a 2 minute excerpt
 of real Falcon footage (a match, lots of motion), converted to a lossless 1080p
