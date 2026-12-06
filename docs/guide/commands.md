@@ -365,6 +365,13 @@ while the ball passes once, so above the area a candidate is not taken where
 candidates showed up in 3 other frames within 30 s (`--air-hits N`; `--air-hits 0`
 turns the test off).
 
+Cones look like a ball too, and they stay put all day. A spot where candidates show up
+in at least 90% of the playing time's minutes (`--fixed-share`, 0 turns it off; it needs
+5 minutes of playing time) is a fixed object, and so are the cones clicked for the field
+or the calibration: the ball is never chosen there, and a ball rolling past one is
+followed across it. The output says how many there are; Studio shows them (View > Show
+fixed ball spots). `openpitch pitch far-ball` shows what is left far from the players.
+
 See [design/pipeline.md](../design/pipeline.md), "Ball".
 
 ## Train the detector on your footage

@@ -74,6 +74,14 @@ from openpitch.core.track import TrackerSpec
     " on the fence); 0: no such test [default: 3].",
 )
 @click.option(
+    "--fixed-share",
+    type=click.FloatRange(0, 1),
+    default=None,
+    help="A spot with ball candidates in at least this share of the playing time's"
+    " minutes is a fixed object (a cone), never the ball; so are the clicked cones of"
+    " the field and the calibration; 0: no such test [default: 0.9].",
+)
+@click.option(
     "--area-margin",
     type=float,
     default=None,
@@ -90,6 +98,7 @@ def track_cmd(
     ball: bool,
     fill_gap: float | None,
     air_hits: int | None,
+    fixed_share: float | None,
     area_margin: float | None,
 ) -> None:
     """Track the players in a DETECTIONS analysis file (from 'openpitch detect').
@@ -107,7 +116,9 @@ def track_cmd(
     if air_hits is not None and air_hits < 0:
         raise click.BadParameter("must be 0 or more", param_hint="--air-hits")
     ball_settings = {
-        k: v for k, v in (("fill_gap", fill_gap), ("air_hits", air_hits)) if v is not None
+        k: v
+        for k, v in (("fill_gap", fill_gap), ("air_hits", air_hits), ("fixed_share", fixed_share))
+        if v is not None
     }
 
     spec = TrackerSpec(lost_for=lost_for, high=high)
@@ -131,6 +142,9 @@ def track_cmd(
         motion_file = motion_for_analysis(detections)
         if motion_file is not None:
             click.echo(f"camera motion: {motion_file.name}")
+    marks = _field_marks(detections) if ball else None
+    if marks:
+        click.echo(f"cones clicked: {len(marks)} (never the ball)")
     with click.progressbar(length=1000, label=detections.name) as bar:
         done = [0]
 
@@ -151,6 +165,7 @@ def track_cmd(
                 select_ball_path=ball,
                 periods=spans or None,
                 motion=motion_file,
+                fixed_points=marks,
                 progress=progress,
             )
         except (AnalysisError, OSError) as e:
@@ -163,6 +178,23 @@ def track_cmd(
             f"ball: in {result.ball_frames} frames ({result.ball_interpolated} interpolated),"
             f" {result.ball_segments} segments"
         )
+        spots = result.ball_spots
+        if spots is not None and (spots.spots or spots.points):
+            click.echo(
+                f"fixed spots (cones, never the ball): {len(spots.spots)} found in at least"
+                f" {spots.share:.0%} of {spots.slices} slices, {len(spots.points)} clicked cones"
+            )
+
+
+def _field_marks(detections: Path) -> list[tuple[float, float]] | None:
+    """The clicked marks (cones) of the video's view."""
+    from openpitch.core.pitch.project import cone_marks, view_for_analysis
+
+    try:
+        view, _ = view_for_analysis(detections)
+    except (ValueError, OSError):
+        return None
+    return cone_marks(view) or None
 
 
 def _area(value: str, detections: Path) -> list[tuple[float, float]] | None:

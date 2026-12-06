@@ -320,6 +320,25 @@ real ball among them (`openpitch.core.track.ball`).
 - Still open: while the ball is out of the picture the path takes whatever is left
   (a ring on a player's chest, a boot); a "no ball now" decision needs more than
   candidates above the area.
+- Fixed spots: on a small field marked with white cones (4K, Standard FOV, tiled, every
+  2nd frame, four games), the far-off check (`openpitch pitch far-ball`: the chosen ball
+  more than 12 m from every tracked player) found the chosen ball resting for 5 to 25 s
+  at the same few places in several games, moving less than 3 m. About 65 to 70 spots
+  per camera had ball candidates in at least 90% of the playing minutes: the cones
+  along the field's lines, a few of them the clicked field marks. The static-spot rule
+  looks 5 s either side and lets a path that arrives next to a static spot rest there,
+  which is right for a ball before a free kick and wrong for a cone the ball rolled
+  past. A cone, unlike the ball, is there all day: so a spot (the static-spot grid, its
+  cell and the 8 around it) with candidates in at least `fixed_share` (90%) of the
+  playing time's minutes (`fixed_slice`, counted only from `fixed_min_slices`, 5, of
+  them: a short clip cannot tell) is fixed, and so are the clicked cones (the field's
+  marks and the calibration's points in meters, `cone_marks`). Candidates there are
+  dropped before the path is chosen: a ball rolling over a cone is followed across it
+  like across a missed frame, and filled in, but no path rests or starts there. The
+  spots go into the tracked header (`ball_spots`: radius, slices, share, spots with
+  their share, clicked points), which Studio draws (View > Show fixed ball spots). With
+  a motion file the candidates, and so the spots, are in the reference picture, like
+  the clicked points; Studio maps them like the pitch area.
 - One path: dynamic programming over the frames picks at most one candidate per frame.
   Linking to a candidate a ball could have reached (up to 105 ball sizes per second,
   about 22 m/s, within 0.27 s or 8 analyzed frames, whichever is longer) earns a bonus, gaps cost per second, and starting a new

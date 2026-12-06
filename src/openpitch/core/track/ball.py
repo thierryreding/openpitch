@@ -22,14 +22,25 @@ docs/design/pipeline.md, "Ball"):
    the air once, so a candidate above the area at a spot where candidates keep showing
    up (``air_hits`` frames within ``air_window``: a lens flare in the sky, a bright spot
    on the fence) is dropped, even if it shows too seldom to be static.
-3. **One path.** Of the rest, at most one candidate per frame is chosen by dynamic
+3. **Fixed spots.** Cones marking a field, a goal's posts, a mark on a fence: they are
+   there all day, at one spot in the picture, and a general detector often takes a white
+   cone for a ball. A spot where candidates show up in at least ``fixed_share`` of the
+   playing time's slices of ``fixed_slice`` seconds (counted over the whole analysis,
+   only when it has ``fixed_min_slices`` of them) is a fixed object, and so are the
+   cones clicked for the field or the calibration (``fixed_points``). Candidates there
+   are not candidates: a moving ball that passes one is followed across it as across a
+   missed frame (and filled in, 5.), but a path never rests or starts there. The ball
+   does lie still, but not at the same spot in nearly every minute of a day.
+   ``fixed_spots`` also returns the spots, which the tracked file keeps
+   (``ball_spots``) for Studio to show.
+4. **One path.** Of the rest, at most one candidate per frame is chosen by dynamic
    programming over the frames: every chosen candidate earns its score above
    ``min_conf``, every link to a candidate of an earlier frame that a ball could have
    reached (``max_speed``, within ``max_gap``) earns ``link`` and pays ``gap_cost`` for
    the time in between, and starting a new segment costs ``restart``. Isolated false
    candidates rarely pay for a restart, while the ball keeps being found along a
    plausible path. Segments with fewer than ``min_detections`` are dropped.
-4. **Gaps.** The detector misses a small, blurred ball now and then, so a path is
+5. **Gaps.** The detector misses a small, blurred ball now and then, so a path is
    chosen in short runs. Between two chosen candidates of one segment, the analyzed
    frames without one get an interpolated position if the ball was missed for at most
    ``fill_gap`` seconds (``gaps``; the tracking job interpolates, ``fill``).
@@ -88,6 +99,13 @@ class BallSpec(BaseModel):
     #: Longest time without the ball (seconds) that is filled in between two chosen
     #: candidates of one segment; 0: no filling.
     fill_gap: float = 0.5
+    #: A spot with candidates in at least this share of the playing time's slices is a
+    #: fixed object (a cone), never the ball; 0: no such test.
+    fixed_share: float = 0.9
+    #: The length of a slice (seconds), and how many the playing time must have for the
+    #: test (a short clip cannot tell a cone from a ball lying still).
+    fixed_slice: float = 60.0
+    fixed_min_slices: int = 5
 
 
 def _spot_hits(
@@ -161,6 +179,103 @@ def haunted_candidates(
     return np.split(wide - near >= spec.air_hits, np.cumsum(counts)[:-1])
 
 
+class FixedSpots(BaseModel):
+    """The fixed spots of an analysis (``fixed_spots``), as the tracked file keeps them:
+    in source pixels (of the reference picture, when the camera moved)."""
+
+    #: Radius of a spot (pixels): a candidate this close to one is at it.
+    radius: float
+    #: Slices of the playing time counted, and the share a spot needs.
+    slices: int
+    share: float
+    #: ``[x, y, share of slices]`` per spot found in the candidates.
+    spots: list[tuple[float, float, float]] = []
+    #: ``[x, y]`` per clicked cone (the field's marks, the calibration's points in m).
+    points: list[tuple[float, float]] = []
+
+
+def _cell(candidates: list[np.ndarray], spec: BallSpec) -> float:
+    allc = np.concatenate([c for c in candidates if len(c)])
+    return max(3.0, spec.static_radius * float(np.median(allc[:, SIZE])))
+
+
+def fixed_spots(
+    times: np.ndarray,
+    candidates: list[np.ndarray],
+    spec: BallSpec,
+    points: list[tuple[float, float]] | None = None,
+) -> tuple[list[np.ndarray], FixedSpots | None]:
+    """Per frame, which candidates are at a fixed spot (bool arrays), and the spots
+    (None: no test, as with ``fixed_share`` 0 or too short a playing time and no
+    ``points``). ``times`` are the playing time's analyzed frames; a slice counts if it
+    has one of them.
+
+    Spots are cells of the same grid as static spots; a cell's slices are those with a
+    candidate in it or in one of the 8 around it, counted once each (unique keys of
+    cell and slice, vectorized)."""
+    counts = [len(c) for c in candidates]
+    none = [np.zeros(n, bool) for n in counts]
+    if sum(counts) == 0:
+        return none, None
+    times = np.asarray(times, np.float64)
+    slices = len(np.unique(np.floor(times / spec.fixed_slice)))
+    test = spec.fixed_share > 0 and slices >= spec.fixed_min_slices
+    if not test and not points:
+        return none, None
+    allc = np.concatenate([c for c in candidates if len(c)])
+    cell = _cell(candidates, spec)
+    radius = 1.5 * cell
+    fixed = np.zeros(len(allc), bool)
+    found: list[tuple[float, float, float]] = []
+    if test:
+        t = np.repeat(times, counts)
+        cx = np.floor(allc[:, X] / cell).astype(np.int64)
+        cy = np.floor(allc[:, Y] / cell).astype(np.int64)
+        cx -= cx.min() - 1
+        cy -= cy.min() - 1
+        nx = int(cx.max()) + 2
+        sl = np.floor(t / spec.fixed_slice).astype(np.int64)
+        sl -= sl.min()
+        ns = int(sl.max()) + 1
+        own = cy * nx + cx
+        keys = np.unique(
+            np.concatenate(
+                [(own + dy * nx + dx) * ns + sl for dy in (-1, 0, 1) for dx in (-1, 0, 1)]
+            )
+        )
+        cells, n = np.unique(keys // ns, return_counts=True)
+        share = n[np.searchsorted(cells, own)] / slices
+        fixed = share >= spec.fixed_share
+        # One spot per group of fixed cells: the cell seen most, then none close by.
+        hot = np.unique(own[fixed])
+        hot_share = n[np.searchsorted(cells, hot)] / slices
+        taken: list[tuple[int, int]] = []
+        for k in np.argsort(-hot_share, kind="stable"):
+            hy, hx = divmod(int(hot[k]), nx)
+            if any(abs(hx - x) <= 2 and abs(hy - y) <= 2 for x, y in taken):
+                continue
+            taken.append((hx, hy))
+            near = fixed & (np.abs(cx - hx) <= 1) & (np.abs(cy - hy) <= 1)
+            found.append(
+                (
+                    round(float(allc[near, X].mean()), 1),
+                    round(float(allc[near, Y].mean()), 1),
+                    round(float(hot_share[k]), 3),
+                )
+            )
+    marks = [(float(x), float(y)) for x, y in points or []]
+    for x, y in marks:
+        fixed |= np.hypot(allc[:, X] - x, allc[:, Y] - y) <= radius
+    spots = FixedSpots(
+        radius=round(radius, 1),
+        slices=slices,
+        share=spec.fixed_share if test else 0.0,
+        spots=found,
+        points=[(round(x, 1), round(y, 1)) for x, y in marks],
+    )
+    return np.split(fixed, np.cumsum(counts)[:-1]), spots
+
+
 def in_area(candidates: np.ndarray, area, height: float) -> np.ndarray:
     """Which candidates land in ``area`` when moved down by 0 to ``height`` ball sizes."""
     steps = np.linspace(0.0, height, max(2, int(height) + 1))
@@ -176,10 +291,12 @@ def select_ball(
     candidates: list[np.ndarray],
     spec: BallSpec | None = None,
     area=None,
+    fixed: list[np.ndarray] | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Choose the ball. ``candidates[i]`` is a ``(k, 4)`` array (x, y, score, size) of
     the ball candidates of the frame at ``times[i]`` (seconds, increasing); ``area`` an
-    optional ``openpitch.core.pitch.PitchArea``.
+    optional ``openpitch.core.pitch.PitchArea``; ``fixed`` per frame, which candidates
+    are at a fixed spot (default: ``fixed_spots`` of these candidates).
 
     Returns, per frame, the index of the chosen candidate (-1: none) and its segment
     number (-1: none; segments are numbered from 0 in time order).
@@ -189,11 +306,13 @@ def select_ball(
     n = len(times)
     candidates = [np.asarray(c, np.float64).reshape(-1, 4) for c in candidates]
     static = static_candidates(times, candidates, spec)
+    if fixed is None:
+        fixed = fixed_spots(times, candidates, spec)[0]
     haunted = haunted_candidates(times, candidates, spec) if area is not None else None
     usable: list[np.ndarray] = []  # indices into the frame's candidates
     resting: list[np.ndarray] = []  # per usable candidate: at a static spot
     for i, c in enumerate(candidates):
-        ok = np.ones(len(c), bool)
+        ok = ~fixed[i]
         if area is not None and len(c):
             ok &= in_area(c, area, spec.area_height)
             # In the air only where nothing else keeps showing up.

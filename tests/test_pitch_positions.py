@@ -291,3 +291,13 @@ def test_far_ball_lists_where_the_chosen_ball_is_far_from_the_players(video):
     out = CliRunner().invoke(main, ["pitch", "far-ball", str(path), "--json"])
     assert out.exit_code == 0 and '"far_seconds"' in out.output
 
+
+def test_cone_marks_are_the_clicked_points_on_the_ground(video):
+    from openpitch.core.pitch.calibration import CalibrationPoint
+    from openpitch.core.pitch.project import cone_marks
+
+    cone = CalibrationPoint(pitch=(-20.0, -15.0), image=_pixel((-20.0, -15.0)))
+    save_calibration(video, [*_points(), cone], LENS, DIMS)
+    view = Annotations.load(annotations_path(video)).view()
+    assert cone_marks(view) == [cone.image]  # not the landmarks (line crossings)
+    assert cone_marks(None) == []

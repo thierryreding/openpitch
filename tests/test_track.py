@@ -452,3 +452,36 @@ def test_ball_gaps_are_filled_in_the_reference_picture(tmp_path):
     for f in (30, 31, 32):
         x = 20 + 4 * f - shift.get(f, 0.0)  # back in the frame's own picture
         assert np.allclose(balls[f].bbox, box(x, 300, 8, 8), atol=0.06), f
+
+
+def test_fixed_spots_are_kept_in_the_header_and_never_the_ball(tmp_path):
+    # 6 minutes at 2 analyzed frames a second; a cone at (300, 200) all along, the ball
+    # on another line every minute.
+    n = 6 * 60 * 30
+    video = VIDEO.model_copy(update={"frame_count": n, "fps_nominal": 30.0})
+    path = tmp_path / "c.mp4.analysis.jsonl"
+    with AnalysisWriter.open(path, Header(video=video, params={"stage": "detect"})) as w:
+        for f in range(0, n, 15):
+            minute, s = divmod(f / 30, 60)
+            dets = [
+                Detection(cls="person", conf=0.9, bbox=box(100, 100)),
+                Detection(cls="ball", conf=0.1, bbox=box(20 + 9 * s, 60 + 25 * minute, 8, 8)),
+            ]
+            if f % 30 == 0:
+                dets.append(Detection(cls="ball", conf=0.6, bbox=box(300, 200, 8, 8)))
+            w.write(Frame(frame=f, pts=f, detections=dets))
+    result = track_analysis(path)
+    assert result.ball_spots is not None and len(result.ball_spots.spots) == 1
+    params = Analysis.load(result.output).header.params
+    assert params["ball"]["fixed_share"] == 0.9
+    x, y, share = params["ball_spots"]["spots"][0]
+    assert (round(x), round(y), share) == (300, 200, 1.0)
+    balls = _balls(Analysis.load(result.output)).values()
+    centres = [((b.bbox[0] + b.bbox[2]) / 2, (b.bbox[1] + b.bbox[3]) / 2) for b in balls]
+    assert len(centres) > 500
+    assert all(np.hypot(x - 300, y - 200) > 5 for x, y in centres)
+
+    out = CliRunner().invoke(main, ["track", str(path), "--fixed-share", "0"])
+    assert out.exit_code == 0, out.output
+    params = Analysis.load(tracked_path(path)).header.params
+    assert params["ball"]["fixed_share"] == 0 and "ball_spots" not in params

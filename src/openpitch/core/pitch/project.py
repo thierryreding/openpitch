@@ -223,6 +223,19 @@ def load_view(content_hash: str, video=None, view_id: str | None = None):
     return saved_view(content_hash, video, view_id or DEFAULT_VIEW)
 
 
+def cone_marks(view) -> list[tuple[float, float]]:
+    """Where the view's clicked marks on the ground are, in the reference picture: the
+    field's marks (cones, 0024) and the calibration's points given in meters (a cone or
+    a mark, 0019), not its landmarks (line crossings). Ball selection never takes them
+    for the ball."""
+    if view is None:
+        return []
+    marks = [p.image for p in view.field.points] if view.field is not None else []
+    if view.calibration is not None:
+        marks += [p.image for p in view.calibration.points if p.name is None]
+    return [(float(x), float(y)) for x, y in marks]
+
+
 def view_for_analysis(analysis: str | os.PathLike[str]):
     """The saved view (with the calibration) of the video an analysis belongs to, and
     that video's likely path (None if not found next to it)."""

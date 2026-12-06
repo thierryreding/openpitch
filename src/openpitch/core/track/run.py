@@ -14,7 +14,8 @@ stay in the file, without a track id.
 The ball is not tracked like the players: of the ball candidates, one path over the
 whole file is chosen first (``openpitch.core.track.ball``), and the chosen candidates
 get a track id per segment of that path, 1 to n; player ids follow. Other candidates
-stay without an id. Analyzed frames within a short gap of a segment (``BallSpec.fill_gap``)
+stay without an id. Fixed spots (cones) that ball selection left out are kept in the
+header (``ball_spots``). Analyzed frames within a short gap of a segment (``BallSpec.fill_gap``)
 get one more ball detection, ``interpolated``, with the segment's id: the detector
 misses a small, blurred ball now and then. Its score is the lower of the two detections
 it lies between, so a consumer with a score threshold treats it like its neighbours.
@@ -41,7 +42,7 @@ from openpitch.core.schema.analysis import (
     read_header,
 )
 from openpitch.core.schema.annotations import in_periods
-from openpitch.core.track.ball import BallSpec, fill, gaps, select_ball
+from openpitch.core.track.ball import BallSpec, FixedSpots, fill, fixed_spots, gaps, select_ball
 from openpitch.core.track.bytetrack import ByteTracker, TrackerSpec
 
 #: Classes that the player tracker leaves alone (the ball has its own selection).
@@ -60,6 +61,8 @@ class TrackResult(BaseModel):
     ball_frames: int = 0
     ball_interpolated: int = 0
     ball_segments: int = 0
+    #: The fixed spots ball selection left out (cones; None: no test).
+    ball_spots: FixedSpots | None = None
 
 
 def tracked_path(detections: str | os.PathLike[str]) -> Path:
@@ -81,6 +84,7 @@ def track_analysis(
     select_ball_path: bool = True,
     periods: list[tuple[int, int]] | None = None,
     motion: str | os.PathLike[str] | None = None,
+    fixed_points: list[tuple[float, float]] | None = None,
     progress=None,
     cancel=None,
 ) -> TrackResult:
@@ -95,7 +99,9 @@ def track_analysis(
     (by more than ``area_margin`` times their height) are not tracked, and ball
     candidates outside it are not chosen. ``periods``: playing time as pts spans; frames
     outside are written unchanged, without track ids, and no ball is chosen there.
-    ``select_ball_path=False`` leaves the ball candidates alone.
+    ``select_ball_path=False`` leaves the ball candidates alone. ``fixed_points``: the
+    field's clicked marks (cones) in the reference picture, never taken for the ball;
+    the fixed spots found and these are kept in the header as ``ball_spots``.
     """
     from openpitch.core.jobs import checked_progress
     from openpitch.core.motion import map_boxes
@@ -123,6 +129,12 @@ def track_analysis(
     # header, so a tracked file of a shorter detection file is tracked again instead of
     # resumed (its ball path was chosen without the newer frames).
     total = sum(1 for r in iter_records(detections) if isinstance(r, Frame))
+    started = time.perf_counter()
+    ball_ids, ball_fills, spots = (
+        _ball_ids(detections, source, ball, pitch, total, periods, track, fixed_points)
+        if ball is not None
+        else ({}, {}, None)
+    )
     header = source.model_copy(
         update={
             "models": [*source.models, TRACKER],
@@ -136,6 +148,7 @@ def track_analysis(
                 },
                 **({"area": pitch.as_list(), "area_margin": margin} if pitch is not None else {}),
                 **({"ball": ball.model_dump()} if ball is not None else {}),
+                **({"ball_spots": spots.model_dump(mode="json")} if spots is not None else {}),
                 **({"periods": [list(p) for p in sorted(periods)]} if periods else {}),
                 **(
                     {"motion": {"file": Path(motion).name, "digest": digest(motion)}}
@@ -150,12 +163,6 @@ def track_analysis(
     stale = existing is not None and existing.params.get("stage") == "track"
     if stale and not existing.same_run(header):  # type: ignore[union-attr]
         out.unlink()  # other settings: derived data, track again
-    started = time.perf_counter()
-    ball_ids, ball_fills = (
-        _ball_ids(detections, source, ball, pitch, total, periods, track)
-        if ball is not None
-        else ({}, {})
-    )
     segments = len({t for ids in ball_ids.values() for t in ids.values()})
     bt = ByteTracker(tracker, first_id=segments + 1, fps=_fps(detections, source))
     frames = 0
@@ -215,6 +222,7 @@ def track_analysis(
         ball_frames=len(ball_ids) + len(ball_fills),
         ball_interpolated=len(ball_fills),
         ball_segments=segments,
+        ball_spots=spots,
     )
 
 
@@ -226,12 +234,14 @@ def _ball_ids(
     total: int,
     periods: list[tuple[int, int]] | None = None,
     track=None,
-) -> tuple[dict[int, dict[int, int]], dict[int, Detection]]:
+    fixed_points: list[tuple[float, float]] | None = None,
+) -> tuple[dict[int, dict[int, int]], dict[int, Detection], FixedSpots | None]:
     """The chosen ball candidates: frame -> {detection index: track id (segment + 1)},
     and the balls filled in across short gaps of a segment: frame -> an interpolated
     detection. With ``track`` (a ``MotionTrack``), candidates are seen in the reference
     picture, where leaves and lights stay put while the camera sways, and gaps are
-    interpolated there too: a swaying camera moves the picture, not the ball."""
+    interpolated there too: a swaying camera moves the picture, not the ball. Also the
+    fixed spots left out (cones), in the same picture."""
     from fractions import Fraction
 
     from openpitch.core.motion import apply, map_boxes
@@ -267,9 +277,10 @@ def _ball_ids(
         boxes_of.append([record.detections[i].bbox for i in index])
         confs.append([record.detections[i].conf for i in index])
     if not any(len(c) for c in candidates):
-        return {}, {}
+        return {}, {}, None
     t = np.array(times)
-    chosen, segment = select_ball(t, candidates, spec, pitch)
+    fixed, spots = fixed_spots(t, candidates, spec, fixed_points)
+    chosen, segment = select_ball(t, candidates, spec, pitch, fixed)
     ids = {
         keys[f][0]: {keys[f][1][int(chosen[f])]: int(segment[f]) + 1}
         for f in np.flatnonzero(chosen >= 0)
@@ -298,7 +309,7 @@ def _ball_ids(
                 bbox=(float(x - w), float(y - h), float(x + w), float(y + h)),
                 interpolated=True,
             )
-    return ids, fills
+    return ids, fills, spots
 
 
 def _fps(detections: Path, header: Header) -> float:

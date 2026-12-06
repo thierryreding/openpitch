@@ -6,7 +6,9 @@ import numpy as np
 from openpitch.core.pitch import PitchArea
 from openpitch.core.track.ball import (
     BallSpec,
+    FixedSpots,
     fill,
+    fixed_spots,
     gaps,
     haunted_candidates,
     in_area,
@@ -184,3 +186,71 @@ def test_a_spot_above_the_area_that_keeps_showing_up_is_not_the_ball():
     assert not any(chosen[i] == k for i, k in flare)
     assert len(flight) > 50
     assert np.mean([chosen[i] == k for i, k in flight]) > 0.95  # the high ball is kept
+
+
+CONE = (800.0, 460.0)
+
+
+def _day(fps=2.0, minutes=10):
+    """A ball that crosses the picture on another line every minute (y = 300 + 40 per
+    minute), so in minute 4 it rolls over a white cone that is detected most of the
+    time, more strongly than the ball. In minute 9 it rolls along the cone's line again
+    and lies still on the cone for 10 s; in minute 7 it lies still elsewhere for 20 s."""
+    n = int(minutes * 60 * fps)
+    times = np.arange(n) / fps
+    rng = np.random.default_rng(3)
+    candidates = []
+    for t in times:
+        minute, s = divmod(t, 60.0)
+        y = CONE[1] if minute == 9 else 300.0 + 40.0 * minute
+        x = 200.0 + 20.0 * s  # 20 px/s, ~2 ball sizes per second
+        if minute == 9 and 30.0 <= s < 40.0:
+            x = CONE[0]  # resting on the cone
+        elif minute == 9 and s >= 40.0:
+            x = CONE[0] + 20.0 * (s - 40.0)
+        if minute == 7 and 20.0 <= s < 40.0:
+            x = 600.0
+        elif minute == 7 and s >= 40.0:
+            x = 600.0 + 20.0 * (s - 40.0)
+        rows = [(x, y, 0.1, 12.0)]
+        if rng.random() < 0.7:
+            rows.append((CONE[0] + rng.normal(0, 1), CONE[1] + rng.normal(0, 1), 0.5, 12.0))
+        candidates.append(np.array(rows))
+    return times, candidates
+
+
+def test_a_spot_seen_all_day_is_fixed_and_never_the_ball():
+    times, candidates = _day()
+    fixed, spots = fixed_spots(times, candidates, BallSpec())
+    assert isinstance(spots, FixedSpots) and spots.slices == 10
+    assert len(spots.spots) == 1
+    x, y, share = spots.spots[0]
+    assert abs(x - CONE[0]) < 2 and abs(y - CONE[1]) < 2 and share == 1.0
+    for c, f in zip(candidates, fixed, strict=True):
+        assert (f == (np.hypot(c[:, 0] - CONE[0], c[:, 1] - CONE[1]) <= spots.radius)).all()
+
+    chosen, segment = select_ball(times, candidates)
+    at_cone = [
+        np.hypot(*(c[k, :2] - CONE)) <= spots.radius
+        for c, k in zip(candidates, chosen, strict=True)
+        if k >= 0
+    ]
+    assert not any(at_cone)  # not the cone, nor the ball lying on it
+    # The ball rolling over the cone is followed across it: dropped there, one path.
+    minute4 = (times >= 240) & (times < 300)
+    assert (chosen[minute4] == 0).mean() > 0.9
+    assert len(set(segment[minute4][chosen[minute4] >= 0])) == 1
+    # Lying still elsewhere for 20 s is still the ball.
+    rest = (times >= 7 * 60 + 21) & (times < 7 * 60 + 39)
+    assert (chosen[rest] == 0).all()
+
+
+def test_fixed_spots_need_a_long_enough_playing_time_or_marks():
+    times, candidates = _day(minutes=3)
+    fixed, spots = fixed_spots(times, candidates, BallSpec())
+    assert spots is None and not any(f.any() for f in fixed)
+    fixed, spots = fixed_spots(times, candidates, BallSpec(), points=[CONE])
+    assert spots is not None and spots.points == [CONE] and spots.spots == []
+    assert sum(f.sum() for f in fixed) > 0
+    _, spots = fixed_spots(*_day(), BallSpec(fixed_share=0))
+    assert spots is None
