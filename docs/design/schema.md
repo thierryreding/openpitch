@@ -253,6 +253,22 @@ located like the annotations file. Coordinates only, never images.
 | `done` | `frame`, `pts`, `classes`: every object of these classes in the frame is labeled (no label means none there). A later `done` for the frame replaces it. |
 | `delete` | `id` of a label to hide |
 
+## Training set manifest (per training run, user data)
+[0027](../decisions/0027-fine-tuning-the-detector-locally.md); implemented as
+`openpitch.core.train.manifest`, `schema_version` 0.
+`<data>/training/<name>.manifest.jsonl`, written whole (not appended). Fingerprints only:
+no file names, no pictures.
+
+| type | fields |
+|---|---|
+| `header` | `kind: "training-set"`, `settings` (`conf`, `per_second`, `person_conf`, `tile`, `shrink`, `min_visible`), `videos: [{content_hash, role: train\|hold_out, camera: {model, fov, stabilization, width, height}, detector, counts, far_ball, notes}]` |
+| `item` | `content_hash`, `frame`, `pts`, `region` (`[x1, y1, x2, y2]` of the source frame, scaled to `tile`), `kind: positive\|negative`, `reason: manual\|verified\|tracker\|no_ball\|rejected`, `split: train\|val`, `shrunk` (only when true), `boxes: [{cls, bbox (source pixels), source: manual\|verified\|tracker\|base}]` |
+
+The model card next to trained weights (`<data>/models/<name>.json`,
+`openpitch.core.train.run.ModelCard`) holds the weights' digest, the base weights, the
+settings, the manifest's digest and counts, the cameras, the recordings trained on and
+held out (fingerprints), the held-out scores and the license.
+
 Tracked as issues (drafts in [docs/issues/](../issues/)): pitch coordinate conventions per
 sport, optional pose keypoints, and
 `.jsonl` vs `.jsonl.zst` compression. Decided: metric internally, yards only for display;

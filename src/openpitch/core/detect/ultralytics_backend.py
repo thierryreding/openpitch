@@ -68,8 +68,13 @@ class UltralyticsDetector:
         from ultralytics import YOLO
 
         self.spec = spec
+        from openpitch.core.train.run import trained_weights
+
         weights = Path(spec.weights)
-        if not weights.is_absolute() and len(weights.parts) == 1:
+        trained = trained_weights(spec.weights)
+        if trained is not None:
+            weights = trained  # trained here (docs/decisions/0027)
+        elif not weights.is_absolute() and len(weights.parts) == 1:
             weights = models_dir() / weights  # fetched there if it is a known model
             weights.parent.mkdir(parents=True, exist_ok=True)
         self.weights = weights
@@ -115,3 +120,75 @@ class UltralyticsDetector:
 
 def make(spec: DetectorSpec) -> UltralyticsDetector:
     return UltralyticsDetector(spec)
+
+
+def class_ids(names: dict[int, str]) -> dict[str, int]:
+    """OpenPitch class -> the model's class id (the first one, where several map)."""
+    ids: dict[str, int] = {}
+    for i, n in sorted(names.items()):
+        ids.setdefault(CLASS_NAMES.get(n, n), i)
+    return ids
+
+
+def train(
+    weights: str | Path,
+    tiles: list,
+    out: Path,
+    *,
+    epochs: int = 30,
+    imgsz: int = 1280,
+    batch: int = 8,
+    device: str = "auto",
+    progress=None,
+    cancel=None,
+) -> Path:
+    """Fine-tune ``weights`` on ``tiles`` (``openpitch.core.train.tiles.Tile``), in
+    ``out``; returns the last epoch's weights (docs/decisions/0027: held-out recordings,
+    not the validation split, decide whether they are better). The model keeps its
+    classes, so its head is fine-tuned, not replaced."""
+    reason = unavailable()
+    if reason:
+        raise RuntimeError(f"the ultralytics backend is unavailable: {reason}")
+    _quiet_ultralytics()
+    from ultralytics import YOLO
+
+    from openpitch.core.jobs import Cancelled
+    from openpitch.core.train.tiles import write_dataset
+
+    weights = Path(weights)
+    if not weights.is_absolute() and len(weights.parts) == 1 and not weights.exists():
+        weights = models_dir() / weights
+        weights.parent.mkdir(parents=True, exist_ok=True)
+    model = YOLO(str(weights))
+    names = {int(i): str(n) for i, n in model.names.items()}
+    dataset = write_dataset(tiles, out, names, class_ids(names))
+
+    def on_epoch(trainer) -> None:
+        if cancel is not None and cancel.cancelled:
+            raise Cancelled()
+        if progress is not None:
+            progress((trainer.epoch + 1) / max(1, trainer.epochs))
+
+    def on_batch(trainer) -> None:
+        if cancel is not None and cancel.cancelled:
+            raise Cancelled()
+
+    model.add_callback("on_train_epoch_end", on_epoch)
+    model.add_callback("on_train_batch_end", on_batch)
+    model.train(
+        data=str(dataset),
+        epochs=epochs,
+        imgsz=imgsz,
+        batch=batch,
+        device=_device(device),
+        project=str(out / "runs"),
+        name="train",
+        exist_ok=True,
+        plots=False,
+        workers=2,
+        verbose=False,
+    )
+    last = out / "runs" / "train" / "weights" / "last.pt"
+    if not last.exists():
+        raise RuntimeError("training wrote no weights")
+    return last

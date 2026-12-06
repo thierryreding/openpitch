@@ -34,10 +34,10 @@ Benchmark every candidate on real footage (4K Falcon, wide-angle Osmo, small-sid
 for small-player recall, tracking identity switches and speed.
 
 ## Training the ball detector: what the data says
-Not built; proposed in [0027](../decisions/0027-fine-tuning-the-detector-locally.md)
+Built as a first version under [0027](../decisions/0027-fine-tuning-the-detector-locally.md)
 (where training images live, since they show minors and stay on the computer that made
 them, and that fine-tuned weights are derived from AGPL weights, 0007, and are never
-committed). Measured on two
+committed); see "Fine-tuning, first version" below. Measured on two
 recordings of the same camera model (4K, 50 fps), a full-size match filmed from about
 5 m and small-sided games on fields across a full-size pitch filmed from about 4 m:
 - **The ball is equally hard in both.** The tracker's chosen ball is a median 12 px
@@ -60,3 +60,44 @@ recordings of the same camera model (4K, 50 fps), a full-size match filmed from 
   "no ball" (lens flares, the fence, spare balls); and scale augmentation, larger balls
   shrunk to the far side's size. Held out: the hand-labeled full-size match, scored
   with `openpitch eval`, never trained on.
+
+### Fine-tuning, first version
+`openpitch train` (`openpitch.core.train`):
+- **The set** (`manifest.py`) is built in one pass over each recording's tracked
+  analysis. Positives: hand labels of frames done for the ball, and the chosen ball from
+  `conf` (0.35), not interpolated, inside the playing time, the first of each
+  `1 / per_second` second slot (frames with hand labels take no slot). Negatives: frames
+  done without a ball (a tile around the ball the tracker or detector saw there) and
+  rejected candidates. People: the analysis's person detections from 0.5, which are
+  the base model's. Tiles are squares of the detector's tile size (1280) placed at a
+  random offset (seeded by fingerprint and frame, so a set is the same when built
+  again) around the ball; a box cut by the tile's edge is kept when a quarter of it is
+  inside. Held-out recordings give only their hand-labeled frames, as the validation
+  split.
+- **Scale**: half the tracker's positives whose ball is over 1.5 times the far side's
+  size (the lower quartile of the recording's chosen balls) are cut from a larger
+  region and scaled down so that the ball comes out at that size, as far as the frame
+  allows.
+- **Pictures** (`tiles.py`): JPEG (quality 95) in `<cache>/training/<set digest>/`,
+  named by fingerprint and frame, decoded with the hardware decoder where there is one,
+  cut again only when missing; YOLO label files and a dataset file naming the base
+  model's 80 classes, so the head is fine-tuned rather than replaced (person and ball
+  boxes only).
+- **Training** (`ultralytics_backend.train`): Ultralytics' trainer from the base
+  weights, its default augmentation, the last epoch kept (the held-out score decides,
+  not the validation split, which only reports). Progress per epoch, cancel per batch.
+- **Score** (`run.py`, `evaluate.score_candidates`): the held-out recordings' frames
+  done for the ball, detected with the detection run's own tiles and settings, once
+  with the base weights and once with the new ones: the ball among the candidates, the
+  most confident candidate on it, its confidence, and confident candidates (0.35) on
+  frames without a ball. Tracking is not run again: that is `openpitch detect --weights`
+  and `track` on the held-out recording, scored with `openpitch eval`.
+- **Kept**: `<data>/models/NAME.pt` and `NAME.json` (the model card), the manifest in
+  `<data>/training/NAME.manifest.jsonl`. `DetectorSpec.weights` names trained weights
+  by NAME; they win over a known model of the same name.
+
+Simplified in this version: labels of frames the analysis did not analyze (a detection
+stride) are left out, since their people are not known; negatives other than labeled
+frames and rejected candidates (such as the tracker's low-confidence choices a person
+did not check) are not used; augmentation is Ultralytics' default; there is no Studio
+command yet.

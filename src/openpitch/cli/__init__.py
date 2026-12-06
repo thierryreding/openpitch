@@ -26,6 +26,7 @@ from openpitch.cli.stitch import stitch_cmd
 from openpitch.cli.sync import sync_cmd
 from openpitch.cli.teams import teams_cmd
 from openpitch.cli.track import track_cmd
+from openpitch.cli.train import train_cmd
 from openpitch.cli.upload import upload_cmd
 from openpitch.cli.view import view_cmd
 from openpitch.cli.whistles import whistles_cmd
@@ -44,6 +45,7 @@ main.add_command(clip_cmd)
 main.add_command(detect_cmd)
 main.add_command(track_cmd)
 main.add_command(eval_cmd)
+main.add_command(train_cmd)
 main.add_command(motion_cmd)
 main.add_command(area_cmd)
 main.add_command(pitch_cmd)

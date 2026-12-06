@@ -23,7 +23,8 @@ from openpitch.core.detect.tiling import TileSpec
     "--weights",
     default=DetectorSpec().weights,
     show_default=True,
-    help="Model weights: a known model name (downloaded to the cache) or a file.",
+    help="Model weights: the name of weights trained with `openpitch train`, a known"
+    " model name (downloaded to the cache), or a file.",
 )
 @click.option("--imgsz", default=DetectorSpec().imgsz, show_default=True, help="Network size.")
 @click.option(

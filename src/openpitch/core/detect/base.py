@@ -118,6 +118,17 @@ def make_detector(spec: DetectorSpec) -> Detector:
     return _resolve(spec.backend)(spec)
 
 
+def trainer(backend: str = "ultralytics"):
+    """The training function of a backend (``train`` in its module, docs/decisions/0027):
+    ``train(weights, tiles, out, *, epochs, imgsz, batch, device, progress, cancel)``,
+    which returns the trained weights' path."""
+    target = _BUILTIN.get(backend, backend)
+    fn = getattr(importlib.import_module(target.partition(":")[0]), "train", None)
+    if fn is None:
+        raise ValueError(f"the detector backend {backend!r} cannot train")
+    return fn
+
+
 def available_backends() -> dict[str, str | None]:
     """Built-in backends and why each is unusable here (None: usable).
 

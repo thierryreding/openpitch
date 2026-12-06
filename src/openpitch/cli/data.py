@@ -241,3 +241,29 @@ def clean_cmd(paths: tuple[Path, ...], yes: bool) -> None:
     click.echo(f"deleted {len(deleted)} files, {_size(sum(f.size for f in deleted))}")
     if len(deleted) < len(results):
         raise SystemExit(1)
+
+
+@data_cmd.command("training")
+@click.option(
+    "--clean-pictures",
+    is_flag=True,
+    help="Delete the kept training pictures (made again from the videos when needed).",
+)
+def training_cmd(clean_pictures: bool) -> None:
+    """Training sets, trained weights and kept training pictures (docs/decisions/0027).
+
+    Sets (manifests) and weights are in the user data directory, pictures in the
+    cache. Pictures are cut from footage: they are never uploaded or shared.
+    """
+    from openpitch.core.train.run import remove_pictures, training_files
+
+    files = training_files()
+    if not files:
+        click.echo("no training sets, trained weights or pictures")
+        return
+    rows = [[_size(f.size), f.kind, f.path, f.note or ""] for f in files]
+    for line in _table(rows):
+        click.echo(line)
+    if clean_pictures:
+        freed = remove_pictures()
+        click.echo(f"deleted the training pictures, {_size(freed)}")

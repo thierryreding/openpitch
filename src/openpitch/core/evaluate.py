@@ -212,3 +212,68 @@ def score_ball(
         interpolated=interpolated,
         errors=errors,
     )
+
+
+class CandidateScores(BaseModel):
+    """A detector's ball candidates on labeled frames, without tracking: how often the
+    ball is among them, and how often the most confident one is on it (what a set of
+    weights does for ball selection, docs/decisions/0027)."""
+
+    frames: int
+    with_ball: int
+    without_ball: int
+    #: Frames with a ball where some candidate was on it.
+    candidate_hits: int
+    detector_recall: float
+    #: Frames with a ball whose most confident candidate was on it.
+    top_correct: int
+    top_recall: float
+    #: Frames without a ball with a candidate from ``conf``.
+    false_alarms: int
+    #: Mean confidence of the best candidate on the ball, where there was one.
+    mean_conf_on_ball: float
+    #: Candidates per frame.
+    candidates: float
+
+
+def score_candidates(
+    frames: dict[int, list[Detection]],
+    labels: Labels,
+    tolerance: float = 1.0,
+    conf: float = 0.35,
+) -> CandidateScores:
+    """Score the ball candidates of ``frames`` (frame -> detections) on the frames done
+    for the ball among them."""
+    n = with_ball = without_ball = hits = top = alarms = count = 0
+    confs: list[float] = []
+    for f in labels.done_frames(BALL):
+        dets = frames.get(f)
+        if dets is None:
+            continue
+        n += 1
+        balls = [lab for lab in labels.at(f, BALL) if lab.verdict == "object"]
+        candidates = sorted((d for d in dets if d.cls == BALL), key=lambda d: d.conf, reverse=True)
+        count += len(candidates)
+        if not balls:
+            without_ball += 1
+            alarms += any(d.conf >= conf for d in candidates)
+            continue
+        with_ball += 1
+        on = [d for d in candidates if any(_on(d, b, tolerance) for b in balls)]
+        if on:
+            hits += 1
+            confs.append(on[0].conf)
+        if candidates and on and candidates[0] is on[0]:
+            top += 1
+    return CandidateScores(
+        frames=n,
+        with_ball=with_ball,
+        without_ball=without_ball,
+        candidate_hits=hits,
+        detector_recall=hits / with_ball if with_ball else 0.0,
+        top_correct=top,
+        top_recall=top / with_ball if with_ball else 0.0,
+        false_alarms=alarms,
+        mean_conf_on_ball=float(np.mean(confs)) if confs else 0.0,
+        candidates=count / n if n else 0.0,
+    )

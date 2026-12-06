@@ -77,8 +77,10 @@ Phase 1 was accepted on 2026-11-08. Phases 2-6 are still proposed.
    chosen among the detector's candidates (both for static cameras).
    Measured on synthetic matches with ground truth (`openpitch.core.sim`) and on real
    footage against labels made in Studio (`openpitch eval`,
-   [0013](../decisions/0013-labels-file-for-ground-truth.md)). Next: training a ball
-   model on those labels.
+   [0013](../decisions/0013-labels-file-for-ground-truth.md)). The detector can be
+   fine-tuned on those labels and the tracker's confident balls, and scored on held-out
+   recordings (`openpitch train`, a first version, under
+   [0027](../decisions/0027-fine-tuning-the-detector-locally.md), accepted).
 3. Pitch model and calibration: manual calibration UI, derived pitch positions,
    top-down pitch diagram view. Built under
    [0019](../decisions/0019-pitch-calibration-from-clicked-landmarks.md) (accepted; the

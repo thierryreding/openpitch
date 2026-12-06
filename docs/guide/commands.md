@@ -344,6 +344,51 @@ turns the test off).
 
 See [design/pipeline.md](../design/pipeline.md), "Ball".
 
+## Train the detector on your footage
+```sh
+uv run openpitch train day1.mp4 day2.mp4 --hold-out match.mp4 --dry-run   # what it would learn from
+uv run openpitch train day1.mp4 day2.mp4 --hold-out match.mp4 --name ball-1
+uv run openpitch detect day3.mp4 --weights ball-1                           # use the new weights
+uv run openpitch data training                                              # sets, weights, pictures
+```
+`train` fine-tunes the detector (people and ball, as it runs today) on recordings that
+have been tracked (Track players). It learns from:
+- the balls you labeled in Studio, and the ones you accepted in Review the chosen ball;
+- the tracker's chosen ball where its confidence is 0.35 or more (`--conf`), at most
+  one frame a second of play (`--per-second`), spread over the playing time;
+- frames you labeled "no ball" and candidates you rejected, as what is not a ball;
+- the people the base model found (from 0.5), so it does not forget them.
+
+Some of the larger balls (near the camera) are scaled down to the size of a ball at the
+far side, where the detector struggles most.
+
+Held-out recordings (`--hold-out`) are not trained on. After training, their labeled
+frames are detected with the base weights and with the new ones, and both are scored:
+how often the ball is among the candidates, how often the most confident candidate is
+on it, how confident the detector is there, and how often a frame without a ball still
+gets a confident candidate. Only hand-labeled frames are scored, so label a few
+hundred frames of a held-out recording first.
+
+To practise, start with `--dry-run`: it reads the analyses and labels and says what the
+set would hold per recording, without a GPU, in about half a minute. Then hold out a
+whole recording, never part of one (neighbouring frames are near copies):
+- **A whole day** shows whether weights trained on other days work in other light.
+- **A whole camera** (train on one camera, hold out a recording of the other) shows
+  whether they carry over to a camera they never saw.
+If the held-out score is not better than the base weights', the new weights are not
+worth using on such footage; adding that day's recordings and training again usually
+helps more than training longer.
+
+Training needs the gpu extra and takes hours (`--epochs`, default 30). The pictures are
+cut from the videos into the cache while it runs and deleted afterwards
+(`--keep-images` keeps them; `openpitch data training --clean-pictures` deletes kept
+ones). The weights and a model card (what they were trained on, by fingerprint, the
+camera models, the held-out scores, the license) go to the user data directory's
+`models/`. Pictures and weights are never uploaded; the weights are AGPL-3.0, derived
+from the base weights, and were made from footage that may show minors, so sharing them
+is a decision of their owner. See [decisions/0027](../decisions/0027-fine-tuning-the-detector-locally.md)
+and [design/models.md](../design/models.md).
+
 ## Look at a panorama through a virtual camera
 ```sh
 uv run openpitch view pano.mp4 --at 12:30 -o view.jpg                  # straight ahead
