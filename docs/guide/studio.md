@@ -64,8 +64,8 @@ shows its key. The time is on their left, the frame on their right.
 | Home / End | start / end of the video |
 | Ctrl+G | go to a time (10:00.90, as the timeline shows it, or as `openpitch eval --frames` lists it) or a frame (f36018) |
 | W / Shift+W | next / previous referee whistle (once whistles were found) |
-| L / Shift+L | next / previous ball label (any kind) |
-| Alt+L / Alt+Shift+L | next / previous "no ball" label, in label mode (turned on if off) |
+| Alt+Right / Alt+Left (or L / Shift+L) | next / previous ball label (any kind) |
+| Alt+Shift+Right / Alt+Shift+Left (or Alt+L / Alt+Shift+L) | next / previous "no ball" label, in label mode (turned on if off) |
 | Ctrl+L | show or hide the clip list (hidden at first, remembered; hidden by itself while calibrating the pitch) |
 | Shift+T | next team conflict: two referees or goalkeepers at once (once teams were sampled; `openpitch teams check` lists them) |
 | Shift+H | team shape panel: heatmaps, width and depth, thirds |
@@ -100,7 +100,8 @@ Hovering a clip's bar shows its In, Out, length and what the export copies.
 Double-click the bar (or **F2**) to rename the clip. **Right-click** it for a menu:
 rename, go to its In or Out, make it playing time (or a clip again), confirm a
 suggestion, export it, delete it. **Delete** (or Backspace) deletes the selected clips,
-**Esc** cancels a pending In and deselects. Everything is in the Clips menu too.
+**Esc** cancels a pending In and deselects. Deleting playing time asks first
+(a suggested one is just rejected). Everything is in the Clips menu too.
 
 The clip list beside the video (View > Clip list, Ctrl+L) is hidden at first; Studio
 remembers whether you show it. It lists every clip with its In, Out, length and
@@ -204,7 +205,7 @@ area belong to it. The second picture is for looking only.
 |---|---|
 | X | swap sides (which camera is on the left) |
 | S | seam view: only the inner halves, larger, to look at the overlap |
-| Alt+Right / Alt+Left | second camera one frame later / earlier |
+| Alt+Right / Alt+Left | second camera one frame later / earlier (label jumps while labeling: labeling closes the second camera, opening one ends labeling) |
 | Alt+Shift+Right / Alt+Shift+Left | second camera 0.1 s later / earlier |
 
 Each picture shows its folder and file name, so you can tell which is which. Put the

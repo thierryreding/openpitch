@@ -346,6 +346,10 @@ def test_clip_list_hidden_and_the_timeline_does_its_work(app, window, monkeypatc
     clips_menu = next(a.menu() for a in window.menuBar().actions() if a.text() == "&Clips")
     names = {a.text() for a in clips_menu.actions()}
     assert {"&Rename clip…", "&Export clips…", "&Delete clip", "&Playing time"} <= names
+    from PySide6.QtWidgets import QMessageBox
+
+    yes = QMessageBox.StandardButton.Yes
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: yes)  # playing time: asks
     next(a for a in window.clip_menu(event.id).actions() if a.text() == "Delete").trigger()
     assert window.annotations.events == []
 
@@ -1726,6 +1730,76 @@ def test_ball_labels_show_on_the_timeline_and_can_be_jumped_to(app, window):
     assert len(window.label_stops()) == 5
 
 
+def test_deleting_playing_time_asks_first(app, window, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    window.seek(10)
+    window.mark_in()
+    window.seek(40)
+    window.mark_out()
+    window.cancel_mark()
+    (event,) = window.annotations.events
+    window.selected = event.id
+    window.toggle_period()
+    assert window.annotations.events[0].event_type == "period"
+    asked = []
+
+    def answer(button):
+        def question(*args, **kwargs):
+            asked.append(args[2])
+            return button
+
+        return question
+
+    monkeypatch.setattr(QMessageBox, "question", answer(QMessageBox.StandardButton.No))
+    window.delete_clips()
+    assert "this playing time" in asked[0] and len(window.annotations.events) == 1
+    monkeypatch.setattr(QMessageBox, "question", answer(QMessageBox.StandardButton.Yes))
+    window.selected = event.id
+    window.delete_clips()
+    assert window.annotations.events == []
+    # A plain clip goes without asking.
+    window.seek(50)
+    window.mark_in()
+    window.seek(60)
+    window.mark_out()
+    window.cancel_mark()
+    window.selected = window.annotations.events[0].id
+    window.delete_clips()
+    assert window.annotations.events == [] and len(asked) == 2
+
+
+def test_alt_arrows_jump_between_labels(app, window):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    from openpitch.core.schema.annotations import VideoRef
+    from openpitch.core.schema.labels import Labels, locate
+
+    video = window.video
+    h, pts = video.index.content_hash, video.index.pts_of
+    labels = Labels.open(locate(video.path, h), VideoRef(content_hash=h, time_base="1/30"))
+    labels.set_ball(10, pts(10), (5.0, 5.0, 9.0, 9.0))
+    labels.set_ball(20, pts(20), None)
+    labels.set_ball(30, pts(30), (5.0, 5.0, 9.0, 9.0))
+    window.open(video.path)
+    _until(app, lambda: window.video is not None and window.view.image is not None)
+    window.toggle_labeling()
+    window.seek(0)
+    alt = Qt.KeyboardModifier.AltModifier
+    QTest.keyClick(window, Qt.Key.Key_Right, alt)
+    assert window.current == 10
+    QTest.keyClick(window, Qt.Key.Key_Right, alt)
+    assert window.current == 20
+    QTest.keyClick(window, Qt.Key.Key_Left, alt)
+    assert window.current == 10
+    QTest.keyClick(window, Qt.Key.Key_Right, alt | Qt.KeyboardModifier.ShiftModifier)
+    assert window.current == 20  # the next no-ball label
+    QTest.keyClick(window, Qt.Key.Key_Backspace)  # in label mode: clears the frame
+    assert not window.labeler.labels.is_done(20, "ball")
+    window.toggle_labeling()
+
+
 def test_no_two_actions_share_a_key(window):
     """Qt runs neither of two enabled actions with the same key, so a clash silently
     breaks both. Only actions that are never enabled together may share one."""
@@ -1739,5 +1813,12 @@ def test_no_two_actions_share_a_key(window):
             if not key.isEmpty():
                 keys[key.toString()].add(action.text())
     shared = {k: v for k, v in keys.items() if len(v) > 1}
-    exclusive = {"Finish pitch area", "Accept the chosen ball"}  # drawing vs labeling
-    assert all(v == exclusive for v in shared.values()), shared
+    exclusive = [
+        {"Finish pitch area", "Accept the chosen ball"},  # drawing vs labeling
+        # Labels vs the second camera: never available together.
+        {"Next label", "Second camera 1 frame later"},
+        {"Previous label", "Second camera 1 frame earlier"},
+        {"Next no-ball label", "Second camera 0.1 s later"},
+        {"Previous no-ball label", "Second camera 0.1 s earlier"},
+    ]
+    assert all(v in exclusive for v in shared.values()), shared

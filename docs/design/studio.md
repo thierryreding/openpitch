@@ -85,9 +85,14 @@ and the seam view.
   `event_type`, and the ball labels (`labels:*`: frames done with a ball, done without
   one, rejected candidates, spare balls), from the labels file read without creating it
   when the video opens, or the labeler's while labeling, refreshed after each label
-  and after a review. Playback > Next/Previous label (L, Shift+L) and
-  Next/Previous no-ball label (Alt+L, Alt+Shift+L) step through `label_stops()`; `[`
-  and `]` were not used because they need AltGr on a German keyboard. Collapsed (the default) they share the one thin lane; expanded (the
+  and after a review. Playback > Next/Previous label (Alt+Right/Left, or L,
+  Shift+L) and Next/Previous no-ball label (Alt+Shift+Right/Left, or Alt+L,
+  Alt+Shift+L; turns label mode on) step through `label_stops()`; `[` and `]` were not
+  used because they need AltGr on a German keyboard. The Alt+arrows are the second
+  camera's nudges too: labeling closes the second camera and opening one ends
+  labeling, and the label jumps are disabled while a second camera is open (Qt runs
+  neither of two enabled actions with the same key; `test_no_two_actions_share_a_key`
+  lists the pairs allowed to share one). Collapsed (the default) they share the one thin lane; expanded (the
   triangle at the lane's left, or View > Marks in layers) each layer has a lane with its
   name, and the timeline grows while the preview gives up the space. A new kind of mark
   is a new layer. Hover and click work per lane as for whistles.

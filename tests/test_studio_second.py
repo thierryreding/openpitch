@@ -252,3 +252,20 @@ def test_sync_from_a_stitch_file(app, window, rig, tmp_path):
     assert window.pictures_row.indexOf(window.second_view) == 0
     window.seek(100)
     _settle(app, window, 100, 101)
+
+
+def test_labeling_and_the_second_camera_take_turns(app, window, rig):
+    """They share Alt+arrows (label jumps, camera nudges), so only one is on at a time."""
+    _, other, _ = rig
+    window.open_second(other)
+    _until(app, lambda: window.job is None and window.second.sync is not None)
+    assert not any(a.isEnabled() for a in window.label_jump_actions)
+    assert all(a.isEnabled() for a in window.second_actions[2:6])  # the nudges
+    window.toggle_labeling()  # closes the second camera
+    assert window.labeler is not None and not window.second.active
+    assert all(a.isEnabled() for a in window.label_jump_actions)
+    assert not any(a.isEnabled() for a in window.second_actions[2:6])
+    window.open_second(other)  # ends labeling
+    _until(app, lambda: window.job is None and window.second.sync is not None)
+    assert window.labeler is None and window.second.active
+    window.close_second()

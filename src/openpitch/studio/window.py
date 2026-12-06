@@ -1298,15 +1298,26 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         play.addSeparator()
         self._action(play, "Next whistle", "W", lambda: self.jump_whistle(1))
         self._action(play, "Previous whistle", "Shift+W", lambda: self.jump_whistle(-1))
-        self._action(play, "Next label", "L", lambda: self.jump_label(1))
-        self._action(play, "Previous label", "Shift+L", lambda: self.jump_label(-1))
-        self._action(play, "Next no-ball label", "Alt+L", lambda: self.jump_label(1, NO_BALL_LABEL))
-        self._action(
-            play,
-            "Previous no-ball label",
-            "Alt+Shift+L",
-            lambda: self.jump_label(-1, NO_BALL_LABEL),
-        )
+        # Alt+arrows are the second camera's nudges too: the two are never on together
+        # (labeling closes the second camera, opening one ends labeling).
+        self.label_jump_actions = [
+            self._action(play, "Next label", ["Alt+Right", "L"], lambda: self.jump_label(1)),
+            self._action(
+                play, "Previous label", ["Alt+Left", "Shift+L"], lambda: self.jump_label(-1)
+            ),
+            self._action(
+                play,
+                "Next no-ball label",
+                ["Alt+Shift+Right", "Alt+L"],
+                lambda: self.jump_label(1, NO_BALL_LABEL),
+            ),
+            self._action(
+                play,
+                "Previous no-ball label",
+                ["Alt+Shift+Left", "Alt+Shift+L"],
+                lambda: self.jump_label(-1, NO_BALL_LABEL),
+            ),
+        ]
 
         clips = bar.addMenu("&Clips")
         self._action(clips, "Mark &In", "I", self.mark_in)
@@ -1678,6 +1689,9 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         no_second = (not self.second.active, "Open a second camera first.")
         for action in self.second_actions:
             set_available(action, first_reason(no_video, no_second))
+        second_open = (self.second.active, "Close the second camera first (its Alt+arrows).")
+        for action in self.label_jump_actions:
+            set_available(action, first_reason(no_video, second_open))
         set_available(self.resync_action, first_reason(no_video, no_second, busy))
         self.seam_action.setChecked(self.seam_view)
         panorama = has_video and self.virtual is not None
@@ -1984,6 +1998,8 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         if video is None:
             return
         self._leave_virtual()
+        if self.second.active:  # one or the other: they share the Alt+arrow keys
+            self.close_second()
         from openpitch.core.schema.labels import LabelsError, open_for_video
 
         try:
@@ -2724,6 +2740,25 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         if self.annotations is None:
             return
         ids = self.clip_list.selected_ids() or ([self.selected] if self.selected else [])
+        # A suggested playing time is rejected by deleting it: no question.
+        periods = [
+            e
+            for e in (self.annotations.get(i) for i in ids)
+            if e is not None and e.event_type == PERIOD and not e.suggested
+        ]
+        if periods:
+            what = "this playing time" if len(periods) == 1 else f"{len(periods)} playing times"
+            others = len(ids) - len(periods)
+            if others:
+                what += f" and {others} clip{'s' if others > 1 else ''}"
+            answer = QMessageBox.question(
+                self,
+                "Delete playing time",
+                f"Delete {what}? Tracking, the ball review and exporting games use the"
+                " playing time.",
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
         for event_id in ids:
             self.annotations.delete(event_id)
         self.selected = None
@@ -3815,6 +3850,7 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
             return None
         if self.second.active:
             self.close_second()
+        self._stop_labeling()  # one or the other: they share the Alt+arrow keys
         self.second.open(path, use_proxy=self.use_proxy)
         self.second.sync = sync
         self.second.follow(self.video.index, self.current)  # shown once it is open
