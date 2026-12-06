@@ -32,3 +32,30 @@ adopting it. Never commit weights to the repo.
 
 Benchmark every candidate on real footage (4K Falcon, wide-angle Osmo, small-sided and 11v11 games)
 for small-player recall, tracking identity switches and speed.
+
+## Training the ball detector: what the data says
+Not decided or built (training needs a decision record: where training images live,
+since they show minors and stay on the computer that made them, and that fine-tuned
+weights are derived from AGPL weights, 0007, and are never committed). Measured on two
+recordings of the same camera model (4K, 50 fps), a full-size match filmed from about
+5 m and small-sided games on fields across a full-size pitch filmed from about 4 m:
+- **The ball is equally hard in both.** The tracker's chosen ball is a median 12 px
+  across, 42 to 43% of the time under 12 px, and the detector's confidence in it is a
+  median 0.21 to 0.26. The small-sided footage is the same problem as the full-pitch
+  footage, not an easier one, so what a model learns on it applies to both.
+- **The tracker's choice is a good label above a confidence.** On 233 hand-labeled
+  frames of the full-size match, the chosen ball was right in 99% of frames at
+  confidence 0.5 and up, 95% at 0.35 to 0.5, 78% at 0.2 to 0.35 and 55% below 0.2.
+  The length of its segment hardly tells right from wrong (segments are long either
+  way).
+- **Automatic labels are plentiful but easy.** In the small-sided footage, 39% of the
+  chosen balls reach 0.35, in about 70% of the seconds of play: some 5,000 seconds with
+  a reliable ball over a tournament day's two recordings. But only 22% of them are under
+  12 px (42% of all chosen balls): they teach what the model already finds.
+- So a first training set would be: automatic labels from confidence 0.35, at most one
+  or two frames a second; the hard cases (small, blurred, half hidden) from the chosen
+  balls below that, checked by a person with Studio's Review the chosen ball, whose
+  verdicts are labels (0013); negatives from rejected candidates and frames labeled
+  "no ball" (lens flares, the fence, spare balls); and scale augmentation, larger balls
+  shrunk to the far side's size. Held out: the hand-labeled full-size match, scored
+  with `openpitch eval`, never trained on.
