@@ -47,6 +47,36 @@ It refuses files that do not continue each other (another mode, or a gap in time
 settings (FOV, stabilization) are kept, but its per-frame data (motion sensor) is not;
 it stays in the parts. See [design/video.md](../design/video.md), "Multi-segment recordings".
 
+## Split a recording into games
+```sh
+uv run openpitch clip day.mp4 --period 1 -o "game 1.mp4"    # playing time 1
+uv run openpitch clip day.mp4 --period 2 --period 3 -d games/
+uv run openpitch clip day.mp4 12:30-13:15                  # any range
+uv run openpitch clip --carry "game 1 small.mp4"           # an export made earlier
+```
+`clip` copies a range without re-encoding (it starts and ends on keyframes, so it can be
+up to a keyframe interval longer on each side). With `--period N` the range is playing
+time N: on a tournament day where one recording holds several games, mark each game
+as playing time, analyze the whole recording once, and export the games.
+
+Each exported file gets the recording's data for its range, as its own files next to
+it: the annotations (pitch area, calibration, field, the teams named as in that playing
+time, the events and team marks inside it), the detections and tracks, the shirt
+colours, the labels and the camera motion, moved to the file's timeline. It has
+everything the recording had for that game: open it in Studio, or run `pitch
+positions`, `shape` or `teams show` on it, without detecting again. The analyses say
+which recording file and range they were cut from. `--no-carry` exports the video
+alone.
+
+Files the export has already are kept; `--force` replaces them (annotations and labels,
+which a person made, are kept under another name, never deleted). Changes made on the
+recording later reach an exported game only when it is exported again.
+
+`--carry FILE` gives the data to a file exported before, or to a recode of one (`clip`,
+then `recode --height 1080`): it follows the file's lineage to the nearest file whose
+data is at hand next to FILE (or next to VIDEO when given), scaling pixels to a recode's
+size. See [design/video.md](../design/video.md), "Clip export".
+
 ## How far the camera moved
 ```sh
 uv run openpitch motion game.mp4                 # measure (needs the cv extra), then summarize
@@ -165,6 +195,7 @@ uv run openpitch teams mark game.mp4 --analysis game.mp4.tracks.analysis.jsonl \
     --track 12 --frame 4200 --team 0
 uv run openpitch teams mark game.mp4 --frame 9000 --box 1999,1259,2020,1322 --role referee
 uv run openpitch teams name game.mp4 --team 0 --label Home --color "#1030a0"
+uv run openpitch teams name day.mp4 --team 0 --label "Blue 2" --period 3
 uv run openpitch teams show game.mp4.tracks.analysis.jsonl --csv teams.csv
 uv run openpitch teams check game.mp4.tracks.analysis.jsonl
 ```
@@ -190,6 +221,10 @@ player (or other) for that time. `check` lists those moments, with the time as o
 Studio's timeline, the frame, and which tracks were involved. A mark on the right person
 there settles it. `--referees 3` allows assistant referees; `--referees 0` and
 `--goalkeepers 0` turn the limits off (on `show` too).
+
+`name` sets a team's name and drawing colour. Team 0 and 1 are the two kits: on a
+tournament day, where the same kits are worn by different teams from game to game,
+`--period N` names a team in playing time N only (an empty `--label` removes it there).
 
 `openpitch pitch positions` fills its `team` column, and adds `role`, once there are
 colour samples.

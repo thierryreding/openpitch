@@ -101,11 +101,22 @@ def name_team(
     color: str | None = None,
     view_id: str = DEFAULT_VIEW,
     annotations=None,
+    period: int | None = None,
 ) -> list[TeamInfo]:
     """Set a team's label and display colour (``#rrggbb``) in the video's view; the
-    other team keeps its entry. Returns the view's teams."""
+    other team keeps its entry. Returns the view's teams.
+
+    With ``period`` (1, 2, ... in time order), the label is set for that playing time
+    only (a game of a tournament day, docs/decisions/0026), and an empty label removes
+    it there; colours are the view's. Returns the teams as named in that playing time.
+    """
     if team not in (0, 1):
         raise MarkError("team must be 0 or 1")
+    if period is not None:
+        if color is not None:
+            raise MarkError("a colour is the view's, not a playing time's")
+        annotations = annotations if annotations is not None else _annotations(video)
+        return _name_in_period(annotations, team, label, period, view_id)
     if color is not None and not (
         len(color) == 7
         and color[0] == "#"
@@ -125,3 +136,22 @@ def name_team(
     result = [teams[k] for k in sorted(teams)]
     annotations.update_view(view_id, teams=[t.model_dump() for t in result])
     return result
+
+
+def _name_in_period(
+    annotations, team: int, label: str | None, period: int, view_id: str
+) -> list[TeamInfo]:
+    from openpitch.core.schema.annotations import period_events, teams_in
+
+    events = period_events(annotations)
+    if not 1 <= period <= len(events):
+        raise MarkError(f"no playing time {period} ({len(events)} marked)")
+    event = events[period - 1]
+    if label is not None:
+        named = {t.id: t for t in event.teams}
+        if label:
+            named[team] = TeamInfo(id=team, label=label)
+        else:
+            named.pop(team, None)
+        annotations.put(event.model_copy(update={"teams": [named[k] for k in sorted(named)]}))
+    return teams_in(annotations, event.pts_start, event.pts_end, view_id)

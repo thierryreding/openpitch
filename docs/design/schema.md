@@ -36,6 +36,7 @@ next to the video whose fingerprint matches.
 | `source` | `{camera, view_type: tracking\|tactical, camera_motion: static\|ptz, lens: {profile, distortion}}` |
 | `view` | `{id, sport: soccer\|american_football, pitch_model: {name, variant}, crop: {x, y, w, h}\|null}` |
 | `teams` | list of `{id, label?, color?}` defining the team ids used in detections. Never filled: [0020](../decisions/0020-team-assignment-from-shirt-colours.md) puts team names with the view in the annotations file and derives teams per track on load. Kept for a detector that outputs teams itself. |
+| `derived_from` | optional, set when the file was cut from a recording's analysis, not computed ([0026](../decisions/0026-game-files-carry-their-view-and-analysis.md)): `{content_hash, path_hint?, file?, pts_start, pts_end, time_base}`, the recording, the analysis file it was cut from and the range in its pts. The colour samples and motion files' headers have it too. |
 
 `path_hint` is informational only; the `content_hash` is how Studio matches analysis to footage on another machine. It is the sampled fingerprint `opfp1:...` (see [0008](../decisions/0008-sampled-content-fingerprint.md)).
 
@@ -109,7 +110,11 @@ have `team` 0 or 1, referees and others none. A mark says who the person in `bbo
 (source pixels) at `frame` is; it is matched to the detection at the nearest analyzed
 frame, never by track id. A later mark with the same id supersedes it, `delete`
 removes it, `data compact` keeps the live ones. OpenPitch versions from before marks
-refuse a file that has them (an unknown record type).
+refuse a file that has them (an unknown record type). Playing time (an `event` with
+`event_type: "period"`) may carry `teams: [{id, label}]`, the names of its teams where
+they differ from the view's (a tournament day's games, [0026](../decisions/0026-game-files-carry-their-view-and-analysis.md)):
+within it they replace the view's names; colours stay the view's. Other events never
+have it.
 
 Pitch calibration ([0019](../decisions/0019-pitch-calibration-from-clicked-landmarks.md),
 proposed; [calibration.md](calibration.md)): `calibration: {points, lens, pose?, fit?,

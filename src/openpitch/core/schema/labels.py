@@ -174,6 +174,11 @@ class Labels:
     def labels(self) -> list[Label]:
         return list(self._labels.values())
 
+    @property
+    def done_records(self) -> list[Done]:
+        """The ``done`` records in effect, one per frame."""
+        return list(self._done.values())
+
     def get(self, label_id: str) -> Label | None:
         return self._labels.get(label_id)
 

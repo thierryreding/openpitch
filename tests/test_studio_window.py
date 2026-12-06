@@ -129,8 +129,13 @@ def test_export_runs_in_a_worker_process(app, window, tmp_path):
     job = window.export(window.annotations.events, out)
     _until(app, lambda: window.job is None, timeout=120)
     assert job.outcome.kind == "done", job.outcome
-    (clip,) = out.iterdir()
+    (clip,) = out.glob("*.mp4")
     assert clip.name == "game_000001-000001.mp4"
+    # The video's data for the range comes along (docs/decisions/0026): here the clip
+    # itself, the one event.
+    carried = clip.with_name(clip.name + ".annotations.jsonl")
+    assert carried.exists()
+    assert sum('"type":"event"' in line for line in carried.read_text().splitlines()) == 1
     with av.open(str(clip)) as container:
         assert sum(1 for _ in container.decode(video=0)) == 30  # [30, 60)
 

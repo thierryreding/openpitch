@@ -32,7 +32,7 @@ import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_serializer
 
 from openpitch import __version__
-from openpitch.core.schema.analysis import AnalysisVideo
+from openpitch.core.schema.analysis import AnalysisVideo, DerivedFrom
 
 SCHEMA_VERSION = 0
 SUFFIX = ".motion.jsonl"
@@ -62,6 +62,8 @@ class Header(BaseModel):
     #: How the motion was measured (estimator, sizes, stride): two runs with the same
     #: params are the same run, and the second continues the first.
     params: dict[str, Any] = {}
+    #: Set when the file was cut from a recording's (docs/decisions/0026).
+    derived_from: DerivedFrom | None = None
 
     def same_run(self, other: Header) -> bool:
         keep = {"created_at", "openpitch_version"}

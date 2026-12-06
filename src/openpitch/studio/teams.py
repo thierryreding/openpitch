@@ -15,7 +15,17 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 from PySide6.QtGui import QCursor
-from PySide6.QtWidgets import QMenu, QMessageBox
+from PySide6.QtWidgets import (
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
+    QHBoxLayout,
+    QLineEdit,
+    QMenu,
+    QMessageBox,
+    QRadioButton,
+    QVBoxLayout,
+)
 
 from openpitch.core.jobs import Job
 from openpitch.core.schema.analysis import DEFAULT_VIEW, Analysis, Detection
@@ -101,6 +111,13 @@ class TeamTools:
             " referee, or someone else. One player of each team is enough to start."
         )
 
+        self.name_teams_action = self._action(analysis, "Na&me teams…", None, self.name_teams)
+        self.name_teams_action.setToolTip(
+            "Name the two teams (the two kits) and set their colours, for the whole video"
+            " or for the game under the cursor: on a tournament day, the same kits are"
+            " different teams from game to game"
+        )
+
         self.next_conflict_action = self._action(
             analysis, "&Next team conflict", "Shift+T", self.next_team_conflict
         )
@@ -130,6 +147,12 @@ class TeamTools:
                 "Sample shirt colours first." if self._tracked_path() else untracked[1],
             )
         set_available(self.mark_teams_action, first_reason(no_video, untracked, no_model))
+        set_available(
+            self.name_teams_action,
+            first_reason(
+                no_video, (self.annotations is None, "This video's annotations cannot be saved.")
+            ),
+        )
         self.mark_teams_action.setChecked(self.marking_teams)
         set_available(
             self.next_conflict_action,
@@ -207,10 +230,67 @@ class TeamTools:
     # -- colours ------------------------------------------------------------------------------
 
     def _team_infos(self) -> dict:
+        """The teams as named at the cursor: the playing time's names where it has its
+        own (docs/decisions/0026), else the view's."""
+        from openpitch.core.schema.annotations import teams_at
+
         if self.annotations is None:
             return {}
-        view = self.annotations.view(self._team_view_id())
-        return {t.id: t for t in (view.teams if view is not None else [])}
+        pts = self._pts(self.current) if self.video is not None else 0
+        return {t.id: t for t in teams_at(self.annotations, pts, self._team_view_id())}
+
+    # -- names --------------------------------------------------------------------------------
+
+    def _period_at_cursor(self) -> int | None:
+        """The number (1, 2, ...) of the playing time under the cursor, if any."""
+        from openpitch.core.schema.annotations import period_events
+
+        if self.annotations is None or self.video is None:
+            return None
+        pts = self._pts(self.current)
+        for n, event in enumerate(period_events(self.annotations), 1):
+            if event.pts_start <= pts < event.pts_end:
+                return n
+        return None
+
+    def name_teams(self) -> None:
+        from openpitch.core.teams.marks import MarkError, name_team
+
+        if self.video is None or self.annotations is None:
+            return
+        view_id = self._team_view_id()
+        view = self.annotations.view(view_id)
+        base = {t.id: t for t in (view.teams if view is not None else [])}
+        period = self._period_at_cursor()
+        dialog = TeamNamesDialog(self, base, self._team_infos(), period)
+        if not dialog.exec():
+            return
+        try:
+            for team in (0, 1):
+                label, color = dialog.values(team)
+                if dialog.for_period:
+                    name_team(
+                        self.video.path,
+                        team,
+                        label=label,
+                        annotations=self.annotations,
+                        view_id=view_id,
+                        period=period,
+                    )
+                else:
+                    name_team(
+                        self.video.path,
+                        team,
+                        label=label,
+                        color=color or None,
+                        annotations=self.annotations,
+                        view_id=view_id,
+                    )
+        except MarkError as e:
+            QMessageBox.warning(self, "Name teams", str(e))
+            return
+        self._assign_teams()
+        self._update_overlay()
 
     def _class_name(self, key: str) -> str:
         team, role = CLASSES[key]
@@ -399,3 +479,80 @@ class TeamTools:
 
 def _same_box(a, b) -> bool:
     return max(abs(x - y) for x, y in zip(a, b, strict=True)) < 1.0
+
+
+class TeamNamesDialog(QDialog):
+    """The two teams' names and colours, for the whole video or for one playing time."""
+
+    def __init__(self, parent, base: dict, current: dict, period: int | None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Name teams")
+        self._base, self._current = base, current
+        layout = QVBoxLayout(self)
+        self.whole = QRadioButton("The whole video")
+        self.game = QRadioButton(
+            f"Playing time {period} only (the game under the cursor)"
+            if period is not None
+            else "A playing time only (put the cursor in one)"
+        )
+        self.game.setEnabled(period is not None)
+        self.game.setToolTip(
+            "Names for this game only, where the kits are worn by other teams than in"
+            " the rest of the video. Colours stay the whole video's. A game exported"
+            " from the video takes these names along."
+        )
+        has_own = period is not None and any(
+            current.get(k) is not None and current[k].label != (base.get(k) or _none(k)).label
+            for k in (0, 1)
+        )
+        (self.game if has_own else self.whole).setChecked(True)
+        layout.addWidget(self.whole)
+        layout.addWidget(self.game)
+        form = QFormLayout()
+        self.names: dict[int, QLineEdit] = {}
+        self.colors: dict[int, QLineEdit] = {}
+        for team in (0, 1):
+            row = QHBoxLayout()
+            name = QLineEdit()
+            name.setPlaceholderText("Team " + "AB"[team])
+            color = QLineEdit()
+            color.setPlaceholderText("#rrggbb")
+            color.setMaximumWidth(90)
+            color.setToolTip("Display colour (empty: the colour found for its shirts)")
+            row.addWidget(name)
+            row.addWidget(color)
+            form.addRow(f"Team {'AB'[team]}:", row)
+            self.names[team], self.colors[team] = name, color
+        layout.addLayout(form)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self.whole.toggled.connect(self._fill)
+        self._fill()
+
+    @Slot()
+    def _fill(self) -> None:
+        source = self._current if self.for_period else self._base
+        for team in (0, 1):
+            info = source.get(team) or _none(team)
+            self.names[team].setText(info.label or "")
+            base = self._base.get(team) or _none(team)
+            self.colors[team].setText(base.color or "")
+            self.colors[team].setEnabled(not self.for_period)
+
+    @property
+    def for_period(self) -> bool:
+        return self.game.isChecked()
+
+    def values(self, team: int) -> tuple[str, str]:
+        """(name, colour) as typed; an empty name removes a playing time's own name."""
+        return self.names[team].text().strip(), self.colors[team].text().strip()
+
+
+def _none(team: int):
+    from openpitch.core.schema.annotations import TeamInfo
+
+    return TeamInfo(id=team)

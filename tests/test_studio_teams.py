@@ -106,3 +106,37 @@ def test_next_team_conflict_seeks_to_it(app, window):
     assert window.current == 20
     window.teams.conflicts = []
     assert not window.next_team_conflict()
+
+
+def test_name_teams_for_the_whole_video_or_one_playing_time(app, window, monkeypatch):
+    from openpitch.core.schema.annotations import PERIOD, Event
+    from openpitch.studio import teams as studio_teams
+
+    index = window.video.index
+    n = len(index)
+    window.annotations.put(
+        Event(event_type=PERIOD, pts_start=index.pts_of(n // 2), pts_end=index.pts_of(n - 1))
+    )
+    typed = {}
+
+    def run(dialog):
+        if typed.get("period"):
+            dialog.game.setChecked(True)
+        assert dialog.colors[0].isEnabled() == (not dialog.for_period)
+        dialog.names[0].setText(typed["name"])
+        return True
+
+    monkeypatch.setattr(studio_teams.TeamNamesDialog, "exec", run)
+    assert window.name_teams_action.isEnabled()
+
+    typed.update(name="Blue")
+    window.name_teams()
+    assert window._class_name("0") == "Blue"
+
+    window.seek(n // 2 + 1)
+    assert window._period_at_cursor() == 1
+    typed.update(name="Blue 2", period=True)
+    window.name_teams()
+    assert window._class_name("0") == "Blue 2"
+    window.seek(1)  # outside the playing time: the whole video's name
+    assert window._class_name("0") == "Blue"

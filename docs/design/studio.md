@@ -293,6 +293,15 @@ person; smoothed, 2.1 m/s.
   team labels, "Team A"/"Team B" otherwise) and, on a marked box, removing the mark. The
   mark is saved with the analyzed frame's box (`openpitch.core.teams.marks.add_mark`),
   replacing a mark on the same box. Esc or T ends.
+- Team names follow the cursor: `_team_infos` takes `teams_at` the current frame, the
+  playing time's own names where it has them
+  ([0026](../decisions/0026-game-files-carry-their-view-and-analysis.md)), else the
+  view's. Analysis > Name teams… (`TeamNamesDialog`) edits the names and colours for
+  the whole video, or the names for the playing time under the cursor
+  (`name_team(..., period=N)`); colours are the view's only.
+- File > Export clips carries the video's data onto each copied clip
+  (`export_clips(carry=True)`, [video.md](video.md), "Exports carry the recording's
+  data").
 
 ## Labeling the ball
 Analysis > Label the ball writes ground truth to the labels file

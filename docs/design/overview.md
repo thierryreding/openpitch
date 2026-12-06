@@ -98,15 +98,16 @@ Phase 1 was accepted on 2026-11-08. Phases 2-6 are still proposed.
    field marked with cones is placed on the calibrated full-size pitch and measured on
    the way ([0024](../decisions/0024-a-field-on-the-calibrated-pitch.md): `openpitch
    pitch field`, the field mode of Calibrate pitch).
-   Next: one file per game for tournament days, where a recording holds several short
-   games (twin games: four per camera, the same two kits throughout, the sides swapped
-   between games), decided in
-   [0026](../decisions/0026-game-files-carry-their-view-and-analysis.md) (accepted, not
-   built). Each playing time is exported without re-encoding (`openpitch clip`), taking
+   One file per game for tournament days, where a recording holds several short games
+   (twin games: four per camera, the same two kits throughout, the sides swapped
+   between games), is built under
+   [0026](../decisions/0026-game-files-carry-their-view-and-analysis.md) (accepted):
+   each playing time is exported without re-encoding (`openpitch clip --period`), taking
    along the view (pitch area, calibration, field, teams named per playing time), the
    events, and the detections and tracks cut from the recording's analysis rather than
    detected again. One file per game is what is shared with coaches and players, and
-   what per-player tracking would work on.
+   what per-player tracking would work on. Next: cropping recodes to the pitch in 16:9
+   ([0028](../decisions/0028-recodes-cropped-to-the-pitch.md), proposed).
    Later: pitch sizes measured by the calibration where no map shows the pitch,
    [0025](../decisions/0025-pitch-sizes-measured-in-the-calibration.md) (accepted, not
    built).

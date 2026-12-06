@@ -101,6 +101,25 @@ class Team(BaseModel):
     color: str | None = None
 
 
+class DerivedFrom(BaseModel):
+    """Where a file that was cut from another one's, not computed, came from
+    (docs/decisions/0026): the file of the recording it was exported from, and the
+    range copied, in that file's pts."""
+
+    model_config = ConfigDict(frozen=True)
+
+    #: The recording's content fingerprint.
+    content_hash: str
+    #: The recording's file name when it was cut (a hint, not an identity).
+    path_hint: str | None = None
+    #: The file of the recording it was cut from (its name).
+    file: str | None = None
+    #: The range copied, ``[pts_start, pts_end)`` in ``time_base``.
+    pts_start: int
+    pts_end: int
+    time_base: str
+
+
 class Header(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -118,6 +137,8 @@ class Header(BaseModel):
     #: Run parameters (stride, working resolution, tiling, thresholds...): two runs with
     #: different parameters are different analyses, and a run only resumes its own.
     params: dict[str, Any] = {}
+    #: Set when the file was cut from a recording's analysis (docs/decisions/0026).
+    derived_from: DerivedFrom | None = None
 
     @property
     def stride(self) -> int:

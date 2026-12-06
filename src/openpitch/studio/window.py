@@ -2674,7 +2674,8 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
 
     def export(self, events: list[Event], directory: Path) -> Job:
         """Export clips in a worker process; returns the running job. Clips of a panorama
-        with a camera path are rendered through it (1080p), the others copied."""
+        with a camera path are rendered through it (1080p), the others copied, with the
+        video's data for their range (docs/decisions/0026)."""
         assert self.video is not None and self.index is not None
         ranges = [(e.pts_start, e.pts_end) for e in events]
         outputs = unique_outputs(self.video.path, self.index, ranges, directory)  # type: ignore[arg-type]
@@ -2684,7 +2685,7 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
             for dst, (pts_in, pts_out), e in zip(outputs, ranges, events, strict=True)
         ]
         return self._run_job(
-            Job(export_clips, self.video.path, requests),
+            Job(export_clips, self.video.path, requests, carry=True),
             f"Exporting {len(requests)} clip(s)…",
             "Export",
             self._exported,
@@ -2718,6 +2719,9 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         folder = Path(results[0].output).parent if results else ""
         rendered = [r for r in results if hasattr(r, "maps")]
         text = f"Exported {len(results)} clip(s) to {folder}"
+        carried = [r for r in results if getattr(r, "carried", None)]
+        if carried:
+            text += ", with the video's data for their ranges"
         if rendered:
             text += f", {len(rendered)} rendered through their camera path"
             if any(r.fits is False for r in rendered):

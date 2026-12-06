@@ -258,6 +258,17 @@ about two to three times as long. Clips without a path are copied as before.
 Progress and a Cancel button are in the status bar, and Studio stays usable while it
 runs. Cancelling keeps the clips that are already finished.
 
+**Games of a tournament day.** A copied clip takes the video's data for its time along,
+as files next to it: the pitch area, the calibration and the field, the teams, the
+clips, playing time and team marks inside it, and the detections, tracks and shirt
+colours. Opened in Studio, an exported game has its positions, teams and team shape
+straight away, without detecting again. So for a recording of several games: mark each
+game as playing time, analyze and mark the teams once on the whole recording, then
+select the playing times and export them, one file per game. Changes made on the
+recording afterwards do not reach files already exported. A recode of an exported game
+gets the data with `uv run openpitch clip --carry FILE` ([commands.md](commands.md),
+"Split a recording into games").
+
 ## Player detection
 This needs the `gpu` extra and an NVIDIA GPU (other machines open existing analyses
 only).
@@ -447,6 +458,12 @@ the light changes. Only one referee and one goalkeeper per team can be on at onc
 Where more people look like one of them, Studio keeps the best fit and counts the
 others as players. Analysis > Next team conflict (**Shift+T**) jumps to the next such
 moment; mark who is who there with T.
+
+Analysis > Name teams… names the two teams (the two kits) and sets the colour they are
+drawn in. On a tournament day the same kits are worn by different teams from game to
+game: put the cursor in a game's playing time and choose "Playing time only" to name
+the teams of that game; outside it the names of the whole video apply. An exported game
+(below, "Export clips") takes its names along.
 
 Marks are saved with the clips, and work for every coach who has the analysis and the
 colours. On the command line: `uv run openpitch teams` ([commands.md](commands.md),

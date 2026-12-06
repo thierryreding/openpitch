@@ -140,6 +140,18 @@ class CameraPath(BaseModel):
         return self
 
 
+class TeamInfo(BaseModel):
+    """A team of a view: its id (0 or 1, what marks and assignments use), and how it
+    is called and shown."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: int
+    label: str | None = None
+    #: Display colour, ``#rrggbb`` (None: the colour found for its shirts).
+    color: str | None = None
+
+
 class Event(BaseModel):
     """A point event (``pts``) or a span (``pts_start``/``pts_end``, a virtual clip)."""
 
@@ -165,6 +177,9 @@ class Event(BaseModel):
     confidence: float | None = None
     #: Clips of a panorama: where the virtual camera looks (docs/decisions/0016).
     camera_path: CameraPath | None = None
+    #: Playing time only: the names of its teams, by team id, where they differ from the
+    #: view's (a tournament day's games, docs/decisions/0026). Colours stay the view's.
+    teams: list[TeamInfo] = Field(default=[], exclude_if=lambda v: not v)
     author: str | None = None
     created_at: str = Field(default_factory=_now)
 
@@ -188,6 +203,12 @@ class Event(BaseModel):
     def is_span(self) -> bool:
         return self.pts is None
 
+    @model_validator(mode="after")
+    def _teams(self) -> Event:
+        if self.teams and (self.event_type != "period" or not self.is_span):
+            raise ValueError("only playing time (a period span) has team names")
+        return self
+
 
 class AreaSource(BaseModel):
     """Where a pitch area taken over from another recording came from, and how well the
@@ -204,18 +225,6 @@ class AreaSource(BaseModel):
 
 #: Roles of a person on the pitch (docs/decisions/0020).
 Role = Literal["player", "goalkeeper", "referee", "other"]
-
-
-class TeamInfo(BaseModel):
-    """A team of a view: its id (0 or 1, what marks and assignments use), and how it
-    is called and shown."""
-
-    model_config = ConfigDict(frozen=True)
-
-    id: int
-    label: str | None = None
-    #: Display colour, ``#rrggbb`` (None: the colour found for its shirts).
-    color: str | None = None
 
 
 class TeamMark(BaseModel):
@@ -394,6 +403,39 @@ def periods(annotations: Annotations) -> list[Span]:
         for e in annotations.events
         if e.event_type == PERIOD and e.is_span
     )
+
+
+def period_events(annotations: Annotations) -> list[Event]:
+    """The playing time of a video as its events, in time order."""
+    return sorted(
+        (e for e in annotations.events if e.event_type == PERIOD and e.is_span),
+        key=lambda e: e.pts_start,  # type: ignore[arg-type,return-value]
+    )
+
+
+def teams_in(
+    annotations: Annotations, start: int, end: int, view_id: str = DEFAULT_VIEW
+) -> list[TeamInfo]:
+    """The view's teams as named in ``[start, end)`` (pts): with the names of the
+    playing time there, when exactly one playing time overlaps the range and it names
+    its teams (docs/decisions/0026); else the view's names. Colours are the view's."""
+    view = annotations.view(view_id)
+    teams = {t.id: t for t in (view.teams if view is not None else [])}
+    overlapping = [
+        e
+        for e in period_events(annotations)
+        if e.pts_start < end and start < e.pts_end  # type: ignore[operator]
+    ]
+    if len(overlapping) == 1:
+        for named in overlapping[0].teams:
+            base = teams.get(named.id, TeamInfo(id=named.id))
+            teams[named.id] = base.model_copy(update={"label": named.label})
+    return [teams[k] for k in sorted(teams)]
+
+
+def teams_at(annotations: Annotations, pts: int, view_id: str = DEFAULT_VIEW) -> list[TeamInfo]:
+    """The view's teams as named at ``pts`` (see ``teams_in``)."""
+    return teams_in(annotations, pts, pts + 1, view_id)
 
 
 def clips(annotations: Annotations) -> list[Event]:

@@ -326,12 +326,25 @@ def unmark_cmd(video: Path, mark_id: str) -> None:
 @click.option("--team", type=click.Choice(["0", "1"]), required=True)
 @click.option("--label", help="The team's name, e.g. Home.")
 @click.option("--color", help="Display colour, #rrggbb.")
-def name_cmd(video: Path, team: str, label: str | None, color: str | None) -> None:
-    """Name a team of VIDEO and set its display colour."""
+@click.option(
+    "--period",
+    type=click.IntRange(min=1),
+    help="Name the team in playing time N only (1, 2, ... in time order): a game of a"
+    " recording of several, whose teams change. An empty --label removes the name there.",
+)
+def name_cmd(
+    video: Path, team: str, label: str | None, color: str | None, period: int | None
+) -> None:
+    """Name a team of VIDEO and set its display colour.
+
+    Team 0 and 1 are the two kits. On a tournament day the same kits are worn by
+    different teams from game to game: name them per playing time with --period, and
+    each game exported (openpitch clip --period) carries its names.
+    """
     from openpitch.core.teams.marks import MarkError, name_team
 
     try:
-        teams = name_team(video, int(team), label=label, color=color)
+        teams = name_team(video, int(team), label=label, color=color, period=period)
     except MarkError as e:
         raise click.ClickException(str(e)) from e
     for t in teams:

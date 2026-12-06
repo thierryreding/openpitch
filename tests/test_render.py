@@ -184,7 +184,7 @@ def test_clip_cli_renders_marked_clips(pano_video, tmp_path):
     assert res.exit_code == 0, res.output
     assert _decode(rendered)[0].shape[1] == LAYOUT.width
     res = runner.invoke(main, ["clip", str(video), "0-1", "--clip", "Pan"])
-    assert res.exit_code != 0 and "not both" in res.output
+    assert res.exit_code != 0 and "one of them" in res.output
     res = runner.invoke(main, ["clip", str(video), "--clip", "Nope"])
     assert res.exit_code != 0 and "no clip" in res.output
 

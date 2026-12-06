@@ -30,7 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError,
 
 from openpitch import __version__
 from openpitch.core.schema.analysis import SUFFIX as ANALYSIS_SUFFIX
-from openpitch.core.schema.analysis import AnalysisVideo
+from openpitch.core.schema.analysis import AnalysisVideo, DerivedFrom
 
 SCHEMA_VERSION = 0
 SUFFIX = ".colors.jsonl"
@@ -63,6 +63,8 @@ class Header(BaseModel):
     detections: DetectionRun
     #: How samples were taken (``SampleSpec``) and which frames were planned.
     params: dict[str, Any] = {}
+    #: Set when the file was cut from a recording's (docs/decisions/0026).
+    derived_from: DerivedFrom | None = None
 
     def same_run(self, other: Header) -> bool:
         skip = {"created_at", "openpitch_version"}

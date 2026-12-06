@@ -77,6 +77,9 @@ class ClipResult(BaseModel):
     #: carry the codec).
     audio: str
     seconds: float
+    #: The recording's data carried onto the clip (docs/decisions/0026): one line per
+    #: file written, and what was not carried.
+    carried: list[str] = []
 
 
 @dataclass(frozen=True)
@@ -407,6 +410,7 @@ def export_clips(
     *,
     audio: bool = True,
     render_settings=None,
+    carry: bool = False,
     progress: ProgressCallback | None = None,
     cancel=None,
 ) -> list:
@@ -416,6 +420,9 @@ def export_clips(
 
     Progress is weighted by the snapped length of each clip. A cancel stops the clip
     being written (no partial file is left) and keeps the ones already finished.
+
+    With ``carry``, each copied clip gets the recording's data for its range
+    (``openpitch.core.video.carry``, docs/decisions/0026), listed in its ``carried``.
     """
     from openpitch.core.jobs import checked_progress
 
@@ -448,17 +455,33 @@ def export_clips(
                 )
             )
         else:
-            results.append(
-                export_clip(
-                    src,
-                    clip.dst,
-                    clip.pts_in,
-                    clip.pts_out,
-                    index=index,
-                    audio=audio,
-                    progress=step,
-                )
+            share = 0.9 if carry else 1.0
+            result = export_clip(
+                src,
+                clip.dst,
+                clip.pts_in,
+                clip.pts_out,
+                index=index,
+                audio=audio,
+                progress=lambda f, step=step, share=share: step(f * share),
             )
+            if carry:
+                result.carried = _carry(
+                    clip.dst, Path(src), index, lambda f, step=step: step(0.9 + 0.1 * f)
+                )
+            results.append(result)
         done += size
     report(1.0)
     return results
+
+
+def _carry(dst: Path, src: Path, index: FrameIndex, progress) -> list[str]:
+    """Carry the recording's data onto a clip; what was written, as lines."""
+    from openpitch.core.video.carry import CarryError, carry
+
+    try:
+        result = carry(dst, src, source_hash=index.content_hash, progress=progress)
+    except CarryError as e:
+        return [f"nothing carried: {e}"]
+    lines = [f"{f.kind}: {Path(f.path).name} ({f.summary})" for f in result.files]
+    return lines + result.notes

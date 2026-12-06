@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from fractions import Fraction
 from pathlib import Path
 
 import click
@@ -44,7 +45,9 @@ def _summary(r: ClipResult, marked: tuple[float, float]) -> str:
 
 
 @click.command("clip")
-@click.argument("video", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.argument(
+    "video", required=False, type=click.Path(exists=True, dir_okay=False, path_type=Path)
+)
 @click.argument("ranges", nargs=-1)
 @click.option(
     "--clip",
@@ -79,13 +82,44 @@ def _summary(r: ClipResult, marked: tuple[float, float]) -> str:
     type=click.Path(file_okay=False, path_type=Path),
     help="Directory for outputs (default: next to VIDEO).",
 )
+@click.option(
+    "--period",
+    "period_numbers",
+    multiple=True,
+    type=click.IntRange(min=1),
+    help="Export playing time N (1, 2, ... in time order) instead of a range: a game of a"
+    " tournament day's recording. Repeat for several.",
+)
+@click.option(
+    "--no-carry",
+    is_flag=True,
+    help="Export the video alone. By default the recording's view, events, analyses,"
+    " colour samples, labels and camera motion inside the range are copied onto it.",
+)
+@click.option(
+    "--carry",
+    "carry_onto",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Copy the data of the recording FILE was exported from onto FILE, which was"
+    " exported earlier (also a recode of an export). The recording's files are looked for"
+    " next to FILE, or next to VIDEO when given.",
+)
 @click.option("--no-audio", is_flag=True, help="Leave out the audio track.")
 @click.option("-n", "--dry-run", is_flag=True, help="Only show the snapped ranges.")
-@click.option("-f", "--force", is_flag=True, help="Overwrite existing outputs.")
+@click.option(
+    "-f",
+    "--force",
+    is_flag=True,
+    help="Overwrite existing outputs, and the data carried onto them (a person's files,"
+    " annotations and labels, are kept under another name).",
+)
 def clip_cmd(
-    video: Path,
+    video: Path | None,
     ranges: tuple[str, ...],
     clip_names: tuple[str, ...],
+    period_numbers: tuple[int, ...],
+    no_carry: bool,
+    carry_onto: Path | None,
     no_render: bool,
     size: str,
     output: Path | None,
@@ -105,15 +139,37 @@ def clip_cmd(
 
     With --clip, clips marked in Studio are exported. Those of a panorama with a camera
     path are rendered through it as a normal video (H.264, --size), over the same
-    keyframe-snapped range.
+    keyframe-snapped range. With --period, playing time is: one file per game.
+
+    Each exported file gets the recording's data for its range, as its own files: the
+    pitch area, calibration and field, the teams (named as in that playing time), the
+    events and team marks, and the detections, tracks, colour samples, labels and
+    camera motion, moved to its timeline. Nothing needs detecting again.
     """
-    if bool(ranges) == bool(clip_names):
-        raise click.UsageError("give RANGES or --clip, not both")
-    if len(ranges) + len(clip_names) > 1 and output is not None:
+    if carry_onto is not None:
+        if ranges or clip_names or period_numbers:
+            raise click.UsageError("--carry takes no ranges, --clip or --period")
+        _carry(carry_onto, video, force=force)
+        return
+    if video is None:
+        raise click.UsageError("missing argument VIDEO")
+    given = sum(bool(x) for x in (ranges, clip_names, period_numbers))
+    if given != 1:
+        raise click.UsageError("give RANGES, --clip or --period (one of them)")
+    if len(ranges) + len(clip_names) + len(period_numbers) > 1 and output is not None:
         raise click.UsageError("-o/--output works with a single range; use --output-dir")
     if clip_names:
         _export_marked(
-            video, clip_names, output, output_dir, no_audio, dry_run, force, no_render, size
+            video,
+            clip_names,
+            output,
+            output_dir,
+            no_audio,
+            dry_run,
+            force,
+            no_render,
+            size,
+            carry=not no_carry,
         )
         return
     if output is not None and len(ranges) > 1:
@@ -121,16 +177,19 @@ def clip_cmd(
     if output is not None and output_dir is not None:
         raise click.UsageError("use either -o/--output or --output-dir")
     try:
-        marked = [parse_range(r) for r in ranges]
-    except ValueError as e:
-        raise click.BadParameter(str(e), param_hint="RANGES") from e
-
-    try:
         index = load_frame_index(video)
     except (ValueError, OSError) as e:
         raise click.ClickException(str(e)) from e
     except Exception as e:  # PyAV/ffmpeg errors on unreadable files
         raise click.ClickException(f"{video}: {e}") from e
+
+    if period_numbers:
+        marked = _period_ranges(video, index, period_numbers)
+    else:
+        try:
+            marked = [parse_range(r) for r in ranges]
+        except ValueError as e:
+            raise click.BadParameter(str(e), param_hint="RANGES") from e
 
     length = index.seconds(index.end_pts - index.pts_of(0))
     jobs = []
@@ -191,6 +250,54 @@ def clip_cmd(
             except (ValueError, OSError) as e:
                 raise click.ClickException(f"{dst.name}: {e}") from e
         click.echo(_summary(result, marked_s))
+        if not no_carry:
+            _carry(dst, video, force=force, source_hash=index.content_hash)
+
+
+def _period_ranges(video: Path, index, numbers: tuple[int, ...]) -> list[tuple]:
+    """Playing times ``numbers`` (1-based, time order) as ranges in seconds."""
+    from openpitch.core.fingerprint import fingerprint
+    from openpitch.core.schema.annotations import periods_of
+
+    spans = periods_of(index.content_hash or fingerprint(video), video)
+    if not spans:
+        raise click.ClickException(f"{video.name} has no playing time marked")
+    first = index.pts_of(0)
+    out = []
+    for n in numbers:
+        if n > len(spans):
+            raise click.ClickException(f"no playing time {n} ({len(spans)} marked)")
+        start, end = spans[n - 1]
+        out.append(
+            (
+                Fraction(index.seconds(start - first)).limit_denominator(1_000_000),
+                Fraction(index.seconds(end - first)).limit_denominator(1_000_000),
+            )
+        )
+    return out
+
+
+def _carry(
+    target: Path, video: Path | None, *, force: bool, source_hash: str | None = None
+) -> None:
+    """Copy the recording's data onto ``target`` and say what was written."""
+    from openpitch.core.video.carry import CarryError, carry
+
+    bar, progress = _progress_bar(f"{target.name}: carrying data")
+    try:
+        with bar:
+            result = carry(target, video, source_hash=source_hash, force=force, progress=progress)
+    except CarryError as e:
+        raise click.ClickException(str(e)) from e
+    except KeyboardInterrupt:
+        click.echo()
+        raise click.ClickException("cancelled; the data written so far is kept") from None
+    for f in result.files:
+        click.echo(f"  {f.kind}: {Path(f.path).name} ({f.summary})")
+    for note in result.notes:
+        click.echo(f"  {note}")
+    if result.empty and not result.notes:
+        click.echo("  no data of the recording found to carry")
 
 
 def _progress_bar(label: str):
@@ -216,6 +323,7 @@ def _export_marked(
     force: bool,
     no_render: bool,
     size: str,
+    carry: bool = True,
 ) -> None:
     """``--clip``: export clips from the video's annotations, rendering those with a
     camera path."""
@@ -293,6 +401,8 @@ def _export_marked(
                 raise click.ClickException(f"{dst.name}: {e}") from e
         if path is None:
             click.echo(_summary(result, (start, end)))
+            if carry:
+                _carry(dst, video, force=force, source_hash=index.content_hash)
         else:
             click.echo(
                 f"{dst.name}: {_fmt_s(a)}-{_fmt_s(b)} rendered, {result.frames} frames"

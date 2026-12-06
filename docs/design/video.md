@@ -250,6 +250,43 @@ in-process with PyAV, so no ffmpeg binary is needed.
 - Possible later: configurable re-encode for frame-accurate cuts, smart cut, or a
   re-encoded 1080p export for iPads (today: `clip`, then `recode`).
 
+### Exports carry the recording's data
+[0026](../decisions/0026-game-files-carry-their-view-and-analysis.md):
+`openpitch.core.video.carry` copies a recording's data onto a file exported from it,
+as that file's own files. `openpitch clip` does it after each copied clip (`--no-carry`
+leaves it out, `--carry FILE` does it afterwards), and so does Studio's export
+(`export_clips(carry=True)`). Rendered clips of a panorama are not carried.
+- **Mapping.** The file's lineage ([Provenance](#provenance)) is followed back, through
+  `clip` and `recode` steps only, to the recording (or the nearest file whose data is
+  at hand). Time: seconds on the recording are seconds on the file plus the sum of the
+  steps' `pts_offset` in their source's time base; a recording time lands on the file's
+  frame within half a frame (`FrameIndex.find_frame`), else it is outside. Pixels: the
+  product of the steps' scales (`source.width / made width`). A `stitch`, `join` or
+  `view` step on the way refuses (`CarryError`).
+- **What.** The annotations: every view with the pitch area, the calibration and the
+  field clicks scaled (the lens's focal length and principal point scale, the camera's
+  pose stays, so it is the same camera, not a new fit), the teams as named in the
+  single playing time the file overlaps (`teams_in`), the events inside (spans cut to
+  the file) and the team marks inside. The labels and `done` frames inside. The motion
+  file's frames inside, homographies conjugated by the scale; the reference in effect
+  at the first frame moves to frame 0. Each analysis file's frames inside, boxes and
+  feet scaled, detections unchanged otherwise (the colour samples' `index` stays
+  valid). The colour samples of each carried detection run.
+- **Headers.** Analyses, colour samples and motion get a header for the file (its
+  `AnalysisVideo`) and `derived_from {content_hash, path_hint, file, pts_start, pts_end,
+  time_base}`: the recording, the file cut from and the range in its pts. Run
+  parameters stay the recording's, with times (`periods`), pixels (`area`), frame
+  ranges (`start`, `end`: the whole file) and file names (a tracks file's
+  `detections.file`, its `motion`) moved to the file, so the colour samples' detection
+  run digest matches the carried detections.
+- **Existing files.** Kept, with a note; `force` replaces machine files and moves a
+  person's files (annotations, labels) aside as `<name>.replaced-<time>`.
+- On a real 4K recording of four games (an 800 MB detections and tracks pair), carrying
+  a 20 s clip took 5 s, most of it scanning the analyses; frames outside the range are
+  skipped by their `pts` without parsing. Positions computed on the clip equal the
+  recording's; on a 1080p recode of it they differ by under 2 cm (boxes are stored to
+  0.1 px).
+
 ## Recoding for sharing
 `openpitch recode` (`openpitch.core.video.recode`) re-encodes whole files to smaller files
 for sharing, e.g. via cloud storage: 1080p by default (never upscales). Codec, encoder
