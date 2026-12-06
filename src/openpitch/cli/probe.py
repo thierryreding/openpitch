@@ -34,8 +34,13 @@ def probe_cmd(video: Path, as_json: bool, no_cache: bool) -> None:
         raise click.ClickException(f"{video}: {e}") from e
 
     s = summarize(info, index)
+    exposure = _exposure(video)
     if as_json:
-        click.echo(s.model_dump_json(indent=2))
+        import json
+
+        out = json.loads(s.model_dump_json())
+        out["exposure"] = exposure.model_dump(mode="json") if exposure is not None else None
+        click.echo(json.dumps(out, indent=2))
         return
 
     fps = f"{float(info.fps_avg):.3f}" if info.fps_avg else "?"
@@ -101,8 +106,38 @@ def probe_cmd(video: Path, as_json: bool, no_cache: bool) -> None:
                         f"{part.source.file_name} ({part.source.content_hash[:18]}...) from {at}",
                     )
                 )
+    if exposure is not None:
+        lines.extend(_exposure_lines(exposure))
     if not s.starts_with_keyframe:
         lines.append(("Warning", "stream does not start with a keyframe"))
     width = max(len(k) for k, _ in lines)
     for k, v in lines:
         click.echo(f"{k:<{width}}  {v}")
+
+
+def _exposure(video: Path):
+    """The exposure of a DJI recording (or of the parts of a joined one), else None."""
+    from openpitch.core.video.dji import exposure_summary
+
+    try:
+        return exposure_summary(video)
+    except Exception:  # unreadable camera metadata is no metadata
+        return None
+
+
+def _exposure_lines(e) -> list[tuple[str, str]]:
+    def span(lo, hi, unit=""):
+        return f"{lo:g}{unit}" if lo == hi else f"{lo:g}-{hi:g}{unit}"
+
+    parts = []
+    if e.iso is not None:
+        parts.append(f"ISO {span(*e.iso)}")
+    if e.shutter is not None:
+        fast, slow = e.shutter
+        parts.append(f"shutter {fast}" if fast == slow else f"shutter {fast} to {slow}")
+    if e.wb_kelvin is not None:
+        parts.append(f"white balance {span(*e.wb_kelvin, ' K')}")
+    how = "fixed" if e.fixed else f"auto ({', '.join(e.changing)} changed)"
+    lines = [("Exposure", f"{', '.join(parts)}; {how}, read every {e.step:g} s")]
+    lines.extend(("Warning", w) for w in e.warnings())
+    return lines

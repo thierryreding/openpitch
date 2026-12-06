@@ -10,6 +10,8 @@ settings. Field numbers were worked out on Osmo Action 6 recordings (docs/design
 from __future__ import annotations
 
 import os
+from fractions import Fraction
+from pathlib import Path
 
 import av
 from pydantic import BaseModel, ConfigDict
@@ -190,3 +192,297 @@ def camera_clocks(path: str | os.PathLike[str]) -> tuple[int, int, int] | None:
         return None
     interval = round(Fraction(1_000_000) / rate)
     return first[0], last[-1], interval
+
+
+# -- exposure ---------------------------------------------------------------------------
+
+#: A shutter slower than this (seconds) smears a moving ball, at 50 fps and more; at a
+#: lower frame rate, slower than half the frame interval.
+SLOW_SHUTTER = Fraction(1, 100)
+#: An ISO from this up makes the picture noisy enough to hide a small ball.
+HIGH_ISO = 3200.0
+#: Seconds between the frames read for the exposure (each is a seek).
+EXPOSURE_STEP = 2.0
+
+
+class Exposure(BaseModel):
+    """A frame's exposure, from ``CAM meta``: ISO (``3.2.3``, a float), shutter
+    (``3.2.4``: two varints, numerator and denominator) and white balance in kelvin
+    (``3.2.6``). A field the frame lacks is None."""
+
+    model_config = ConfigDict(frozen=True)
+
+    iso: float | None = None
+    #: Exposure time in seconds, as ``"1/100"``.
+    shutter: str | None = None
+    wb_kelvin: int | None = None
+
+    @property
+    def shutter_s(self) -> Fraction | None:
+        return Fraction(self.shutter) if self.shutter else None
+
+
+def parse_exposure(packet: bytes) -> Exposure:
+    """The exposure of one ``CAM meta`` packet. Unknown layouts give None fields."""
+    import struct
+
+    iso = _get(packet, 3, 2, 3, 1)
+    if isinstance(iso, bytes) and len(iso) == 4:
+        iso_value: float | None = round(struct.unpack("<f", iso)[0], 1)
+    elif isinstance(iso, int):
+        iso_value = float(iso)
+    else:
+        iso_value = None
+    shutter = None
+    raw = _get(packet, 3, 2, 4, 1)
+    if isinstance(raw, bytes) and raw:
+        try:
+            num, i = _varint(raw, 0)
+            den, i = _varint(raw, i)
+        except IndexError:
+            num = den = 0
+        if num > 0 and den > 0:
+            shutter = f"{num}/{den}"
+    wb = _get(packet, 3, 2, 6, 1)
+    return Exposure(
+        iso=iso_value, shutter=shutter, wb_kelvin=wb if isinstance(wb, int) and wb else None
+    )
+
+
+class ExposureSample(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    #: Seconds on the video's timeline: its pts times its time base (the joined
+    #: timeline for a joined file).
+    seconds: float
+    exposure: Exposure
+
+
+class Stretch(BaseModel):
+    """A stretch of the video, in seconds and in pts of its video stream."""
+
+    start_s: float
+    end_s: float
+    start_pts: int
+    end_pts: int
+    #: The worst value in it: the slowest shutter or the highest ISO.
+    worst: str
+
+
+class ExposureSummary(BaseModel):
+    """How a recording was exposed, from frames read every ``step`` seconds."""
+
+    samples: int
+    step: float
+    iso: tuple[float, float] | None = None
+    #: Fastest and slowest shutter, as ``"1/n"``.
+    shutter: tuple[str, str] | None = None
+    wb_kelvin: tuple[int, int] | None = None
+    #: Settings that changed during the recording (auto): of ``iso``, ``shutter``, ``wb``.
+    changing: list[str] = []
+    #: The shutter limit used (``SLOW_SHUTTER``, or half the frame interval).
+    slow_limit: str
+    slow_shutter: list[Stretch] = []
+    high_iso: list[Stretch] = []
+
+    @property
+    def fixed(self) -> bool:
+        return not self.changing
+
+    def warnings(self) -> list[str]:
+        out = []
+        if self.changing:
+            out.append(
+                f"exposure changed during the recording ({', '.join(self.changing)}):"
+                " set ISO, shutter and white balance by hand for steady pictures"
+            )
+        for name, stretches, what, effect in (
+            (
+                "shutter slower than " + self.slow_limit,
+                self.slow_shutter,
+                "slowest",
+                "a moving ball smears",
+            ),
+            (
+                f"ISO {HIGH_ISO:g} or more",
+                self.high_iso,
+                "highest",
+                "a small ball drowns in noise",
+            ),
+        ):
+            if stretches:
+                total = sum(s.end_s - s.start_s for s in stretches)
+                worst = max(
+                    (s.worst for s in stretches),
+                    key=(lambda v: Fraction(v)) if what == "slowest" else float,
+                )
+                out.append(
+                    f"{name} for {total:.0f} s in {len(stretches)} stretch(es)"
+                    f" ({what} {worst}): {effect}"
+                )
+        return out
+
+
+def _slow_limit(fps: float | None) -> Fraction:
+    if fps and fps < 50:
+        return max(SLOW_SHUTTER, Fraction(1) / (2 * Fraction(fps).limit_denominator(1001)))
+    return SLOW_SHUTTER
+
+
+def summarize_exposure(
+    samples: list[ExposureSample],
+    *,
+    fps: float | None,
+    time_base: Fraction,
+    start_pts: int = 0,
+    step: float = EXPOSURE_STEP,
+) -> ExposureSummary | None:
+    """Ranges, the settings that changed, and stretches with a slow shutter or a high
+    ISO. A sample stands for the time until the next one. None without samples."""
+    samples = sorted(samples, key=lambda s: s.seconds)
+    if not samples:
+        return None
+    limit = _slow_limit(fps)
+    isos = [s.exposure.iso for s in samples if s.exposure.iso is not None]
+    shutters = [s.exposure.shutter_s for s in samples if s.exposure.shutter_s is not None]
+    wbs = [s.exposure.wb_kelvin for s in samples if s.exposure.wb_kelvin is not None]
+    changing = [
+        name
+        for name, values in (("iso", isos), ("shutter", shutters), ("wb", wbs))
+        if len(set(values)) > 1
+    ]
+
+    def frac(f: Fraction) -> str:
+        return f"{f.numerator}/{f.denominator}"
+
+    def pts(seconds: float) -> int:
+        return start_pts + round(Fraction(seconds) / time_base)
+
+    def stretches(bad) -> list[Stretch]:
+        out: list[Stretch] = []
+        run: list[int] = []
+        for i, s in enumerate(samples + [None]):  # type: ignore[operator]
+            if s is not None and bad(s.exposure) is not None:
+                run.append(i)
+                continue
+            if run:
+                a, b = samples[run[0]], samples[run[-1]]
+                end = samples[run[-1] + 1].seconds if run[-1] + 1 < len(samples) else b.seconds
+                end = max(end, b.seconds + (0 if run[-1] + 1 < len(samples) else step))
+                values = [bad(samples[k].exposure) for k in run]
+                out.append(
+                    Stretch(
+                        start_s=a.seconds,
+                        end_s=end,
+                        start_pts=pts(a.seconds),
+                        end_pts=pts(end),
+                        worst=max(values, key=lambda v: v[0])[1],
+                    )
+                )
+                run = []
+        return out
+
+    def slow(e: Exposure):
+        t = e.shutter_s
+        return (t, frac(t)) if t is not None and t > limit else None
+
+    def high(e: Exposure):
+        return (e.iso, f"{e.iso:g}") if e.iso is not None and e.iso >= HIGH_ISO else None
+
+    return ExposureSummary(
+        samples=len(samples),
+        step=step,
+        iso=(min(isos), max(isos)) if isos else None,
+        shutter=(frac(min(shutters)), frac(max(shutters))) if shutters else None,
+        wb_kelvin=(min(wbs), max(wbs)) if wbs else None,
+        changing=changing,
+        slow_limit=frac(limit),
+        slow_shutter=stretches(slow),
+        high_iso=stretches(high),
+    )
+
+
+def _read_samples(path: Path, step: float, offset: float = 0.0) -> list[ExposureSample] | None:
+    """Exposure every ``step`` seconds of one file with a ``CAM meta`` track (a seek
+    each), at ``offset`` + its own seconds; None without the track. Seeking every few
+    seconds reads a 30-minute 4K part in about a second, against 15 to 20 s for every
+    packet (the track is interleaved with the video)."""
+    with av.open(str(path)) as container:
+        streams = [s for s in container.streams if s.metadata.get("handler_name") == META_TRACK]
+        if not streams or not container.streams.video:
+            return None
+        meta, video = streams[0], container.streams.video[0]
+        if video.duration:
+            duration = float(Fraction(video.duration) * Fraction(video.time_base))
+        else:
+            duration = float(container.duration or 0) / av.time_base
+        out: list[ExposureSample] = []
+        seen: set[int] = set()
+        t = 0.0
+        while t < max(duration, step / 2):
+            container.seek(round(Fraction(t) / Fraction(video.time_base)), stream=video)
+            for packet in container.demux(meta):
+                if packet.size and packet.pts is not None:
+                    if packet.pts not in seen:
+                        seen.add(packet.pts)
+                        seconds = Fraction(packet.pts) * Fraction(meta.time_base)
+                        out.append(
+                            ExposureSample(
+                                seconds=offset + float(seconds),
+                                exposure=parse_exposure(bytes(packet)),
+                            )
+                        )
+                    break
+            t += step
+    return out
+
+
+def read_exposure(
+    path: str | os.PathLike[str], step: float = EXPOSURE_STEP
+) -> list[ExposureSample] | None:
+    """The exposure of a DJI recording every ``step`` seconds, on its timeline. A file
+    joined from parts (``openpitch join``, which cannot copy ``CAM meta``) is read from
+    its parts, found next to it by name and fingerprint. None when neither has the
+    track."""
+    path = Path(path)
+    samples = _read_samples(path, step)
+    if samples is not None:
+        return samples
+    from openpitch.core.fingerprint import fingerprint
+    from openpitch.core.video.probe import probe
+
+    steps = probe(path).provenance
+    if not steps or steps[-1].op != "join" or not steps[-1].inputs:
+        return None
+    join = steps[-1]
+    tb = Fraction(join.source.time_base)
+    out: list[ExposureSample] = []
+    for part in join.inputs:
+        file = path.parent / part.source.file_name
+        if not file.is_file() or fingerprint(file) != part.source.content_hash:
+            continue
+        offset = float((part.start or 0) * tb) - float(
+            part.part_start * Fraction(part.source.time_base)
+        )
+        out.extend(_read_samples(file, step, offset) or [])
+    return out or None
+
+
+def exposure_summary(
+    path: str | os.PathLike[str], step: float = EXPOSURE_STEP
+) -> ExposureSummary | None:
+    """``read_exposure`` summarized for ``path``'s video stream; None if not DJI."""
+    from openpitch.core.video.probe import probe
+
+    samples = read_exposure(path, step)
+    if not samples:
+        return None
+    info = probe(path)
+    fps = info.fps_avg or info.fps_nominal
+    return summarize_exposure(
+        samples,
+        fps=float(fps) if fps else None,
+        time_base=Fraction(info.time_base),
+        start_pts=0,
+        step=step,
+    )

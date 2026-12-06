@@ -158,7 +158,15 @@ one file by stream copy before anything else works on it; the parts stay as the 
   stabilization) is kept as a container tag `org.openpitch.dji` (JSON), which
   `dji.read_header` reads when there is no `CAM meta` track, so `openpitch footage`
   and the stitch's lens check still know the mode. The per-frame data (camera clock,
-  IMU orientation and gravity, white balance) is lost; read it from the parts.
+  IMU orientation and gravity, exposure) is lost; read it from the parts
+  (`dji.read_exposure` does, finding them next to the joined file by fingerprint).
+- **Exposure** (`dji.exposure_summary`): ISO, shutter and white balance read every 2 s
+  (a seek each: about 1 to 2 s for a recording of several 4K parts, against 15 to 20 s
+  per part to read every packet), summarized as ranges, the settings that changed
+  (auto exposure) and stretches with a shutter slower than 1/100 (half the frame
+  interval below 50 fps: a moving ball smears) or ISO 3200 and more (noise hides a
+  small ball). `openpitch probe` shows it with warnings; a training set and a trained
+  model's card record it (0027).
 - The lineage (0010) has a `join` step with every part, its fingerprint and its start
   ("Provenance" below). `openpitch probe` lists the parts.
 - Proxies: when every part has its `.LRF`, they are joined too, as
@@ -478,8 +486,14 @@ DJI Osmo Action 6, measured on a real match recording from one camera (4:3 4K mo
   packet (model, firmware, serial number, video mode), then per frame a camera clock in
   µs since power-on (`3.1.2`, continuous across split files), an orientation quaternion
   from the IMU (`3.2.9`), the gravity direction in camera coordinates (`3.2.10`, i.e. the
-  camera's tilt and roll), white balance in kelvin (`3.2.6`) and an unidentified value
-  that varies with the scene (`3.2.3`, 9290-12800, maybe exposure). `CAM dbgi`
+  camera's tilt and roll) and the exposure: ISO (`3.2.3.1`, a float32), shutter
+  (`3.2.4.1`: two varints in a byte string, numerator and denominator, `01 64` = 1/100)
+  and white balance in kelvin (`3.2.6.1`). These were confirmed on a recording with the
+  exposure set by hand (ISO 800, 1/100, 6000 K: every frame says so); with auto
+  exposure, ISO and white balance change all the time and, as the light fades, the
+  shutter drops to about one frame interval (1/63 at 59.94 fps) and ISO climbs past
+  12800 (25600 seen). Under 50 Hz floodlights the auto shutter sits at 1/100, which
+  does not flicker. `CAM dbgi`
   (`dbginfo_ac206.proto`, 4-10 KB per frame) is firmware debug state: the sensor name
   (OmniVision OV68A40), a sensor register blob, auto-exposure and tone-mapping
   parameters, histograms and memory addresses.
