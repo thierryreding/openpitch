@@ -64,8 +64,8 @@ shows its key. The time is on their left, the frame on their right.
 | Home / End | start / end of the video |
 | Ctrl+G | go to a time (10:00.90, as the timeline shows it, or as `openpitch eval --frames` lists it) or a frame (f36018) |
 | W / Shift+W | next / previous referee whistle (once whistles were found) |
-| L / Shift+L (or Alt+Right / Alt+Left) | next / previous ball label (any kind) |
-| Alt+L / Alt+Shift+L | next / previous "no ball" label |
+| L / Shift+L | next / previous ball label (any kind) |
+| Alt+L / Alt+Shift+L | next / previous "no ball" label, in label mode (turned on if off) |
 | Ctrl+L | show or hide the clip list (hidden at first, remembered; hidden by itself while calibrating the pitch) |
 | Shift+T | next team conflict: two referees or goalkeepers at once (once teams were sampled; `openpitch teams check` lists them) |
 | Shift+H | team shape panel: heatmaps, width and depth, thirds |

@@ -1298,8 +1298,8 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         play.addSeparator()
         self._action(play, "Next whistle", "W", lambda: self.jump_whistle(1))
         self._action(play, "Previous whistle", "Shift+W", lambda: self.jump_whistle(-1))
-        self._action(play, "Next label", ["L", "Alt+Right"], lambda: self.jump_label(1))
-        self._action(play, "Previous label", ["Shift+L", "Alt+Left"], lambda: self.jump_label(-1))
+        self._action(play, "Next label", "L", lambda: self.jump_label(1))
+        self._action(play, "Previous label", "Shift+L", lambda: self.jump_label(-1))
         self._action(play, "Next no-ball label", "Alt+L", lambda: self.jump_label(1, NO_BALL_LABEL))
         self._action(
             play,
@@ -2961,7 +2961,9 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         self._refresh_layers()
 
     def jump_label(self, direction: int, kind: str | None = None) -> None:
-        """Go to the next (1) or previous (-1) ball label, of ``kind`` only if given."""
+        """Go to the next (1) or previous (-1) ball label, of ``kind`` only if given. The
+        no-ball jumps are for checking those labels, so they turn label mode on (click
+        the ball, Backspace clears, N keeps it)."""
         if self.video is None:
             return
         stops = [s for s in self.label_stops() if kind is None or s.kind == kind]
@@ -2979,6 +2981,8 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
             return
         i = ahead[0]
         here = [s for s in stops if s.frame == stops[i].frame]
+        if kind == NO_BALL_LABEL and self.labeler is None:
+            self.toggle_labeling()
         self.pause()
         self.seek(stops[i].frame)
         first = next(j for j, s in enumerate(stops) if s.frame == stops[i].frame)

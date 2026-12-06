@@ -1701,16 +1701,20 @@ def test_ball_labels_show_on_the_timeline_and_can_be_jumped_to(app, window):
     assert window.current == 20
     window.jump_label(-1)
     assert window.current == 10
+    assert window.labeler is None
     window.jump_label(1, NO_BALL_LABEL)
     assert window.current == 20
+    assert window.labeler is not None  # checking no-ball labels: label mode is on
+    window.toggle_labeling()
     window.jump_label(1, NO_BALL_LABEL)
     assert window.current == 50
     assert window.statusBar().currentMessage() == "label 2 of 2: no ball (manual)"
     window.jump_label(1, NO_BALL_LABEL)
     assert window.current == 50 and "No more labels after" in window.statusBar().currentMessage()
 
-    # In label mode the layers follow each change: Backspace clears, a click labels.
-    window.toggle_labeling()
+    # In label mode (still on from the no-ball jumps) the layers follow each change:
+    # Backspace clears, a click labels.
+    assert window.labeler is not None
     window.seek(20)
     window.clear_ball_label()
     nb = next(la for la in window.timeline.layers if la.key == "labels:no ball")
@@ -1720,3 +1724,20 @@ def test_ball_labels_show_on_the_timeline_and_can_be_jumped_to(app, window):
     assert sorted(m.source.frame for m in nb.marks) == [20, 50]
     window.toggle_labeling()
     assert len(window.label_stops()) == 5
+
+
+def test_no_two_actions_share_a_key(window):
+    """Qt runs neither of two enabled actions with the same key, so a clash silently
+    breaks both. Only actions that are never enabled together may share one."""
+    from collections import defaultdict
+
+    from PySide6.QtGui import QAction
+
+    keys = defaultdict(set)
+    for action in window.findChildren(QAction):
+        for key in action.shortcuts():
+            if not key.isEmpty():
+                keys[key.toString()].add(action.text())
+    shared = {k: v for k, v in keys.items() if len(v) > 1}
+    exclusive = {"Finish pitch area", "Accept the chosen ball"}  # drawing vs labeling
+    assert all(v == exclusive for v in shared.values()), shared
