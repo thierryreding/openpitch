@@ -1,6 +1,6 @@
 # 0028: Recodes can be cropped to the pitch, in 16:9
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-06
 
 ## Context
