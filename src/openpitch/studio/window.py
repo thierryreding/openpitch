@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QFileDialog,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
@@ -43,6 +44,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QSplitter,
+    QStyle,
     QToolButton,
     QTreeWidget,
     QTreeWidgetItem,
@@ -1101,20 +1103,26 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         self.clip_list.itemSelectionChanged.connect(self._list_selection_changed)
         self.clip_list.itemChanged.connect(self._title_edited)
 
-        self.play_button = QToolButton()
-        self.play_button.setText("Play")
-        self.play_button.clicked.connect(self.toggle_play)
         self.time_label = QLabel("--:--.---")
         self.time_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.frame_label = QLabel("")
-
-        transport = QHBoxLayout()
-        transport.addWidget(self.play_button)
-        transport.addWidget(self.time_label)
-        transport.addStretch(1)
         self.view_label = QLabel("")
-        transport.addWidget(self.view_label)
-        transport.addWidget(self.frame_label)
+        #: The icon bar above the timeline: one button per Playback action (made with
+        #: the menus, ``_make_transport``); the time on its left, the frame on its right.
+        self.transport_bar = QHBoxLayout()
+        self.transport_bar.setSpacing(2)
+        self.play_button = QToolButton()
+
+        transport = QGridLayout()
+        transport.setContentsMargins(4, 2, 4, 2)
+        transport.addWidget(self.time_label, 0, 0, Qt.AlignmentFlag.AlignLeft)
+        transport.addLayout(self.transport_bar, 0, 1, Qt.AlignmentFlag.AlignCenter)
+        labels = QHBoxLayout()
+        labels.addWidget(self.view_label)
+        labels.addWidget(self.frame_label)
+        transport.addLayout(labels, 0, 2, Qt.AlignmentFlag.AlignRight)
+        transport.setColumnStretch(0, 1)
+        transport.setColumnStretch(2, 1)
 
         left = QWidget()
         column = QVBoxLayout(left)
@@ -1185,6 +1193,26 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         self.addAction(action)  # shortcuts work with the menu bar hidden too
         return action
 
+    def _make_transport(self, buttons: list) -> None:
+        """The icon bar: a button per ``(action, standard icon)``, which follows the
+        action (enabled, tooltip with its shortcut)."""
+        style = self.style()
+        for action, icon in buttons:
+            action.setIcon(style.standardIcon(icon))
+            keys = action.shortcut().toString(QKeySequence.SequenceFormat.NativeText)
+            action.setToolTip(f"{action.text()} ({keys})" if keys else action.text())
+            button = self.play_button if action is self.play_action else QToolButton()
+            button.setDefaultAction(action)
+            button.setAutoRaise(True)
+            self.transport_bar.addWidget(button)
+
+    def _set_play_icon(self, playing: bool) -> None:
+        pixmap = QStyle.StandardPixmap
+        icon = pixmap.SP_MediaPause if playing else pixmap.SP_MediaPlay
+        self.play_action.setIcon(self.style().standardIcon(icon))
+        keys = self.play_action.shortcut().toString(QKeySequence.SequenceFormat.NativeText)
+        self.play_action.setToolTip(f"{'Pause' if playing else 'Play'} ({keys})")
+
     def _make_actions(self) -> None:
         bar = self.menuBar()
         file = bar.addMenu("&File")
@@ -1202,15 +1230,28 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         self._action(file, "&Quit", QKeySequence.StandardKey.Quit, self.close, video=False)
 
         play = bar.addMenu("&Playback")
-        self._action(play, "Play / pause", "Space", self.toggle_play)
-        self._action(play, "Next frame", "Right", lambda: self.step(1))
-        self._action(play, "Previous frame", "Left", lambda: self.step(-1))
-        self._action(play, "Next keyframe", "Shift+Right", lambda: self.jump_keyframe(1))
-        self._action(play, "Previous keyframe", "Shift+Left", lambda: self.jump_keyframe(-1))
+        self.play_action = self._action(play, "Play / pause", "Space", self.toggle_play)
+        next_frame = self._action(play, "Next frame", "Right", lambda: self.step(1))
+        previous_frame = self._action(play, "Previous frame", "Left", lambda: self.step(-1))
+        next_key = self._action(play, "Next keyframe", "Shift+Right", lambda: self.jump_keyframe(1))
+        previous_key = self._action(
+            play, "Previous keyframe", "Shift+Left", lambda: self.jump_keyframe(-1)
+        )
         self._action(play, "Forward 10 s", "Ctrl+Right", lambda: self.skip(10.0))
         self._action(play, "Back 10 s", "Ctrl+Left", lambda: self.skip(-10.0))
-        self._action(play, "Start", "Home", lambda: self.seek(0))
-        self._action(play, "End", "End", lambda: self.seek(self._frames() - 1))
+        start = self._action(play, "Start", "Home", lambda: self.seek(0))
+        end = self._action(play, "End", "End", lambda: self.seek(self._frames() - 1))
+        self._make_transport(
+            [
+                (start, QStyle.StandardPixmap.SP_MediaSkipBackward),
+                (previous_key, QStyle.StandardPixmap.SP_MediaSeekBackward),
+                (previous_frame, QStyle.StandardPixmap.SP_ArrowLeft),
+                (self.play_action, QStyle.StandardPixmap.SP_MediaPlay),
+                (next_frame, QStyle.StandardPixmap.SP_ArrowRight),
+                (next_key, QStyle.StandardPixmap.SP_MediaSeekForward),
+                (end, QStyle.StandardPixmap.SP_MediaSkipForward),
+            ]
+        )
         self._action(play, "&Go to time…", "Ctrl+G", self.go_to_dialog)
         play.addSeparator()
         self._action(play, "Next whistle", "W", lambda: self.jump_whistle(1))
@@ -1470,7 +1511,6 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         for action in self.actions():
             if action.property("needs_video"):
                 set_available(action, first_reason(no_video))
-        self.play_button.setEnabled(has_video)
         busy = (self.job is not None, f"Waits for {self._job_title.lower()} to finish.")
         no_clips = (
             self.annotations is None,
@@ -2408,14 +2448,14 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
             self.detail_timer.stop()
             self._path_paused = False
             self._slowdowns = 0
-            self.play_button.setText("Pause")
+            self._set_play_icon(True)
             self.play_timer.start()
 
     def pause(self) -> None:
         if self._play_from is not None:
             self._play_from = None
             self.play_timer.stop()
-            self.play_button.setText("Play")
+            self._set_play_icon(False)
 
     def _play_tick(self) -> None:
         if self._play_from is None or self.index is None:

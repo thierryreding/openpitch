@@ -5,8 +5,11 @@ the clipping MVP: open a video, play and scrub it, mark clips on a timeline, exp
 by stream copy. Analysis views come later ([architecture.md](architecture.md)).
 
 ## Window
-- Preview on top, a transport row (play, time, frame), the timeline below, the clip list
-  on the right. Videos open from File > Open, the command line, or drag and drop.
+- Preview on top, a transport row, the timeline below, the clip list on the right. The
+  transport row is an icon bar in the middle (start, previous keyframe, previous frame,
+  play/pause, next frame, next keyframe, end: `QToolButton`s whose default action is the
+  Playback menu's action, so they follow its enabled state and show its shortcut), the
+  time on the left and the frame on the right. Videos open from File > Open, the command line, or drag and drop.
 - Timeline (`studio/timeline.py`): x is time from the first frame, so variable frame
   rate footage is drawn true to time. A ruler with adaptive ticks, keyframe ticks once
   they are at least 4 px apart, the clips, the pending In marker and the playhead: a

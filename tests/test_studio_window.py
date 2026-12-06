@@ -191,6 +191,28 @@ def test_make_proxy_from_studio(app, window):
     assert window.video.proxy.path == proxy_module.proxy_cache_path(window.index.content_hash)
 
 
+def test_transport_bar(app, window):
+    from PySide6.QtWidgets import QToolButton
+
+    bar = window.transport_bar
+    buttons = [bar.itemAt(i).widget() for i in range(bar.count())]
+    assert len(buttons) == 7 and all(isinstance(b, QToolButton) for b in buttons)
+    tips = [b.defaultAction().toolTip() for b in buttons]
+    assert tips[0].startswith("Start (") and tips[4].startswith("Next frame (")
+    window.seek(10)
+    buttons[4].click()  # next frame
+    assert window.current == 11
+    buttons[1].click()  # previous keyframe
+    assert window.current == 0
+    buttons[6].click()  # end
+    assert window.current == window._frames() - 1
+    assert buttons[3] is window.play_button
+    window.play_button.click()
+    assert window.playing and window.play_action.toolTip().startswith("Pause")
+    window.play_button.click()
+    assert not window.playing and window.play_action.toolTip().startswith("Play")
+
+
 def test_ruler_scrubs_over_clips(app, window):
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtTest import QTest

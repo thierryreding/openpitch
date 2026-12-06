@@ -51,6 +51,9 @@ tracked players and the ball and their shirt colours, so teams can be corrected;
 has no untracked detections, so players cannot be detected or tracked again from it.
 
 ## Play and move around
+The buttons centred above the timeline go to the start, the previous keyframe, one frame
+back, play or pause, one frame forward, the next keyframe and the end; hovering one
+shows its key. The time is on their left, the frame on their right.
 
 | Key | |
 |---|---|
