@@ -315,19 +315,23 @@ person; smoothed, 2.1 m/s.
   and rebuilds the model when it is done.
 - Boxes of tracked people are drawn in their class's colour, a little thicker: the
   team's display colour from the view if set, else the colour found for the class's
-  shirts, grey for other. Unassigned tracks keep their track colour. The pitch view
-  takes the same colours.
+  shirts, grey for other; substitutes in their team's colour faded halfway to grey.
+  Unassigned tracks keep their track colour. The pitch view takes the same colours.
 - Analysis > Mark teams (T): a click on the picture picks the smallest tracked box
-  under it on the frame shown, and a menu offers the six classes (named from the view's
+  under it on the frame shown, and a menu offers the eight classes (named from the view's
   team labels, "Team A"/"Team B" otherwise) and, on a marked box, removing the mark. The
   mark is saved with the analyzed frame's box (`openpitch.core.teams.marks.add_mark`),
-  replacing a mark on the same box. Esc or T ends.
+  replacing a mark on the same box. On a team's player the menu also offers to draw
+  the team in that player's shirt colour (`track_color`), saved for the playing time
+  under the cursor when it has its own entry for the team, else for the view. Esc or T
+  ends.
 - Team names follow the cursor: `_team_infos` takes `teams_at` the current frame, the
-  playing time's own names where it has them
-  ([0026](../decisions/0026-game-files-carry-their-view-and-analysis.md)), else the
-  view's. Analysis > Name teams… (`TeamNamesDialog`) edits the names and colours for
-  the whole video, or the names for the playing time under the cursor
-  (`name_team(..., period=N)`); colours are the view's only.
+  playing time's own names and colours where it has them
+  ([0026](../decisions/0026-game-files-carry-their-view-and-analysis.md),
+  [0030](../decisions/0030-substitutes-carried-marks-and-colours-per-game.md)), else
+  the view's. Analysis > Name teams… (`TeamNamesDialog`) edits the names and colours
+  for the whole video, or for the playing time under the cursor (`name_team(...,
+  period=N)`); a name or colour left as the whole video's is not the game's own.
 - File > Export clips carries the video's data onto each copied clip
   (`export_clips(carry=True)`, [video.md](video.md), "Exports carry the recording's
   data").

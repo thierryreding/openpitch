@@ -474,11 +474,24 @@ referee once you have shown it one of each. It needs a tracked analysis.
    colours of everybody on it, next to the analysis. Tracking again later keeps them.
 2. The boxes now have the colour of their team; people Studio cannot place (the
    referee, the goalkeepers, coaches) are grey. The pitch view uses the same colours.
-3. Analysis > Mark teams (T), then click a person and pick who they are: a player or
-   the goalkeeper of team A or B, the referee, or someone else. Mark one player of each
-   team first; then one goalkeeper of each team and the referee, which finds them for
-   the rest of the half. A box that is wrong can be marked too: a mark always wins.
-   Click a marked person again to remove the mark. T or Esc stops.
+3. Analysis > Mark teams (T), then click a person and pick who they are: a player, the
+   goalkeeper or a substitute of team A or B, the referee, or someone else (coaches,
+   spectators). Mark one player of each team first; then one goalkeeper of each team
+   and the referee, which finds them for the rest of the half. A box that is wrong can
+   be marked too: a mark always wins. Click a marked person again to remove the mark.
+   T or Esc stops.
+
+Substitutes and coaches wait at the line, often inside the pitch area. Once the pitch
+is calibrated, Studio finds substitutes by themselves: someone in a team's kit who
+stays off the playing area (the field, if there is one) is that team's substitute,
+drawn in the team's colour, faded. A player taking a throw-in is off only for a moment.
+Mark a substitute Studio missed as "substitute", never as "someone else": that would
+teach "someone else" the team's colours. Coaches are "someone else".
+
+A goalkeeper or referee mark carries on: where fog or shade make the shirt look like
+the other team's along the same track, and to the track that starts right after and
+close by when the track breaks. One mark near the start of a game often holds for long
+stretches; mark again where it went wrong.
 
 Players are followed by tracks, and a track sometimes jumps from one player to another
 when they cross; Studio notices when the shirt changes and splits the track there.
@@ -493,12 +506,16 @@ others as players. Analysis > Next team conflict (**Shift+T**) jumps to the next
 moment; mark who is who there with T.
 
 Analysis > Name teams… names the two teams (the two kits) and sets the colour they are
-drawn in. Studio picks a colour from all the team's shirts, which fog or a low
-sun can wash out; to take one player's instead, click a typical player in a clear
-stretch while marking teams (T) and choose "Draw … in this player's shirt colour". On a tournament day the same kits are worn by different teams from game to
-game: put the cursor in a game's playing time and choose "Playing time only" to name
-the teams of that game; outside it the names of the whole video apply. An exported game
-(below, "Export clips") takes its names along.
+drawn in. Usually the two kits are the same all day. On a tournament day the same kits
+are worn by different teams from game to game, or the other team wears another kit: put
+the cursor in a game's playing time and choose "Playing time only" to give that game its
+own names or colours; outside it those of the whole video apply. An exported game
+(below, "Export clips") takes them along.
+
+Studio picks a colour from all the team's shirts, which fog or a low sun can wash out.
+To take one player's instead, click a typical player in a clear stretch while marking
+teams (T) and choose "Draw … in this player's shirt colour". In a game with its own
+entry for that team, the colour is the game's.
 
 Marks are saved with the clips, and work for every coach who has the analysis and the
 colours. On the command line: `uv run openpitch teams` ([commands.md](commands.md),

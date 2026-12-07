@@ -11,12 +11,14 @@ import click
 
 ANALYSIS = click.Path(exists=True, dir_okay=False, path_type=Path)
 VIDEO = click.Path(exists=True, dir_okay=False, path_type=Path)
-ROLES = ("player", "goalkeeper", "referee", "other")
+ROLES = ("player", "goalkeeper", "substitute", "referee", "other")
 NAMES = {
     "0": "team 0",
     "1": "team 1",
     "0g": "goalkeeper 0",
     "1g": "goalkeeper 1",
+    "0s": "substitute 0",
+    "1s": "substitute 1",
     "r": "referee",
     "o": "other",
 }
@@ -175,6 +177,18 @@ def show_cmd(
     for m in summary["marks"]:
         where = f"track {m['track_id']}" if m["track_id"] is not None else "NO DETECTION"
         click.echo(f"  mark {m['id'][:8]} {NAMES[m['key']]:13} frame {m['frame']:7} {where}")
+    if summary["substitutes_by_position"]:
+        click.echo(
+            f"{summary['substitutes_by_position']} track segments off the playing area: substitutes"
+        )
+    if summary["carried"]:
+        fps = header.video.fps_nominal or 30.0
+        click.echo(f"{len(summary['carried'])} track segments carried from a mark:")
+        for c in summary["carried"]:
+            click.echo(
+                f"  {NAMES[c['key']]:13} track {c['track_id']:5} frames {c['start']}-{c['end']}"
+                f" ({(c['end'] - c['start'] + 1) / fps:.0f} s)"
+            )
     if result.conflicts:
         click.echo(
             f"{len(result.conflicts)} conflicts (more referees or goalkeepers at once than"
@@ -264,7 +278,11 @@ def _box(text: str) -> tuple[float, float, float, float]:
 @click.option("--analysis", type=ANALYSIS, help="The tracked analysis (with --track).")
 @click.option("--box", help="The person's box X1,Y1,X2,Y2 in source pixels at --frame.")
 @click.option("--pts", type=int, help="pts of --frame (with --box; default: from the video).")
-@click.option("--team", type=click.Choice(["0", "1"]), help="The team (players, goalkeepers).")
+@click.option(
+    "--team",
+    type=click.Choice(["0", "1"]),
+    help="The team (players, goalkeepers, substitutes).",
+)
 @click.option("--role", type=click.Choice(ROLES), default="player", show_default=True)
 @click.option("--author", help="Who made the mark.")
 def mark_cmd(
@@ -278,7 +296,8 @@ def mark_cmd(
     role: str,
     author: str | None,
 ) -> None:
-    """Mark who a person of VIDEO is: a player or goalkeeper of a team, a referee, other.
+    """Mark who a person of VIDEO is: a team's player, goalkeeper or substitute, a referee,
+    or other (coaches, spectators).
 
     The mark is saved in the video's annotations as the box at that frame, so it stays
     valid when tracking is done again.
@@ -325,12 +344,13 @@ def unmark_cmd(video: Path, mark_id: str) -> None:
 @click.argument("video", type=VIDEO)
 @click.option("--team", type=click.Choice(["0", "1"]), required=True)
 @click.option("--label", help="The team's name, e.g. Home.")
-@click.option("--color", help="Display colour, #rrggbb.")
+@click.option("--color", help="Display colour, #rrggbb ('': the colour found for its shirts).")
 @click.option(
     "--period",
     type=click.IntRange(min=1),
-    help="Name the team in playing time N only (1, 2, ... in time order): a game of a"
-    " recording of several, whose teams change. An empty --label removes the name there.",
+    help="Name or colour the team in playing time N only (1, 2, ... in time order): a game"
+    " of a recording of several, whose teams or kits change. An empty --label or --color"
+    " removes it there.",
 )
 def name_cmd(
     video: Path, team: str, label: str | None, color: str | None, period: int | None
@@ -338,8 +358,9 @@ def name_cmd(
     """Name a team of VIDEO and set its display colour.
 
     Team 0 and 1 are the two kits. On a tournament day the same kits are worn by
-    different teams from game to game: name them per playing time with --period, and
-    each game exported (openpitch clip --period) carries its names.
+    different teams from game to game, or the other team wears another kit: name and
+    colour them per playing time with --period, and each game exported (openpitch clip
+    --period) carries its names and colours.
     """
     from openpitch.core.teams.marks import MarkError, name_team
 

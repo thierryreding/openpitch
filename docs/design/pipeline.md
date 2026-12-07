@@ -621,8 +621,10 @@ export, which for a crop means a re-encode.
 
 ## Team assignment
 Proposed in [0020](../decisions/0020-team-assignment-from-shirt-colours.md); built as a
-prototype (`openpitch.core.teams`, `openpitch teams`). Who a tracked person is: a player
-or the goalkeeper of team 0 or 1, a referee, or other (coaches, substitutes, spectators).
+prototype (`openpitch.core.teams`, `openpitch teams`). Who a tracked person is: a player,
+the goalkeeper or a substitute of team 0 or 1, a referee, or other (coaches,
+spectators); substitutes since
+[0030](../decisions/0030-substitutes-carried-marks-and-colours-per-game.md).
 
 **Colour samples** (`teams sample`, `openpitch.core.teams.sample`), machine output in
 `<video>.colors.jsonl` ([schema.md](schema.md)):
@@ -664,6 +666,24 @@ or the goalkeeper of team 0 or 1, a referee, or other (coaches, substitutes, spe
   densest colour of all their colours, as first built, drew a light green kit washed out
   by the sun as near white (its palest shades and the collars bunch up), next to a white
   kit drawn white.
+- Substitutes (0030), on a calibrated pitch: the model projects every track's box
+  bottoms once (`TeamModel.ground`, through the motion and the calibration, onto the
+  field when there is one; 1 s for 1.7 million boxes of four small-sided games,
+  with a still camera). A segment sorted
+  into a team's players whose feet are more than `sub_margin` (1 m) off the playing area
+  in at least `sub_share` (80%) of its frames becomes that team's substitute (source
+  `position`). A substitute's mark corrects its segment but is no seed: its samples are
+  the team's kit, so it has no prototype. On a recording of four small-sided games, 116
+  segments (75 tracks) came out as substitutes.
+- Carried marks (0030): a goalkeeper's or referee's marked segment passes its class on,
+  with source `carried` (confidence 0.75): to the next segment of its own track (the
+  colours changed along it: fog or shade, more often than an identity switch), and from
+  a track's end to the track starting within `carry_gap` (2 s) and `carry_reach` (3 m,
+  or 2 box heights without a calibration) of where it ended, nearest first, within one
+  playing time. Chains go on until a mark, and skip a segment while another marked
+  segment holds the class. The limits keep a carried segment like a mark, except
+  against a mark. On that recording, 13 goalkeeper and referee marks carried into 10
+  more segments, up to 341 s long.
 - A mark sets its segment's class (source `manual`, confidence 1); two marks of
   different classes on one segment split it halfway between them.
 - Limits: at most one referee and one goalkeeper per team at once (`AssignSpec`;

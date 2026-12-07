@@ -224,16 +224,21 @@ class AreaSource(BaseModel):
 
 
 #: Roles of a person on the pitch (docs/decisions/0020).
-Role = Literal["player", "goalkeeper", "referee", "other"]
+Role = Literal["player", "goalkeeper", "substitute", "referee", "other"]
+
+#: Roles that belong to a team (0 or 1).
+TEAM_ROLES = ("player", "goalkeeper", "substitute")
 
 
 class TeamMark(BaseModel):
     """A person's statement about who is in a box (docs/decisions/0020): "the person in
-    ``bbox`` at ``frame`` is a player of team 0" (or its goalkeeper, a referee, other).
+    ``bbox`` at ``frame`` is a player of team 0" (or its goalkeeper, a substitute, a
+    referee, other).
 
     A mark is a seed (its colours are a prototype of its class) and a correction (the
-    track segment it lies on gets its class). It refers to a frame and pixels, never to
-    a track id, so it outlives tracking or detecting again.
+    track segment it lies on gets its class); a substitute's mark is only a correction,
+    since a substitute wears the team's kit (docs/decisions/0030). It refers to a frame
+    and pixels, never to a track id, so it outlives tracking or detecting again.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -253,8 +258,8 @@ class TeamMark(BaseModel):
 
     @model_validator(mode="after")
     def _team(self) -> TeamMark:
-        if self.role in ("player", "goalkeeper") and self.team not in (0, 1):
-            raise ValueError("players and goalkeepers need team 0 or 1")
+        if self.role in TEAM_ROLES and self.team not in (0, 1):
+            raise ValueError("players, goalkeepers and substitutes need team 0 or 1")
         if self.role in ("referee", "other") and self.team is not None:
             raise ValueError("referees and others have no team")
         return self
@@ -416,9 +421,9 @@ def period_events(annotations: Annotations) -> list[Event]:
 def teams_in(
     annotations: Annotations, start: int, end: int, view_id: str = DEFAULT_VIEW
 ) -> list[TeamInfo]:
-    """The view's teams as named in ``[start, end)`` (pts): with the names of the
-    playing time there, when exactly one playing time overlaps the range and it names
-    its teams (docs/decisions/0026); else the view's names. Colours are the view's."""
+    """The view's teams as named in ``[start, end)`` (pts): with the names and colours
+    of the playing time there, when exactly one playing time overlaps the range and it
+    has its own (docs/decisions/0026, 0030); else the view's."""
     view = annotations.view(view_id)
     teams = {t.id: t for t in (view.teams if view is not None else [])}
     overlapping = [
@@ -429,7 +434,8 @@ def teams_in(
     if len(overlapping) == 1:
         for named in overlapping[0].teams:
             base = teams.get(named.id, TeamInfo(id=named.id))
-            teams[named.id] = base.model_copy(update={"label": named.label})
+            own = {k: v for k, v in (("label", named.label), ("color", named.color)) if v}
+            teams[named.id] = base.model_copy(update=own)
     return [teams[k] for k in sorted(teams)]
 
 

@@ -17,7 +17,13 @@ redone whenever a mark changes.
    segments (an identity switch); each segment takes its majority.
 4. Marks win: the segment a mark lies on gets its class. Two marks of different classes
    on one segment split it halfway between them.
-5. Limits: at most one referee and one goalkeeper per team at once (``AssignSpec``).
+5. Substitutes (docs/decisions/0030): on a calibrated pitch, a team's player segment
+   whose feet stay off the playing area most of the time is that team's substitute. A
+   substitute's mark only corrects, it is no seed: the shirt is the team's.
+6. Carried marks: a goalkeeper's or referee's mark carries to the rest of its track
+   where the colours change, and across track breaks to the track that starts right
+   after and close to where the marked one ended, and on.
+7. Limits: at most one referee and one goalkeeper per team at once (``AssignSpec``).
    Where more segments claim such a class at the same time, the ones that fit it best
    keep it (marks first); the others get their nearest other class for the overlap.
    Each such overlap is a ``Conflict``, a place worth a mark.
@@ -43,10 +49,14 @@ CLASSES: dict[str, tuple[int | None, str]] = {
     "1": (1, "player"),
     "0g": (0, "goalkeeper"),
     "1g": (1, "goalkeeper"),
+    "0s": (0, "substitute"),
+    "1s": (1, "substitute"),
     "r": (None, "referee"),
     "o": (None, "other"),
 }
 OTHER = "o"
+#: Classes that are found only by marks and the pitch, never by colour.
+UNSEEDED = frozenset({"0s", "1s"})
 
 
 def class_key(team: int | None, role: str) -> str:
@@ -79,6 +89,17 @@ class AssignSpec(BaseModel):
     #: Overlaps shorter than this (seconds) are left alone: a track that lingers for a
     #: moment after its person got a new one.
     overlap_tolerance: float = 1.0
+    #: Substitutes, on a calibrated pitch: a team's player segment whose feet are more
+    #: than ``sub_margin`` meters off the playing area in at least ``sub_share`` of its
+    #: frames (0 or less: no such test).
+    sub_margin: float = 1.0
+    sub_share: float = 0.8
+    #: Carried marks: a track starting within ``carry_gap`` seconds after a goalkeeper's
+    #: or referee's track ended, within ``carry_reach`` meters of its end (on a
+    #: calibrated pitch, else ``carry_heights`` box heights), takes its class (0: never).
+    carry_gap: float = 2.0
+    carry_reach: float = 3.0
+    carry_heights: float = 2.0
 
     def limits(self) -> dict[str, int]:
         out = {"r": self.referees, "0g": self.goalkeepers, "1g": self.goalkeepers}
@@ -97,7 +118,8 @@ class Segment:
     role: str | None
     #: 0..1: the share of the segment's votes for its class (1 for a mark).
     confidence: float
-    #: "auto", "manual" (a mark) or "none" (nothing to go by).
+    #: "auto" (colours), "manual" (a mark), "carried" (a mark across a track break),
+    #: "position" (a substitute, off the playing area) or "none" (nothing to go by).
     source: str
     samples: int = 0
 
@@ -212,6 +234,15 @@ class TeamAssignment:
                 {"id": m.mark_id, "key": m.key, "frame": m.frame, "track_id": m.track_id}
                 for m in self.marks
             ],
+            "carried": [
+                {"track_id": t.track_id, "key": s.key, "start": s.start, "end": s.end}
+                for t in self.tracks.values()
+                for s in t.segments
+                if s.source == "carried"
+            ],
+            "substitutes_by_position": sum(
+                1 for t in self.tracks.values() for s in t.segments if s.source == "position"
+            ),
         }
 
 
@@ -390,11 +421,27 @@ class TeamModel:
     for a half); ``assign`` is then quick, so Studio keeps one and assigns again after
     every mark."""
 
-    def __init__(self, index: TrackIndex, samples: dict[int, list], fps: float = 30.0) -> None:
+    def __init__(
+        self,
+        index: TrackIndex,
+        samples: dict[int, list],
+        fps: float = 30.0,
+        projector=None,
+        periods: list[tuple[int, int]] | None = None,
+    ) -> None:
         """``samples``: frame -> colour samples (``openpitch.core.schema.colors.Sample``)
-        of that frame; ``fps``: frames per second (for the mark window)."""
+        of that frame; ``fps``: frames per second (for the mark window). ``projector``
+        (``openpitch.core.pitch.project.Projector``): the calibrated pitch, for
+        substitutes and carried marks; ``periods``: the playing time (pts spans), which
+        a carried mark never leaves."""
         self.index = index
         self.fps = fps
+        self.periods = sorted(periods) if periods else []
+        #: track id -> its analyzed frames, and its feet on the pitch ``(N, 2)`` with
+        #: their distance outside the playing area (meters); empty without a projector.
+        self.ground: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]] = (
+            _ground(index, projector) if projector is not None else {}
+        )
         found: list[tuple[int, int, list]] = []
         for frame in sorted(samples):
             people = index.people.get(frame)
@@ -423,6 +470,41 @@ class TeamModel:
         return _assign(self, marks or [], spec or AssignSpec())
 
 
+def _ground(index: TrackIndex, projector) -> dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]]:
+    """Every track's feet on the pitch (``TeamModel.ground``): the bottom centres of its
+    boxes, through the motion and the calibration, once per model."""
+    from openpitch.core.pitch.model import outside_distance
+    from openpitch.core.pitch.project import ground_points
+
+    frames, tracks, points = [], [], []
+    for f in index.frames:
+        _, t, boxes = index.people[f]
+        if len(t):
+            frames.append(np.full(len(t), f, np.int64))
+            tracks.append(t)
+            points.append(ground_points(boxes))
+    if not frames:
+        return {}
+    frame = np.concatenate(frames)
+    track = np.concatenate(tracks)
+    pts = np.concatenate(points)
+    if projector.motion is None:
+        xy = projector.to_pitch(pts)
+    else:
+        xy = np.empty_like(pts)
+        bounds = np.flatnonzero(np.diff(frame)) + 1
+        for a, b in zip(np.r_[0, bounds], np.r_[bounds, len(frame)], strict=True):
+            xy[a:b] = projector.to_pitch(pts[a:b], int(frame[a]))
+    off = outside_distance(projector.dims, np.nan_to_num(xy, nan=1e9))
+    order = np.lexsort((frame, track))
+    frame, track, xy, off = frame[order], track[order], xy[order], off[order]
+    bounds = np.flatnonzero(np.diff(track)) + 1
+    return {
+        int(track[a]): (frame[a:b], xy[a:b], off[a:b])
+        for a, b in zip(np.r_[0, bounds], np.r_[bounds, len(track)], strict=True)
+    }
+
+
 def assign_teams(
     index: TrackIndex,
     samples: dict[int, list],
@@ -448,7 +530,7 @@ def _assign(model: TeamModel, marks: list, spec: AssignSpec) -> TeamAssignment:
         key = class_key(mark.team, mark.role)
         frame, track_id = index.track_at(mark.frame, mark.bbox)
         mark_results.append(MarkResult(mark.id, key, frame, track_id))
-        if track_id is None or track_id not in vectors:
+        if track_id is None or track_id not in vectors or key in UNSEEDED:
             continue
         frames = model.frames[track_id]
         gap = np.abs(frames - frame)
@@ -602,6 +684,8 @@ def _assign(model: TeamModel, marks: list, spec: AssignSpec) -> TeamAssignment:
                 start = end + 1
         track.segments = _merge_segments(new)
 
+    _substitutes(result, model, spec)
+    _carry(result, model, spec)
     conflicts = _limit(result, model, prototypes, spec)
 
     # Classes, with a colour each from their members' shirts.
@@ -619,6 +703,136 @@ def _assign(model: TeamModel, marks: list, spec: AssignSpec) -> TeamAssignment:
         color = _class_color(_main_colors(model, tracks))
         classes[key] = ClassInfo(key, team, role, color, len(tracks), n_marks)
     return TeamAssignment(classes, result, mark_results, conflicts)
+
+
+def _substitutes(result: dict[int, TrackTeams], model: TeamModel, spec: AssignSpec) -> None:
+    """A team's player segment (by colour) whose feet stay off the playing area is that
+    team's substitute (step 5 of the module docstring); changes ``result``."""
+    if not model.ground or spec.sub_margin <= 0:
+        return
+    for t, track in result.items():
+        ground = model.ground.get(t)
+        if ground is None:
+            continue
+        frames, _, off = ground
+        changed = False
+        segments = []
+        for seg in track.segments:
+            if seg.source == "auto" and seg.role == "player":
+                inside = (frames >= seg.start) & (frames <= seg.end)
+                if inside.any():
+                    share = float((off[inside] > spec.sub_margin).mean())
+                    if share >= spec.sub_share:
+                        seg = Segment(
+                            seg.start, seg.end, seg.team, "substitute", share, "position",
+                            seg.samples,
+                        )  # fmt: skip
+                        changed = True
+            segments.append(seg)
+        if changed:
+            track.segments = _merge_segments(segments)
+
+
+def _carry(result: dict[int, TrackTeams], model: TeamModel, spec: AssignSpec) -> None:
+    """Goalkeeper and referee marks carried (step 6 of the module docstring): to the
+    rest of the track where its colours change, and across track breaks to a track
+    starting soon and close by; changes ``result``."""
+    limited = set(spec.limits())
+    if spec.carry_gap <= 0 or not limited:
+        return
+    index = model.index
+    gap = spec.carry_gap * model.fps
+    starts = sorted((track.first, t) for t, track in result.items())
+    firsts = [f for f, _ in starts]
+    manual: dict[str, list[tuple[int, int, int]]] = {}
+    for t, track in result.items():
+        for seg in track.segments:
+            if seg.source == "manual" and seg.key in limited:
+                manual.setdefault(seg.key, []).append((seg.start, seg.end, t))
+
+    def period(frame: int) -> int | None:
+        pts = index.pts.get(frame)
+        if pts is None or not model.periods:
+            return None
+        return next((n for n, (a, b) in enumerate(model.periods) if a <= pts < b), -1)
+
+    def place(t: int, frame: int) -> tuple[np.ndarray | None, np.ndarray | None]:
+        """The track's feet on the pitch at ``frame`` and its box there."""
+        xy = None
+        ground = model.ground.get(t)
+        if ground is not None:
+            i = np.searchsorted(ground[0], frame)
+            if i < len(ground[0]) and ground[0][i] == frame and np.isfinite(ground[1][i]).all():
+                xy = ground[1][i]
+        people = index.people.get(frame)
+        box = None
+        if people is not None:
+            hit = np.flatnonzero(people[1] == t)
+            if len(hit):
+                box = people[2][hit[0]].astype(np.float64)
+        return xy, box
+
+    def take(u: int, head: Segment, seg: Segment) -> Segment | None:
+        """``head`` of track ``u`` carried as ``seg``'s class, unless another marked
+        segment holds the class then."""
+        held = any(
+            a <= head.end and head.start <= b and w != u for a, b, w in manual.get(seg.key, [])
+        )
+        if held:
+            return None
+        carried = Segment(head.start, head.end, seg.team, seg.role, 0.75, "carried", head.samples)
+        segments = result[u].segments
+        i = next(n for n, x in enumerate(segments) if x is head)
+        result[u].segments = _merge_segments([*segments[:i], carried, *segments[i + 1 :]])
+        return next(x for x in result[u].segments if x.start <= carried.start <= x.end)
+
+    queue = [
+        (t, seg)
+        for t, track in result.items()
+        for seg in track.segments
+        if seg.source == "manual" and seg.key in limited
+    ]
+    while queue:
+        t, seg = queue.pop()
+        if seg.end < result[t].last:
+            # The colours changed along the track: the same person, until a mark says
+            # otherwise (an identity switch is rarer than a shirt in other light).
+            segments = result[t].segments
+            nxt = next((x for x in segments if x.start > seg.end), None)
+            if nxt is not None and nxt.source not in ("manual", "carried"):
+                carried = take(t, nxt, seg)
+                if carried is not None:
+                    queue.append((t, carried))
+            continue
+        end_xy, end_box = place(t, seg.end)
+        best = None
+        lo = bisect.bisect_right(firsts, seg.end)
+        hi = bisect.bisect_right(firsts, seg.end + gap)
+        for first, u in starts[lo:hi]:
+            if u == t or period(first) != period(seg.end):
+                continue
+            head = result[u].segments[0]
+            if head.source in ("manual", "carried"):
+                continue
+            xy, box = place(u, first)
+            if end_xy is not None and xy is not None:
+                far = float(np.hypot(*(xy - end_xy)))
+                ok = far <= spec.carry_reach
+            elif end_box is not None and box is not None:
+                height = max(end_box[3] - end_box[1], 1.0)
+                cx = (box[0] + box[2]) / 2 - (end_box[0] + end_box[2]) / 2
+                far = float(np.hypot(cx, box[3] - end_box[3])) / height
+                ok = far <= spec.carry_heights
+            else:
+                continue
+            if ok and (best is None or far < best[0]):
+                best = (far, u, head)
+        if best is None:
+            continue
+        _, u, head = best
+        carried = take(u, head, seg)
+        if carried is not None:
+            queue.append((u, carried))
 
 
 def _merge_segments(segments: list[Segment]) -> list[Segment]:
@@ -670,6 +884,8 @@ def _limit(
         d = _distances(_unit(model.vectors[track_id][inside].mean(axis=0))[None], p)[0]
         if seg.source == "manual":
             return d, np.inf
+        if seg.source == "carried":
+            return d, 1e9  # beats the colours, not a mark
         own = d[keys.index(seg.key)]
         others = np.delete(d, keys.index(seg.key))
         margin = float(others.min() - own) if len(others) else 0.0
@@ -886,7 +1102,25 @@ def model_for_analysis(
         raise ValueError(f"{colors}: colour samples of another detection run")
     index = TrackIndex.build(frames if frames is not None else iter_records(analysis))
     samples = {f: r.samples for f, r in loaded.frames.items()}
-    return TeamModel(index, samples, fps=header.video.fps_nominal or 30.0)
+    from openpitch.core.schema.annotations import periods_for_analysis
+
+    return TeamModel(
+        index,
+        samples,
+        fps=header.video.fps_nominal or 30.0,
+        projector=_projector(analysis),
+        periods=periods_for_analysis(analysis),
+    )
+
+
+def _projector(analysis: Path):
+    """The calibrated pitch of an analysis's video, or None (not calibrated)."""
+    from openpitch.core.pitch.project import projector_for_analysis
+
+    try:
+        return projector_for_analysis(analysis)
+    except Exception:  # no calibration, no annotations: no pitch
+        return None
 
 
 def teams_for_analysis(

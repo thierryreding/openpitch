@@ -106,31 +106,29 @@ def name_team(
     """Set a team's label and display colour (``#rrggbb``) in the video's view; the
     other team keeps its entry. Returns the view's teams.
 
-    With ``period`` (1, 2, ... in time order), the label is set for that playing time
-    only (a game of a tournament day, docs/decisions/0026), and an empty label removes
-    it there; colours are the view's. Returns the teams as named in that playing time.
+    With ``period`` (1, 2, ... in time order), they are set for that playing time only
+    (a game of a tournament day, docs/decisions/0026 and 0030): an empty label or colour
+    removes it there, so the view's applies again. Returns the teams as named in that
+    playing time.
     """
     if team not in (0, 1):
         raise MarkError("team must be 0 or 1")
-    if period is not None:
-        if color is not None:
-            raise MarkError("a colour is the view's, not a playing time's")
-        annotations = annotations if annotations is not None else _annotations(video)
-        return _name_in_period(annotations, team, label, period, view_id)
-    if color is not None and not (
+    if color and not (
         len(color) == 7
         and color[0] == "#"
         and all(c in "0123456789abcdefABCDEF" for c in color[1:])
     ):
         raise MarkError(f"colour must be #rrggbb: {color!r}")
     annotations = annotations if annotations is not None else _annotations(video)
+    if period is not None:
+        return _name_in_period(annotations, team, label, color, period, view_id)
     view = annotations.view(view_id)
     teams = {t.id: t for t in (view.teams if view is not None else [])}
     old = teams.get(team) or TeamInfo(id=team)
     teams[team] = old.model_copy(
         update={
             **({"label": label} if label is not None else {}),
-            **({"color": color.lower()} if color is not None else {}),
+            **({"color": color.lower() or None} if color is not None else {}),
         }
     )
     result = [teams[k] for k in sorted(teams)]
@@ -139,7 +137,7 @@ def name_team(
 
 
 def _name_in_period(
-    annotations, team: int, label: str | None, period: int, view_id: str
+    annotations, team: int, label: str | None, color: str | None, period: int, view_id: str
 ) -> list[TeamInfo]:
     from openpitch.core.schema.annotations import period_events, teams_in
 
@@ -147,10 +145,17 @@ def _name_in_period(
     if not 1 <= period <= len(events):
         raise MarkError(f"no playing time {period} ({len(events)} marked)")
     event = events[period - 1]
-    if label is not None:
+    if label is not None or color is not None:
         named = {t.id: t for t in event.teams}
-        if label:
-            named[team] = TeamInfo(id=team, label=label)
+        old = named.get(team) or TeamInfo(id=team)
+        new = old.model_copy(
+            update={
+                **({"label": label or None} if label is not None else {}),
+                **({"color": color.lower() or None} if color is not None else {}),
+            }
+        )
+        if new.label or new.color:
+            named[team] = new
         else:
             named.pop(team, None)
         annotations.put(event.model_copy(update={"teams": [named[k] for k in sorted(named)]}))

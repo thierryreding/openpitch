@@ -85,7 +85,8 @@ def recording(tmp_path):
             event_type=PERIOD,
             pts_start=pts(32),
             pts_end=pts(58),
-            teams=[TeamInfo(id=0, label="Home 2")],
+            # Another team in kit 0, and kit 1 in its own colour (0030).
+            teams=[TeamInfo(id=0, label="Home 2"), TeamInfo(id=1, color="#00ff00")],
         )
     )
     ann.put(Event(event_type="goal", pts=pts(40), title="inside"))
@@ -214,8 +215,12 @@ def test_an_export_carries_everything_of_its_range(recording, tmp_path):
     view = ann.view()
     assert view.area == [(4, 40), (60, 40), (50, 20), (14, 20)]
     assert view.calibration.lens.cx == 32 and view.calibration.pose.position == (0, -30, 8)
-    # The game falls in the second playing time, which names team 0 on its own.
-    assert [(t.label, t.color) for t in view.teams] == [("Home 2", "#ff0000"), ("Away", None)]
+    # The game falls in the second playing time, which names team 0 on its own and
+    # colours team 1 on its own.
+    assert [(t.label, t.color) for t in view.teams] == [
+        ("Home 2", "#ff0000"),
+        ("Away", "#00ff00"),
+    ]
     titles = {e.title: e for e in ann.events}
     assert set(titles) == {"inside", "across the start", None}
     assert titles["inside"].pts == gi.pts_of(10)
@@ -300,8 +305,18 @@ def test_teams_named_per_playing_time(recording):
     ]
     with pytest.raises(MarkError, match="no playing time 3"):
         name_team(path, 0, label="x", period=3, annotations=ann)
+    # Colours per playing time (0030): the view's elsewhere, an empty one removes it.
+    assert [t.color for t in teams_at(ann, pts(10))] == ["#ff0000", None]
+    assert [t.color for t in teams_at(ann, pts(40))] == ["#ff0000", "#00ff00"]
+    colored = name_team(path, 0, color="#0000FF", period=1, annotations=ann)
+    assert [(t.label, t.color) for t in colored] == [("Home", "#0000ff"), ("Away", None)]
+    assert [t.color for t in teams_at(ann, pts(40))] == ["#ff0000", "#00ff00"]
+    assert [t.color for t in name_team(path, 0, color="", period=1, annotations=ann)] == [
+        "#ff0000",
+        None,
+    ]
     with pytest.raises(MarkError, match="colour"):
-        name_team(path, 0, color="#00ff00", period=1, annotations=ann)
+        name_team(path, 0, color="green", period=1, annotations=ann)
     # Only playing time has team names.
     with pytest.raises(ValueError, match="only playing time"):
         Event(pts=pts(3), teams=[TeamInfo(id=0, label="x")])

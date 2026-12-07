@@ -56,7 +56,8 @@ class Position:
     outside: bool
     #: Filled in between detections (the chosen ball across a gap).
     interpolated: bool = False
-    #: player, goalkeeper, referee, other, from the team assignment (None: unknown).
+    #: player, goalkeeper, substitute, referee, other, from the team assignment (None:
+    #: unknown).
     role: str | None = None
     #: Meters per pixel at the ground point: the Jacobian of pixels to the pitch,
     #: ``(dx/du, dx/dv, dy/du, dy/dv)``, and the box's height (px). Only filled when

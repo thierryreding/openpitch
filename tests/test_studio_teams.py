@@ -124,6 +124,12 @@ def test_a_team_drawn_in_one_players_shirt_colour(app, window, monkeypatch):
     window.cancel_mark()
 
 
+def test_substitutes_are_named_and_drawn_faded(app, window):
+    assert window._class_name("0s") == window._class_name("0") + " substitute"
+    team, sub = window._class_color("0"), window._class_color("0s")
+    assert sub != team and sub.startswith("#") and len(sub) == 7
+
+
 def test_next_team_conflict_seeks_to_it(app, window):
     from openpitch.core.teams.assign import Conflict
 
@@ -156,8 +162,10 @@ def test_name_teams_for_the_whole_video_or_one_playing_time(app, window, monkeyp
     def run(dialog):
         if typed.get("period"):
             dialog.game.setChecked(True)
-        assert dialog.colors[0].isEnabled() == (not dialog.for_period)
+        assert dialog.colors[0].isEnabled()
         dialog.names[0].setText(typed["name"])
+        if "color" in typed:
+            dialog.colors[1].setText(typed["color"])
         return True
 
     monkeypatch.setattr(studio_teams.TeamNamesDialog, "exec", run)
@@ -174,3 +182,26 @@ def test_name_teams_for_the_whole_video_or_one_playing_time(app, window, monkeyp
     assert window._class_name("0") == "Blue 2"
     window.seek(1)  # outside the playing time: the whole video's name
     assert window._class_name("0") == "Blue"
+
+    # A colour for the game only (0030): team 1 in the game's kit there.
+    window.seek(n // 2 + 1)
+    typed.update(name="Blue 2", color="#00ff00")
+    window.name_teams()
+    assert window._class_color("1") == "#00ff00"
+    window.seek(1)
+    assert window._class_color("1") != "#00ff00"
+    assert window._class_name("0") == "Blue"
+
+    # Picking a shirt colour in the game colours the game, which has its own entry.
+    window.seek(n // 2 + 1)
+    x1, y1, x2, y2 = _boxes(0)[4]
+    person = window._person_at((x1 + x2) / 2, (y1 + y2) / 2, 0)
+    key = window.teams.at(person.track_id, 0).key
+    window._team_color_from(person, key)
+    from openpitch.core.schema.annotations import period_events
+
+    own = {t.id: t.color for t in period_events(window.annotations)[0].teams}
+    if key == "1":
+        assert own[1] not in (None, "#00ff00")
+    else:  # team 0's game entry has its own name: the game gets the colour
+        assert own[0] is not None

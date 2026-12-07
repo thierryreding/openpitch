@@ -38,6 +38,8 @@ FALLBACK = {
     "1": "#4aa8ff",
     "0g": "#ff9a30",
     "1g": "#30e0ff",
+    "0s": "#ffb0b0",
+    "1s": "#b0d8ff",
     "r": "#202020",
     "o": "#b0b0b0",
 }
@@ -254,6 +256,15 @@ class TeamTools:
                 return n
         return None
 
+    def _period_has_own(self, period: int, team: int) -> bool:
+        """Whether playing time ``period`` names or colours ``team`` on its own (0030)."""
+        from openpitch.core.schema.annotations import period_events
+
+        if self.annotations is None:
+            return False
+        events = period_events(self.annotations)
+        return 1 <= period <= len(events) and any(t.id == team for t in events[period - 1].teams)
+
     def name_teams(self) -> None:
         from openpitch.core.teams.marks import MarkError, name_team
 
@@ -270,10 +281,17 @@ class TeamTools:
             for team in (0, 1):
                 label, color = dialog.values(team)
                 if dialog.for_period:
+                    # What equals the whole video's is not the game's own.
+                    own = base.get(team)
+                    if own is not None and label == (own.label or ""):
+                        label = ""
+                    if color.lower() == ((own.color if own else None) or ""):
+                        color = ""
                     name_team(
                         self.video.path,
                         team,
                         label=label,
+                        color=color,
                         annotations=self.annotations,
                         view_id=view_id,
                         period=period,
@@ -299,7 +317,7 @@ class TeamTools:
             return "Referee" if role == "referee" else "Other"
         info = self._team_infos().get(team)
         name = info.label if info is not None and info.label else "Team " + "AB"[team]
-        return name if role == "player" else f"{name} goalkeeper"
+        return name if role == "player" else f"{name} {role}"
 
     def _team_mark_layer(self):
         """The team marks as a timeline layer, each in its class's colour."""
@@ -317,6 +335,9 @@ class TeamTools:
 
     def _class_color(self, key: str) -> str:
         team, role = CLASSES[key]
+        if role == "substitute":
+            # The team's colour, faded: on the bench, not on the pitch (0030).
+            return _faded(self._class_color(str(team)))
         info = self._team_infos().get(team) if team is not None else None
         if info is not None and info.color and role == "player":
             return info.color
@@ -512,6 +533,9 @@ class TeamTools:
             self.statusBar().showMessage("No shirt colours sampled for this player")
             return
         team = int(key)
+        period = self._period_at_cursor()
+        if period is not None and not self._period_has_own(period, team):
+            period = None  # the game follows the whole video: colour that
         try:
             name_team(
                 self.video.path,
@@ -519,6 +543,7 @@ class TeamTools:
                 color=color,
                 annotations=self.annotations,
                 view_id=self._team_view_id(),
+                period=period,
             )
         except (MarkError, OSError) as exc:
             QMessageBox.warning(self, "Team colour", str(exc))
@@ -526,6 +551,12 @@ class TeamTools:
         self.statusBar().showMessage(f"{self._class_name(key)} drawn in {color}")
         self._refresh_layers()
         self._update_overlay()
+
+
+def _faded(color: str) -> str:
+    """``color`` halfway to grey."""
+    r, g, b = (int(color[i : i + 2], 16) for i in (1, 3, 5))
+    return "#" + "".join(f"{(v + 0x90) // 2:02x}" for v in (r, g, b))
 
 
 def _same_box(a, b) -> bool:
@@ -548,12 +579,15 @@ class TeamNamesDialog(QDialog):
         )
         self.game.setEnabled(period is not None)
         self.game.setToolTip(
-            "Names for this game only, where the kits are worn by other teams than in"
-            " the rest of the video. Colours stay the whole video's. A game exported"
-            " from the video takes these names along."
+            "Names and colours for this game only, where the kits are worn by other"
+            " teams than in the rest of the video, or a team wears another kit. Left as"
+            " the whole video's, they follow it. A game exported from the video takes"
+            " these along."
         )
         has_own = period is not None and any(
-            current.get(k) is not None and current[k].label != (base.get(k) or _none(k)).label
+            current.get(k) is not None
+            and (current[k].label, current[k].color)
+            != ((base.get(k) or _none(k)).label, (base.get(k) or _none(k)).color)
             for k in (0, 1)
         )
         (self.game if has_own else self.whole).setChecked(True)
@@ -590,16 +624,14 @@ class TeamNamesDialog(QDialog):
         for team in (0, 1):
             info = source.get(team) or _none(team)
             self.names[team].setText(info.label or "")
-            base = self._base.get(team) or _none(team)
-            self.colors[team].setText(base.color or "")
-            self.colors[team].setEnabled(not self.for_period)
+            self.colors[team].setText(info.color or "")
 
     @property
     def for_period(self) -> bool:
         return self.game.isChecked()
 
     def values(self, team: int) -> tuple[str, str]:
-        """(name, colour) as typed; an empty name removes a playing time's own name."""
+        """(name, colour) as typed; empty ones remove a playing time's own."""
         return self.names[team].text().strip(), self.colors[team].text().strip()
 
 

@@ -268,6 +268,8 @@ uv run openpitch teams mark game.mp4 --analysis game.mp4.tracks.analysis.jsonl \
 uv run openpitch teams mark game.mp4 --frame 9000 --box 1999,1259,2020,1322 --role referee
 uv run openpitch teams name game.mp4 --team 0 --label Home --color "#1030a0"
 uv run openpitch teams name day.mp4 --team 0 --label "Blue 2" --period 3
+uv run openpitch teams name day.mp4 --team 1 --color "#20a040" --period 3
+uv run openpitch teams mark game.mp4 --frame 9000 --box 80,1210,110,1290 --team 1 --role substitute
 uv run openpitch teams show game.mp4.tracks.analysis.jsonl --csv teams.csv
 uv run openpitch teams check game.mp4.tracks.analysis.jsonl
 ```
@@ -279,8 +281,8 @@ interrupted. Tracking again with other settings keeps the samples.
 `show` sorts the tracks by shirt colour into two teams, and lists the classes with their
 shirt colour, how many tracks each has, and the marks. Without marks the larger team is
 team 0, and goalkeepers and referees count as other. A mark tells it who someone is:
-`--team 0` or `1` for a player, `--role goalkeeper` with a team, `--role referee`, or
-`--role other`. One player of each team names the teams; one goalkeeper or referee finds
+`--team 0` or `1` for a player, `--role goalkeeper` or `--role substitute` with a team,
+`--role referee`, or `--role other` (coaches, spectators). One player of each team names the teams; one goalkeeper or referee finds
 the others in the same colours; and a mark always wins on the part of the track it is
 on (tracks that change person midway are split where the colours change). Marks go into
 the video's annotations, as the box at that frame, so they survive tracking again.
@@ -294,9 +296,22 @@ Studio's timeline, the frame, and which tracks were involved. A mark on the righ
 there settles it. `--referees 3` allows assistant referees; `--referees 0` and
 `--goalkeepers 0` turn the limits off (on `show` too).
 
+Substitutes wait at the line in their team's kit. On a calibrated pitch, a track sorted
+into a team whose feet stay more than 1 m off the playing area (the field, if there is
+one) most of the time is that team's substitute; a player taking a throw-in is off only
+briefly. A substitute's mark corrects that person only: it teaches no colours, since
+the shirt is the team's. Marking a substitute in the team's kit as other would teach
+"other" the kit's colours.
+
+A goalkeeper's or referee's mark carries on: along its track where the shirt's colours
+change (fog, shade), and to the track that starts within 2 s and 3 m of where the
+marked one ended (a track break), until the next mark. `show` lists these carried
+segments and counts the substitutes found by position.
+
 `name` sets a team's name and drawing colour. Team 0 and 1 are the two kits: on a
-tournament day, where the same kits are worn by different teams from game to game,
-`--period N` names a team in playing time N only (an empty `--label` removes it there).
+tournament day, where the same kits are worn by different teams from game to game, or
+the other team wears another kit, `--period N` names or colours a team in playing time
+N only (an empty `--label` or `--color` removes it there).
 
 `openpitch pitch positions` fills its `team` column, and adds `role`, once there are
 colour samples.
