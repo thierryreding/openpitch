@@ -142,6 +142,44 @@ def test_interpolated_balls_are_scored_apart(tmp_path):
     assert "interpolated: 3 frames, precision 33%" in result.output
 
 
+def test_filled_in_balls_by_their_gap_ends(tmp_path):
+    def filled(x, y):
+        return ball(x, y, track=1).model_copy(update={"interpolated": True})
+
+    path = tmp_path / "g.mp4.tracks.analysis.jsonl"
+    with AnalysisWriter.open(path, Header(video=VIDEO, params={"stage": "track", "ball": {}})) as w:
+        frames = {
+            # Track 1 rests at (300, 300); the ball is at (100, 100), a candidate.
+            0: [ball(300, 300, track=1)],
+            1: [filled(300, 300), ball(100, 100)],
+            2: [ball(301, 300, track=1)],
+            # Track 1 moves from (100, 100) to (300, 100); the ball stayed at the start.
+            3: [ball(100, 100, track=1)],
+            4: [filled(150, 100)],
+            5: [filled(200, 100)],
+            6: [ball(300, 100, track=1)],
+        }
+        for f, dets in frames.items():
+            w.write(Frame(frame=f, pts=f, detections=dets))
+    labels = Labels.open(
+        tmp_path / "g.mp4.labels.jsonl",
+        VideoRef(content_hash=HASH, path_hint="g.mp4", time_base="1/30"),
+    )
+    labels.set_ball(1, 1, (95, 95, 105, 105))
+    labels.set_ball(4, 4, (95, 95, 105, 105))
+    labels.set_ball(5, 5, (195, 95, 205, 105))  # on the line: right
+    s = score_ball(Analysis.load(path), labels, frames=True)
+    g = s.gaps
+    assert (g.still, g.still_correct) == (1, 0)
+    assert (g.moving, g.moving_correct, g.moving_at_end) == (2, 1, 1)
+    assert g.wrong_with_candidate == 1
+    by = {e.frame: e for e in s.errors}
+    assert by[1].gap_frames == 1 and by[1].ends_apart == pytest.approx(0.1)
+    assert by[4].gap_frames == 2 and by[4].ends_apart == pytest.approx(20.0)
+    result = CliRunner().invoke(main, ["eval", str(path), "--labels", str(labels.path)])
+    assert "gap ends at one spot: 1 (0 right); apart: 2 (1 right, 1 wrong" in result.output
+
+
 def test_eval_lists_the_wrong_frames(tmp_path):
     analysis = Analysis.load(_analysis(tmp_path / "g.mp4.tracks.analysis.jsonl"))
     labels = _labels(labels_path(tmp_path / "g.mp4"))

@@ -103,6 +103,14 @@ def eval_cmd(
                 f" recall {part.recall:.0%} ({part.correct} right, {part.wrong_place} elsewhere,"
                 f" {part.when_none} with no ball there, {part.on_negatives} on labeled non-balls)"
             )
+        g = s.gaps
+        if g.still or g.moving:
+            click.echo(
+                f"      gap ends at one spot: {g.still} ({g.still_correct} right);"
+                f" apart: {g.moving} ({g.moving_correct} right, {g.moving_at_end} wrong with"
+                f" the ball at one end); wrong while the detector had the ball:"
+                f" {g.wrong_with_candidate}"
+            )
     else:
         click.echo("  no ball chosen: run 'openpitch track' to score ball selection")
     if list_frames and s.chosen_scored:
@@ -135,6 +143,8 @@ def _echo_errors(errors) -> None:
             what += f", {e.distance:.0f} px from the label"
         if e.interpolated:
             what += ", filled in"
+            if e.gap_frames is not None and e.ends_apart is not None:
+                what += f" ({e.gap_frames} frames, ends {e.ends_apart:.0f} ball sizes apart)"
         if e.kind != "no_ball":
             what += (
                 ", the detector had it (ball selection)"

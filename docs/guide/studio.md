@@ -586,7 +586,10 @@ uv run openpitch eval game.mp4.tracks.analysis.jsonl
 
 prints how often the detector found the ball and how often the chosen ball was right:
 in all, where it was detected, and where tracking filled it in between two detections
-(the dashed ring). Add `--frames` to list every frame where the chosen ball was wrong,
+(the dashed ring). The filled-in ones are split by the two ends of their gap: at one spot
+(the path rested on something, and the fill sits there too) or apart (the ball moved; a
+wrong fill with your label at one end means the ball was kicked during the gap). Add
+`--frames` to list every frame where the chosen ball was wrong,
 with its time on the timeline: the ball chosen elsewhere, chosen when you labeled no
 ball, or not chosen at all, and whether the detector had found it (then ball selection
 picked the wrong candidate) or not. Look at those frames to check your label first.

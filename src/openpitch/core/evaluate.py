@@ -13,6 +13,10 @@ detector is scored on real detections only; the chosen ball is scored as a whole
 separately, where it was detected and where tracking filled it in across a gap
 (``interpolated``): a label there tells whether the filled-in position was on the ball.
 
+Filled-in positions are also split by their gap's two ends (``GapScores``): ends at one
+spot (the path rested there, so the fill is too) or apart (the ball moved; a ball labeled
+at one end was kicked during the gap, which a straight line cannot follow).
+
 With ``frames``, the scores also list each frame the chosen ball got wrong (``errors``),
 so that the frames can be looked at: was the label right, and what went wrong.
 """
@@ -43,6 +47,25 @@ class ChosenScores(BaseModel):
     recall: float = 0.0
 
 
+#: Gap ends this close (in ball sizes) are at one spot; a label this close to one end is at it.
+SAME_SPOT = 2.0
+
+
+class GapScores(BaseModel):
+    """The filled-in chosen ball on frames with a labeled ball, by its gap's ends."""
+
+    #: Both ends at one spot.
+    still: int = 0
+    still_correct: int = 0
+    #: Ends apart.
+    moving: int = 0
+    moving_correct: int = 0
+    #: Wrong, ends apart, with the labeled ball at one end.
+    moving_at_end: int = 0
+    #: Wrong, while one of the detector's candidates was on the ball.
+    wrong_with_candidate: int = 0
+
+
 class FrameError(BaseModel):
     """A labeled frame where the chosen ball was wrong."""
 
@@ -64,6 +87,10 @@ class FrameError(BaseModel):
     candidate_on_ball: bool = False
     #: The chosen ball is on a box labeled "not a ball".
     on_negative: bool = False
+    #: Interpolated: analyzed frames between the gap's ends, and how far apart the ends
+    #: are (in sizes of the labeled ball).
+    gap_frames: int | None = None
+    ends_apart: float | None = None
 
 
 class BallScores(BaseModel):
@@ -91,6 +118,7 @@ class BallScores(BaseModel):
     #: The chosen ball where it was detected, and where it was interpolated.
     detected: ChosenScores = Field(default_factory=ChosenScores)
     interpolated: ChosenScores = Field(default_factory=ChosenScores)
+    gaps: GapScores = Field(default_factory=GapScores)
     #: With ``frames``: the frames the chosen ball got wrong, in order.
     errors: list[FrameError] = []
 
@@ -103,6 +131,32 @@ def _center(det: Detection) -> tuple[float, float]:
 def _on(det: Detection, label: Label, tolerance: float) -> bool:
     (x, y), (lx, ly) = _center(det), label.center
     return float(np.hypot(x - lx, y - ly)) <= max(3.0, tolerance * label.size)
+
+
+def _distance(a: tuple[float, float], b: tuple[float, float]) -> float:
+    return float(np.hypot(a[0] - b[0], a[1] - b[1]))
+
+
+def _gap_ends(
+    analysis: Analysis, order: list[int], i: int, det: Detection, reach: int = 1000
+) -> tuple[Detection, Detection, int] | None:
+    """The detected ends of the gap that the interpolated ``det`` (on ``order[i]``) fills:
+    the nearest analyzed frames before and after with the same track detected, and the
+    number of analyzed frames between them."""
+
+    def end(step: int) -> tuple[Detection, int] | None:
+        j = i + step
+        while 0 <= j < len(order) and abs(j - i) <= reach:
+            for d in analysis.frames[order[j]].detections:
+                if d.cls == BALL and d.track_id == det.track_id and not d.interpolated:
+                    return d, j
+            j += step
+        return None
+
+    before, after = end(-1), end(1)
+    if before is None or after is None:
+        return None
+    return before[0], after[0], after[1] - before[1] - 1
 
 
 def _error(
@@ -150,6 +204,9 @@ def score_ball(
     n_frames = with_ball = without_ball = 0
     candidate_hits = 0
     parts = {False: ChosenScores(), True: ChosenScores()}  # by interpolated
+    gaps = GapScores()
+    order = sorted(analysis.frames)
+    where = {f: i for i, f in enumerate(order)}
     for f in labels.done_frames(BALL):
         frame = analysis.frames.get(f)
         if frame is None or not in_periods(frame.pts, periods):
@@ -174,7 +231,26 @@ def score_ball(
             part.chosen += 1
             negative = any(_on(d, n, tolerance) for n in negatives)
             part.on_negatives += negative
-            if any(_on(d, b, tolerance) for b in balls):
+            right = any(_on(d, b, tolerance) for b in balls)
+            ends = _gap_ends(analysis, order, where[f], d) if d.interpolated and balls else None
+            apart = None
+            if ends is not None:
+                a, b, n = ends
+                scale = max(balls[-1].size, 1.0)
+                apart = _distance(_center(a), _center(b)) / scale
+                at_end = (
+                    min(_distance(_center(e), balls[-1].center) for e in (a, b)) / scale
+                    <= SAME_SPOT
+                )
+                if apart <= SAME_SPOT:
+                    gaps.still += 1
+                    gaps.still_correct += right
+                else:
+                    gaps.moving += 1
+                    gaps.moving_correct += right
+                    gaps.moving_at_end += not right and at_end
+                gaps.wrong_with_candidate += not right and hit
+            if right:
                 part.correct += 1
                 continue
             if balls:
@@ -182,9 +258,12 @@ def score_ball(
             else:
                 part.when_none += 1
             if frames:
-                errors.append(
-                    _error(frame, t, "elsewhere" if balls else "no_ball", balls, hit, d, negative)
+                error = _error(
+                    frame, t, "elsewhere" if balls else "no_ball", balls, hit, d, negative
                 )
+                if ends is not None:
+                    error.gap_frames, error.ends_apart = ends[2], apart
+                errors.append(error)
         if frames and chosen_scored and balls and not picked:
             errors.append(_error(frame, t, "missed", balls, hit))
     on_spares = 0
@@ -226,6 +305,7 @@ def score_ball(
         detector_recall=candidate_hits / with_ball if with_ball else 0.0,
         detected=detected,
         interpolated=interpolated,
+        gaps=gaps,
         errors=errors,
     )
 
