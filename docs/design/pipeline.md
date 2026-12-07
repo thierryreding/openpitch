@@ -659,6 +659,11 @@ or the goalkeeper of team 0 or 1, a referee, or other (coaches, substitutes, spe
   runs split the track into segments (identity switches), with the boundary halfway
   between samples. A segment's confidence is its majority's share of its votes, lower
   for fewer than 3 samples.
+- A class's colour (drawn for boxes and in the pitch view until a team is given one)
+  is the median, per CIELAB channel, of its members' samples' main colours. The
+  densest colour of all their colours, as first built, drew a light green kit washed out
+  by the sun as near white (its palest shades and the collars bunch up), next to a white
+  kit drawn white.
 - A mark sets its segment's class (source `manual`, confidence 1); two marks of
   different classes on one segment split it halfway between them.
 - Limits: at most one referee and one goalkeeper per team at once (`AssignSpec`;

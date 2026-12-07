@@ -616,7 +616,14 @@ def _assign(model: TeamModel, marks: list, spec: AssignSpec) -> TeamAssignment:
         n_marks = sum(1 for m in mark_results if m.key == key)
         if not tracks and not n_marks and key not in prototypes:
             continue
-        colors = [c for t in tracks for cs in model.colors.get(t, []) for c in cs]
+        # Each sample's main colour: a white collar or a highlight is small but tightly
+        # bunched, and would outweigh a green shirt spread out by light and shade.
+        colors = [
+            (*max(cs, key=lambda c: c[3])[:3], 1.0)
+            for t in tracks
+            for cs in model.colors.get(t, [])
+            if len(cs)
+        ]
         classes[key] = ClassInfo(key, team, role, _class_color(colors), len(tracks), n_marks)
     return TeamAssignment(classes, result, mark_results, conflicts)
 
@@ -762,18 +769,13 @@ def _blocked(
 
 
 def _class_color(colors: list) -> str | None:
-    """The most common shirt colour of a class: the densest of its members' dominant
-    colours (weighted), averaged with its neighbours."""
+    """The typical shirt colour of a class: the median, per CIELAB channel, of its
+    members' samples' main colours. Not the densest colour: a light kit washed out by
+    the sun spreads over many shades, and its palest ones bunch up close to white."""
     if not colors:
         return None
-    c = np.asarray(colors, np.float64).reshape(-1, 4)
-    if len(c) > 1500:
-        c = c[np.linspace(0, len(c) - 1, 1500).astype(int)]
-    lab, w = c[:, :3], c[:, 3]
-    d = _distances(lab, lab)
-    density = (w[None] * (d < 12)).sum(axis=1)
-    near = d[int(np.argmax(density))] < 12
-    return lab_hex((lab[near] * w[near, None]).sum(axis=0) / w[near].sum())
+    lab = np.asarray(colors, np.float64).reshape(-1, 4)[:, :3]
+    return lab_hex(np.median(lab, axis=0))
 
 
 CSV_FIELDS = [
