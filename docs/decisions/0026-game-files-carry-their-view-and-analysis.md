@@ -1,6 +1,6 @@
 # 0026: Files exported from a recording carry its view and analysis along
 
-- Status: accepted
+- Status: accepted; colours staying the view's superseded by [0030](0030-substitutes-carried-marks-and-colours-per-game.md)
 - Date: 2026-12-06
 
 ## Context

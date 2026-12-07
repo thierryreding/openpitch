@@ -1,6 +1,6 @@
 # 0020: Teams come from shirt colours, seeded and corrected by marks in the annotations
 
-- Status: accepted
+- Status: accepted; classes amended by [0030](0030-substitutes-carried-marks-and-colours-per-game.md) (substitutes, carried marks)
 - Date: 2026-11-26
 
 ## Context

@@ -1,6 +1,6 @@
 # 0030: Substitutes per team, marks that carry across track breaks, colours per game
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-07
 
 ## Context
