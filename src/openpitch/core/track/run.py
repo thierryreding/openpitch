@@ -42,7 +42,15 @@ from openpitch.core.schema.analysis import (
     read_header,
 )
 from openpitch.core.schema.annotations import in_periods
-from openpitch.core.track.ball import BallSpec, FixedSpots, fill, fixed_spots, gaps, select_ball
+from openpitch.core.track.ball import (
+    BallSpec,
+    FixedSpots,
+    fill,
+    fixed_spots,
+    gap_plan,
+    gaps,
+    select_ball,
+)
 from openpitch.core.track.bytetrack import ByteTracker, TrackerSpec
 
 #: Classes that the player tracker leaves alone (the ball has its own selection).
@@ -298,7 +306,10 @@ def _ball_ids(
         ba, bb = np.array(boxes_of[a][ka]), np.array(boxes_of[b][kb])
         sa, sb = ba[2:] - ba[:2], bb[2:] - bb[:2]
         conf = min(confs[a][ka], confs[b][kb])
-        for f in range(a + 1, b):
+        for f, k in gap_plan(t, candidates, fixed, chosen, segment, a, b, spec):
+            if k is not None:  # a candidate the path left out: the ball, detected
+                ids[keys[f][0]] = {keys[f][1][k]: int(segment[a]) + 1}
+                continue
             centre = fill(t[f], t[a], t[b], ca, cb)
             x, y = apply(np.linalg.inv(warp_of(f)), centre[None])[0]
             w, h = fill(t[f], t[a], t[b], sa, sb) / 2

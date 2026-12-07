@@ -42,8 +42,15 @@ docs/design/pipeline.md, "Ball"):
    plausible path. Segments with fewer than ``min_detections`` are dropped.
 5. **Gaps.** The detector misses a small, blurred ball now and then, so a path is
    chosen in short runs. Between two chosen candidates of one segment, the analyzed
-   frames without one get an interpolated position if the ball was missed for at most
-   ``fill_gap`` seconds (``gaps``; the tracking job interpolates, ``fill``).
+   frames without one are filled in if the ball was missed for at most ``fill_gap``
+   seconds (``gaps``, ``gap_plan``). A candidate within ``fill_snap`` ball sizes of the
+   straight line between the ends (``fill``), left out by the path for its low score,
+   is taken as the ball there. Without one, the frame gets the position on the line
+   only if the ball crossed the gap as it moved before and after it: the path's
+   velocity into one end reaches the other end within ``fill_still`` ball sizes (a ball
+   at rest passes). A ball kicked during the gap does not, and the line misses it
+   (measured on labeled matches: 29 of 32 fills across ends apart were wrong without a
+   candidate near), so no ball is better than a wrong one.
 
 Sizes are in ball sizes (the candidate's box), times in seconds, so the settings hold
 for any resolution and frame rate. Only for cameras that do not move: on a panning
@@ -99,6 +106,11 @@ class BallSpec(BaseModel):
     #: Longest time without the ball (seconds) that is filled in between two chosen
     #: candidates of one segment; 0: no filling.
     fill_gap: float = 0.5
+    #: A candidate this close to the filled-in position (in ball sizes) is taken instead.
+    fill_snap: float = 2.0
+    #: Without a candidate, a gap is filled in on the line only if the path's velocity
+    #: into one end carries the ball to within this many ball sizes of the other end.
+    fill_still: float = 2.0
     #: A spot with candidates in at least this share of the playing time's slices is a
     #: fixed object (a cone), never the ball; 0: no such test.
     fixed_share: float = 0.9
@@ -416,6 +428,78 @@ def gaps(
         if times[b] - times[a] - step <= max_gap + 1e-9:
             out.append((int(a), int(b)))
     return out
+
+
+def gap_plan(
+    times: np.ndarray,
+    candidates: list[np.ndarray],
+    fixed: list[np.ndarray] | None,
+    chosen: np.ndarray,
+    segment: np.ndarray,
+    a: int,
+    b: int,
+    spec: BallSpec,
+) -> list[tuple[int, int | None]]:
+    """How to fill the gap between the chosen candidates of frames ``a`` and ``b``:
+    ``(f, k)`` takes candidate ``k`` of frame ``f`` as the ball, ``(f, None)`` the
+    position on the line (``fill``); frames left out stay without a ball."""
+    ea, eb = candidates[a][int(chosen[a])], candidates[b][int(chosen[b])]
+    size = max((ea[SIZE] + eb[SIZE]) / 2, 1.0)
+    steady = _steady(times, candidates, chosen, segment, a, b, spec.fill_still * size)
+    plan: list[tuple[int, int | None]] = []
+    for f in range(a + 1, b):
+        at = fill(times[f], times[a], times[b], ea[:2], eb[:2])
+        rows = candidates[f]
+        k = None
+        if len(rows):
+            far = np.hypot(rows[:, X] - at[0], rows[:, Y] - at[1]) / size
+            if fixed is not None and len(fixed[f]):
+                far = np.where(fixed[f], np.inf, far)
+            near = np.flatnonzero(far <= spec.fill_snap)
+            if len(near):
+                k = int(near[np.argmin(far[near])])
+        if k is not None or steady:
+            plan.append((f, k))
+    return plan
+
+
+def _steady(
+    times: np.ndarray,
+    candidates: list[np.ndarray],
+    chosen: np.ndarray,
+    segment: np.ndarray,
+    a: int,
+    b: int,
+    reach: float,
+) -> bool:
+    """Whether the ball crossed the gap from ``a`` to ``b`` as it moved before and after
+    it: the velocity of the path into ``a`` (and out of ``b``) carries it to within
+    ``reach`` pixels of the other end. A ball at rest passes; a kick in the gap does
+    not. With no path on either side, only a ball at rest (ends within ``reach``) does."""
+
+    def at(f: int) -> np.ndarray:
+        return candidates[f][int(chosen[f])][:2]
+
+    def neighbour(f: int, step: int) -> int | None:
+        g = f + step
+        while 0 <= g < len(chosen) and segment[g] == segment[f]:
+            if chosen[g] >= 0:
+                return g
+            g += step
+        return None
+
+    pa, pb = at(a), at(b)
+    checks = []
+    for end, other, step in ((a, b, -1), (b, a, 1)):
+        n = neighbour(end, step)
+        if n is None or times[end] == times[n]:
+            continue
+        v = (at(end) - at(n)) / (times[end] - times[n])
+        guess = at(end) + v * (times[other] - times[end])
+        checks.append(float(np.hypot(*(guess - at(other)))) <= reach)
+    if not checks:
+        return float(np.hypot(*(pa - pb))) <= reach
+    return all(checks)
 
 
 def fill(t: float, ta: float, tb: float, a: np.ndarray, b: np.ndarray) -> np.ndarray:

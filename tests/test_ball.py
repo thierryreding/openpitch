@@ -9,6 +9,7 @@ from openpitch.core.track.ball import (
     FixedSpots,
     fill,
     fixed_spots,
+    gap_plan,
     gaps,
     haunted_candidates,
     in_area,
@@ -148,6 +149,45 @@ def test_gaps_to_fill():
     assert gaps(times, segment, 0.0) == []
     period[29:] = 1  # a period boundary within the gap
     assert gaps(times, segment, 0.5, period) == [(1, 5), (6, 22), (26, 28)]
+
+
+def _gap_path(positions, missed=(), extra=None):
+    """Candidates of a path of one segment (x per frame, y 100, size 10), missed in the
+    frames of ``missed``; ``extra``: frame -> more candidates (x, y)."""
+    n = len(positions)
+    candidates, chosen = [], np.full(n, -1)
+    for f, x in enumerate(positions):
+        rows = [] if f in missed else [(x, 100.0, 0.5, 10.0)]
+        if rows:
+            chosen[f] = 0
+        rows += [(ex, ey, 0.06, 10.0) for ex, ey in (extra or {}).get(f, [])]
+        candidates.append(np.array(rows, np.float64).reshape(-1, 4))
+    return np.arange(n) / FPS, candidates, chosen, np.zeros(n, int)
+
+
+def test_a_gap_is_filled_where_the_ball_moved_steadily():
+    spec = BallSpec()
+    # Moving 4 px a frame, missed for 3 frames: on the line.
+    t, c, chosen, seg = _gap_path([4.0 * f for f in range(10)], missed={4, 5, 6})
+    assert gap_plan(t, c, None, chosen, seg, 3, 7, spec) == [(4, None), (5, None), (6, None)]
+    # At rest: filled too.
+    t, c, chosen, seg = _gap_path([50.0] * 10, missed={4, 5, 6})
+    assert len(gap_plan(t, c, None, chosen, seg, 3, 7, spec)) == 3
+
+
+def test_a_kick_in_the_gap_is_not_filled_on_the_line():
+    spec = BallSpec()
+    # At rest at 50, then 300 px further after the gap, moving on from there: kicked.
+    xs = [50.0] * 4 + [0.0] * 3 + [350.0 + 30 * i for i in range(3)]
+    t, c, chosen, seg = _gap_path(xs, missed={4, 5, 6})
+    assert gap_plan(t, c, None, chosen, seg, 3, 7, spec) == []
+    # A weak candidate the path left out near the line is the ball there.
+    t, c, chosen, seg = _gap_path(xs, missed={4, 5, 6}, extra={5: [(210.0, 105.0), (900, 100)]})
+    assert gap_plan(t, c, None, chosen, seg, 3, 7, spec) == [(5, 0)]
+    # Not at a fixed spot (a cone).
+    fixed = [np.zeros(len(rows), bool) for rows in c]
+    fixed[5][0] = True
+    assert gap_plan(t, c, fixed, chosen, seg, 3, 7, spec) == []
 
 
 def test_fill_is_linear_in_time():

@@ -387,6 +387,20 @@ real ball among them (`openpitch.core.track.ball`).
   (about 250 s for 55500 frames). Its 125 labels, all from reviewing the chosen ball
   before filling, are at detected frames only, so the filled-in positions are not
   scored yet: a review now also shows filled-in balls.
+- Not every gap is a straight line. On two cameras of a later day (stride 2, labels on
+  both), filled-in balls were right in 7% and 24% of labeled frames. Split by the gap's
+  ends: where they lay apart and no candidate was near the line, 29 of 32 fills over
+  three labeled recordings were wrong, most with the label at one end (the ball was
+  kicked during the gap); where they lay at one spot, the path itself rested on
+  something that was not the ball (`openpitch eval` prints this split). So a gap frame
+  now takes a candidate within `fill_snap` (2) ball sizes of the line as the ball (one
+  the path left out for its low score, never at a fixed spot), and gets the position
+  on the line only if the ball crossed the gap as it moved around it: the path's
+  velocity into one end carries it to within `fill_still` (2) ball sizes of the other
+  end, on both sides where the path has a frame beyond the end (a ball at rest passes;
+  a kick does not). Else the frame stays without a ball. Chosen-ball precision went
+  from 60% to 67% and from 54% to 65%, recall from 57% to 56% and 47% to 45%; filled-in
+  frames from about 20000 to 8000 per camera.
 - Static camera only: on a panning camera static spots move in the picture (camera-
   motion compensation, phase 4). A football-trained ball model would help on both.
 - Detection files grow with the candidates: about 1.7 MB per 10 s tiled at 30
