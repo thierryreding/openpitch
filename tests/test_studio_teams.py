@@ -90,6 +90,40 @@ def test_boxes_in_team_colours_and_marking(app, window, monkeypatch):
     assert not window.marking_teams
 
 
+def test_a_team_drawn_in_one_players_shirt_colour(app, window, monkeypatch):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    from openpitch.core.teams.assign import track_color
+
+    window.mark_teams_action.trigger()
+    x1, y1, x2, y2 = _boxes(0)[0]  # a player of a team
+    person = window._person_at((x1 + x2) / 2, (y1 + y2) / 2, 0)
+    key = window.teams.at(person.track_id, 0).key
+    assert key in ("0", "1")
+    offered = []
+
+    def choose(self, d, current, marked):
+        offered.append(current)
+        return "color"
+
+    monkeypatch.setattr(type(window), "_choose_class", choose)
+    window.view.grab()
+    QTest.mouseClick(
+        window.view,
+        Qt.MouseButton.LeftButton,
+        pos=window.view.to_widget((x1 + x2) / 2, (y1 + y2) / 2).toPoint(),
+    )
+    app.processEvents()
+    assert offered == [key]
+    expected = track_color(window.team_model, person.track_id)
+    view = Annotations.load(annotations_path(window.video.path)).view()
+    assert {t.id: t.color for t in view.teams}[int(key)] == expected
+    assert window.view.team_colors[0] == expected
+    assert Annotations.load(annotations_path(window.video.path)).marks == []
+    window.cancel_mark()
+
+
 def test_next_team_conflict_seeks_to_it(app, window):
     from openpitch.core.teams.assign import Conflict
 

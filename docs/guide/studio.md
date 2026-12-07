@@ -493,7 +493,9 @@ others as players. Analysis > Next team conflict (**Shift+T**) jumps to the next
 moment; mark who is who there with T.
 
 Analysis > Name teams… names the two teams (the two kits) and sets the colour they are
-drawn in. On a tournament day the same kits are worn by different teams from game to
+drawn in. Studio picks a colour from all the team's shirts, which fog or a low
+sun can wash out; to take one player's instead, click a typical player in a clear
+stretch while marking teams (T) and choose "Draw … in this player's shirt colour". On a tournament day the same kits are worn by different teams from game to
 game: put the cursor in a game's playing time and choose "Playing time only" to name
 the teams of that game; outside it the names of the whole video apply. An exported game
 (below, "Export clips") takes its names along.

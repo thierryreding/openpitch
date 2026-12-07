@@ -438,7 +438,8 @@ class TeamTools:
         return int(frames[max(0, i)])
 
     def _choose_class(self, detection: Detection, current: str | None, marked: bool):
-        """Ask which class a person is: a class key, "remove" (the mark), or None."""
+        """Ask which class a person is: a class key, "remove" (the mark), "color" (draw
+        the person's team in their shirt colour), or None."""
         menu = QMenu(self)
         chosen = {}
         for key in CLASSES:
@@ -449,6 +450,10 @@ class TeamTools:
         if marked:
             menu.addSeparator()
             chosen[menu.addAction("Remove the mark")] = "remove"
+        if current in ("0", "1") and self.team_model is not None:
+            menu.addSeparator()
+            name = self._class_name(current)
+            chosen[menu.addAction(f"Draw {name} in this player's shirt colour")] = "color"
         picked = menu.exec(QCursor.pos())
         return chosen.get(picked)
 
@@ -470,6 +475,9 @@ class TeamTools:
             return
         from openpitch.core.teams.marks import add_mark, remove_mark
 
+        if key == "color":
+            self._team_color_from(person, segment.key if segment else None)
+            return
         try:
             if key == "remove":
                 for m in here:
@@ -491,6 +499,33 @@ class TeamTools:
             return
         self._refresh_layers()
         self._assign_teams()
+
+    def _team_color_from(self, person: Detection, key: str | None) -> None:
+        """Save the shirt colour of ``person``'s track as their team's display colour."""
+        from openpitch.core.teams.assign import track_color
+        from openpitch.core.teams.marks import MarkError, name_team
+
+        if key not in ("0", "1") or self.team_model is None or person.track_id is None:
+            return
+        color = track_color(self.team_model, person.track_id)
+        if color is None or self.video is None:
+            self.statusBar().showMessage("No shirt colours sampled for this player")
+            return
+        team = int(key)
+        try:
+            name_team(
+                self.video.path,
+                team,
+                color=color,
+                annotations=self.annotations,
+                view_id=self._team_view_id(),
+            )
+        except (MarkError, OSError) as exc:
+            QMessageBox.warning(self, "Team colour", str(exc))
+            return
+        self.statusBar().showMessage(f"{self._class_name(key)} drawn in {color}")
+        self._refresh_layers()
+        self._update_overlay()
 
 
 def _same_box(a, b) -> bool:

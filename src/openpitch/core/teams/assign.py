@@ -616,15 +616,8 @@ def _assign(model: TeamModel, marks: list, spec: AssignSpec) -> TeamAssignment:
         n_marks = sum(1 for m in mark_results if m.key == key)
         if not tracks and not n_marks and key not in prototypes:
             continue
-        # Each sample's main colour: a white collar or a highlight is small but tightly
-        # bunched, and would outweigh a green shirt spread out by light and shade.
-        colors = [
-            (*max(cs, key=lambda c: c[3])[:3], 1.0)
-            for t in tracks
-            for cs in model.colors.get(t, [])
-            if len(cs)
-        ]
-        classes[key] = ClassInfo(key, team, role, _class_color(colors), len(tracks), n_marks)
+        color = _class_color(_main_colors(model, tracks))
+        classes[key] = ClassInfo(key, team, role, color, len(tracks), n_marks)
     return TeamAssignment(classes, result, mark_results, conflicts)
 
 
@@ -766,6 +759,24 @@ def _blocked(
             else:
                 out.append([x, nxt - 1, holder])
     return [(a, min(b, end), t) for a, b, t in out]
+
+
+def _main_colors(model: TeamModel, tracks: Iterable[int]) -> list[tuple]:
+    """The main colour of every sample of ``tracks``: a white collar or a highlight is
+    small but tightly bunched, and would outweigh a green shirt spread out by light."""
+    return [
+        (*max(cs, key=lambda c: c[3])[:3], 1.0)
+        for t in tracks
+        for cs in model.colors.get(t, [])
+        if len(cs)
+    ]
+
+
+def track_color(model: TeamModel, track_id: int) -> str | None:
+    """The typical shirt colour of one track (``#rrggbb``), as a class's: a player in a
+    clear stretch of the video shows a team's kit better than all of them together,
+    when fog or low sun washed some stretches out."""
+    return _class_color(_main_colors(model, [track_id]))
 
 
 def _class_color(colors: list) -> str | None:
