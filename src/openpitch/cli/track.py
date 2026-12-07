@@ -82,6 +82,14 @@ from openpitch.core.track import TrackerSpec
     " the field and the calibration; 0: no such test [default: 0.9].",
 )
 @click.option(
+    "--static-share",
+    type=click.FloatRange(0, 1, min_open=True),
+    default=None,
+    help="A ball candidate is static (a leaf, a light; it never starts a ball path) where"
+    " candidates show up at its spot in at least this share of the frames within 5 s"
+    " [default: 0.1 for stock weights, 0.5 for weights trained with 'openpitch train'].",
+)
+@click.option(
     "--area-margin",
     type=float,
     default=None,
@@ -99,6 +107,7 @@ def track_cmd(
     fill_gap: float | None,
     air_hits: int | None,
     fixed_share: float | None,
+    static_share: float | None,
     area_margin: float | None,
 ) -> None:
     """Track the players in a DETECTIONS analysis file (from 'openpitch detect').
@@ -117,7 +126,12 @@ def track_cmd(
         raise click.BadParameter("must be 0 or more", param_hint="--air-hits")
     ball_settings = {
         k: v
-        for k, v in (("fill_gap", fill_gap), ("air_hits", air_hits), ("fixed_share", fixed_share))
+        for k, v in (
+            ("fill_gap", fill_gap),
+            ("air_hits", air_hits),
+            ("fixed_share", fixed_share),
+            ("static_share", static_share),
+        )
         if v is not None
     }
 

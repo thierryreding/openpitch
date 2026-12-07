@@ -284,6 +284,13 @@ real ball among them (`openpitch.core.track.ball`).
   dropped: one may only continue a path that arrives within 2 ball sizes (the ball came
   to rest there), never start one, and earns less than a moving candidate, so that a
   leaf next to the path cannot pull it away from a moving ball.
+- Static spots with trained weights (0027): those score far fewer leaves and lights,
+  and the real ball is most of what shows up at a spot, so 10% took it for static
+  wherever it slowed down. Detections by weights other than stock ones (`yolo…`,
+  `rtdetr…`, by name) take 50%. Measured as right minus wrong chosen balls on labeled
+  frames: on trained weights 46 to 69 and 27 to 50 (two cameras of one match, each
+  scored with the weights trained on the other), on stock weights 25 to 26, 54 to 52
+  and 130 to 113 (the second camera and an earlier match), so stock weights keep 10%.
 - Pitch area: candidates outside are dropped, except above it by up to 10 ball sizes (a
   ball in the air shows above its ground point). This removes the spectators' heads and
   hats in front of the camera and the lights beyond the fence.

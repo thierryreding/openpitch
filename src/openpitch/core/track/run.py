@@ -50,6 +50,7 @@ from openpitch.core.track.ball import (
     gap_plan,
     gaps,
     select_ball,
+    static_share_for,
 )
 from openpitch.core.track.bytetrack import ByteTracker, TrackerSpec
 
@@ -137,6 +138,8 @@ def track_analysis(
     # header, so a tracked file of a shorter detection file is tracked again instead of
     # resumed (its ball path was chosen without the newer frames).
     total = sum(1 for r in iter_records(detections) if isinstance(r, Frame))
+    if ball is not None and "static_share" not in ball.model_fields_set:
+        ball = ball.model_copy(update={"static_share": static_share_for(source.params)})
     started = time.perf_counter()
     ball_ids, ball_fills, spots = (
         _ball_ids(detections, source, ball, pitch, total, periods, track, fixed_points)

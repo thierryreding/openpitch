@@ -387,6 +387,12 @@ or the calibration: the ball is never chosen there, and a ball rolling past one 
 followed across it. The output says how many there are; Studio shows them (View > Show
 fixed ball spots). `openpitch pitch far-ball` shows what is left far from the players.
 
+Leaves and lights stay at one spot too, more briefly. A candidate at a spot where
+candidates show up in at least 10% of the frames within 5 s is static: it may continue
+a ball path that came to rest there, but never starts one. Weights trained on your own
+footage (below) find far fewer of those, so with them the share is 50%: otherwise a
+ball lying still for a moment would count as static. `--static-share` overrides both.
+
 See [design/pipeline.md](../design/pipeline.md), "Ball".
 
 ## Train the detector on your footage

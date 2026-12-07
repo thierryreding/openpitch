@@ -347,11 +347,14 @@ def test_track_cli_finds_the_playing_time(tmp_path):
     assert "periods" not in Analysis.load(tracked_path(src)).header.params
 
 
-def _ball_file(path, missed, fps=30, n=90, step=1, periods_cut=None):
+def _ball_file(path, missed, fps=30, n=90, step=1, periods_cut=None, weights=None):
     """A ball moving 4 px a frame, missed in the frames of ``missed``, with a score
     that rises over time."""
     video = VIDEO.model_copy(update={"frame_count": n, "fps_nominal": float(fps)})
-    header = Header(video=video, params={"stage": "detect"})
+    params = {"stage": "detect"}
+    if weights is not None:
+        params["detector"] = {"weights": weights}
+    header = Header(video=video, params=params)
     with AnalysisWriter.open(path, header) as w:
         for f in range(0, n, step):
             dets = [Detection(cls="person", conf=0.9, bbox=box(100, 100))]
@@ -398,6 +401,33 @@ def test_short_ball_gaps_are_filled(tmp_path):
     out = CliRunner().invoke(main, ["track", str(src), "--air-hits", "0"])
     assert out.exit_code == 0
     assert Analysis.load(tracked_path(src)).header.params["ball"]["air_hits"] == 0
+
+
+def test_trained_weights_take_a_looser_static_rule(tmp_path):
+    from openpitch.core.track.ball import BallSpec, static_share_for, trained_weights_name
+
+    assert not trained_weights_name("yolo26m.pt")
+    assert not trained_weights_name("/models/YOLO11x.pt")
+    assert not trained_weights_name("rtdetr-l.pt")
+    assert trained_weights_name("ball-osmo-1")
+    assert trained_weights_name("/somewhere/best.pt")
+    assert static_share_for({"stage": "detect"}) == 0.1
+    assert static_share_for({"detector": {"weights": "yolo26m.pt"}}) == 0.1
+    assert static_share_for({"detector": {"weights": "ball-osmo-1"}}) == 0.5
+
+    def share(src, ball=None):
+        track_analysis(src, ball=ball)
+        return Analysis.load(tracked_path(src)).header.params["ball"]["static_share"]
+
+    stock = _ball_file(tmp_path / "s.mp4.analysis.jsonl", set(), weights="yolo26m.pt")
+    trained = _ball_file(tmp_path / "t.mp4.analysis.jsonl", set(), weights="ball-osmo-1")
+    assert share(stock) == 0.1
+    assert share(trained) == 0.5
+    # Given explicitly, it holds for any weights.
+    assert share(trained, BallSpec(static_share=0.2)) == 0.2
+    out = CliRunner().invoke(main, ["track", str(stock), "--static-share", "0.3"])
+    assert out.exit_code == 0, out.output
+    assert Analysis.load(tracked_path(stock)).header.params["ball"]["static_share"] == 0.3
 
 
 def test_long_ball_gaps_and_segment_changes_are_not_filled(tmp_path):

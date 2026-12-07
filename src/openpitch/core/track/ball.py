@@ -59,6 +59,9 @@ camera, static spots move in the picture.
 
 from __future__ import annotations
 
+import re
+from pathlib import PurePath
+
 import numpy as np
 from pydantic import BaseModel, ConfigDict
 
@@ -74,6 +77,7 @@ class BallSpec(BaseModel):
     #: Seconds on either side of a candidate in which a static spot is looked for.
     static_window: float = 5.0
     #: Share of those frames with a candidate at the same spot that makes it static.
+    #: Tracking takes ``static_share_for`` the detector unless this is given.
     static_share: float = 0.1
     #: Radius of a spot, in ball sizes.
     static_radius: float = 0.7
@@ -118,6 +122,31 @@ class BallSpec(BaseModel):
     #: test (a short clip cannot tell a cone from a ball lying still).
     fixed_slice: float = 60.0
     fixed_min_slices: int = 5
+
+
+#: ``static_share`` for detections by weights trained on the user's own footage
+#: (docs/decisions/0027). They score far fewer leaves and lights, so the ball itself is
+#: most of what shows up at a spot, and a strict rule takes the real ball for static.
+TRAINED_STATIC_SHARE = 0.5
+
+#: Stock weights the detector fetches by name (``yolo26m.pt``, ``rtdetr-l.pt``).
+_STOCK_WEIGHTS = re.compile(r"^(yolo|rtdetr)[\w.-]*\.pt$", re.IGNORECASE)
+
+
+def trained_weights_name(weights: str) -> bool:
+    """Whether detector ``weights`` (as an analysis header names them) are trained ones,
+    not stock weights."""
+    return not _STOCK_WEIGHTS.match(PurePath(weights).name)
+
+
+def static_share_for(params: dict) -> float:
+    """``static_share`` for a detection run's header ``params``: stricter for stock
+    weights (many static false candidates) than for trained ones."""
+    detector = params.get("detector")
+    weights = detector.get("weights") if isinstance(detector, dict) else None
+    if isinstance(weights, str) and trained_weights_name(weights):
+        return TRAINED_STATIC_SHARE
+    return BallSpec().static_share
 
 
 def _spot_hits(
