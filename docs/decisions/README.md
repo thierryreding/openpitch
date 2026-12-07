@@ -51,3 +51,4 @@ Template:
 | [0027](0027-fine-tuning-the-detector-locally.md) | The detector is fine-tuned locally, on labels and checked tracker choices | accepted |
 | [0028](0028-recodes-cropped-to-the-pitch.md) | Recodes can be cropped to the pitch, in 16:9 | accepted |
 | [0029](0029-a-data-pack-for-sharing-games.md) | A game's data is shared as one small pack, beside or inside its video | accepted |
+| [0030](0030-substitutes-carried-marks-and-colours-per-game.md) | Substitutes per team, marks that carry across track breaks, colours per game | proposed |
