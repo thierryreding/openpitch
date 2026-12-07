@@ -1429,7 +1429,7 @@ def test_label_the_ball_zoomed_in(app, window):
     view.grab()  # paints the label caption in the visible corner
 
 
-def test_drag_pans_while_labeling_zoomed_in(app, window):
+def test_only_middle_or_right_drag_pans_zoomed_in(app, window):
     from PySide6.QtCore import Qt
 
     window.label_action.trigger()
@@ -1439,18 +1439,31 @@ def test_drag_pans_while_labeling_zoomed_in(app, window):
     view.zoom_by(4, view.to_widget(40, 30))
     view.grab()
     center = view.zoom.center
-    # A left-drag pans the picture and labels nothing.
-    _mouse(view, "press", 40, 30)
-    _mouse(view, "move", 39, 30)  # within the drag distance: still a click
-    _mouse(view, "move", 34, 27)
-    _mouse(view, "release", 34, 27)
-    assert view.zoom.center != center
+    # A right-drag (or middle-drag) pans the picture and labels nothing.
+    for button in (Qt.MouseButton.RightButton, Qt.MouseButton.MiddleButton):
+        _mouse(view, "press", 40, 30, button)
+        _mouse(view, "move", 34, 27, button)
+        _mouse(view, "release", 34, 27, button)
+        assert view.zoom.center != center
+        center = view.zoom.center
     assert window.labeler.ball(0) is None and window.current == 0
     assert view.cursor().shape() == Qt.CursorShape.CrossCursor
-    # A click without moving still labels.
-    _mouse(view, "press", 41, 31)
-    _mouse(view, "release", 41, 31)
+    # The left button labels where it goes down, and a drag does not pan.
+    cx, cy = view.zoom.center
+    _mouse(view, "press", cx, cy)
     assert window.labeler.ball(0) is not None
+    window._stop_labeling()
+
+    # Marking teams zoomed in: a left click marks, it never pans.
+    clicks = []
+    view.teamClicked.connect(lambda x, y: clicks.append((x, y)))
+    view.marking_teams = True
+    _mouse(view, "press", cx, cy)
+    _mouse(view, "move", cx - 3, cy - 2)
+    _mouse(view, "release", cx - 3, cy - 2)
+    assert view.zoom.center == center
+    assert len(clicks) == 1 and abs(clicks[0][0] - cx) < 0.5
+    view.marking_teams = False
 
 
 def test_edit_pitch_area_zoomed_in(app, window):

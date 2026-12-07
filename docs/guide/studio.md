@@ -77,7 +77,7 @@ shows its key. The time is on their left, the frame on their right.
 | V / Shift+V | virtual camera / overview of a panorama (see "Watch a panorama") |
 | mouse wheel over the picture | zoom the picture in and out around the pointer |
 | Ctrl+= / Ctrl+- / Ctrl+0 | zoom the picture in / out / fit it to the window |
-| middle- or right-drag on the picture | move the zoomed picture (also left-drag, even while labeling: only a click labels) |
+| middle- or right-drag on the picture | move the zoomed picture, or turn the virtual camera (the left button never pans: it labels, marks or places) |
 
 Zoomed in, the picture is sharp once you stop for a moment: Studio then shows that frame
 from the full-resolution video (while playing it is the softer preview). The zoom stays
@@ -226,7 +226,8 @@ Second camera > Close second camera returns to the single picture.
 A stitched panorama ([stitch.md](stitch.md)) shows 185 degrees at once, and the near
 touchline bends into a V. View > Virtual camera (V) shows it like a normal camera
 pointed at part of the pitch instead:
-- Drag the picture to look left, right, up and down; the picture follows the mouse.
+- Drag the picture with the middle or right mouse button to look left, right, up and
+  down; the picture follows the mouse.
 - The mouse wheel zooms in and out (30 to 100 degrees wide).
 - View > Panorama overview (Shift+V) shows the whole width at once, with straight
   touchlines and natural players. Shift+V again goes back.
@@ -400,7 +401,7 @@ clips. Do it once per video (or per recording, if the camera was moved).
 3. Pick a landmark on the small pitch diagram (a corner, where the halfway line meets a
    touchline, the centre spot, a corner of a penalty or goal area, a penalty spot...),
    then click exactly that spot in the video. Zoom in with the wheel to click
-   precisely; drag to move around. The next landmark is picked for you; pick another
+   precisely; drag with the middle or right button to move around. The next landmark is picked for you; pick another
    one on the diagram whenever you like. Clicking a landmark again replaces its point,
    or drag a point to move it: the camera is refitted as you drag, so the pitch lines
    follow and show when it sits right.

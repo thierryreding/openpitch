@@ -33,7 +33,6 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QApplication,
     QFileDialog,
     QGridLayout,
     QHBoxLayout,
@@ -123,6 +122,11 @@ TRACK_ABOUT = (
 BALL_SHOW_CONF = 0.25
 #: Slow-downs in one playback before Studio suggests a proxy.
 SLOW_HINT_AFTER = 20
+
+
+#: The buttons that drag the picture around (zoomed in, or the virtual camera's view);
+#: the left button is the tools' (marks, labels, points), everywhere.
+PAN_BUTTONS = (Qt.MouseButton.MiddleButton, Qt.MouseButton.RightButton)
 
 
 class VideoView(QWidget):
@@ -231,6 +235,7 @@ class VideoView(QWidget):
         self.virtual = False
         self.area_map = None
         self._pan_from: QPointF | None = None
+        self._pan_button = Qt.MouseButton.MiddleButton
         #: Zoom and pan of the plain view (not the virtual camera, not a cropped
         #: picture); the full-resolution frame on screen; a drag panning the zoomed
         #: view (its button and last position); the fitted picture's rectangle.
@@ -238,9 +243,6 @@ class VideoView(QWidget):
         self.zoom = Zoom()
         self.detail: QImage | None = None
         self._zoom_pan: tuple[Qt.MouseButton, QPointF] | None = None
-        #: Labeling zoomed in: where the left button went down. Released there it labels
-        #: the ball, dragged away it pans.
-        self._label_press: QPointF | None = None
         self._cursor_before = None
         self._fit: QRectF | None = None
         self.setMouseTracking(True)
@@ -498,18 +500,14 @@ class VideoView(QWidget):
         )
 
     def _start_zoom_pan(self, event: QMouseEvent) -> bool:
-        """Middle- or right-drag pans the zoomed view, and left-drag with no tool on."""
+        """Middle- or right-drag pans the zoomed view; the left button is always the
+        tool's (a mark, a label, a point), so it never pans."""
         if not self.zooms or not self.zoom.zoomed:
             return False
         button, pos = event.button(), event.position()
         if button == Qt.MouseButton.RightButton:
             if self.editing_area and self.point_at(pos) is not None:
                 return False  # deletes the point
-        elif button == Qt.MouseButton.LeftButton:
-            if self.editing_area or self.labeling or self.calibrating:
-                return False
-            if self.area_draft is not None:
-                return False
         elif button != Qt.MouseButton.MiddleButton:
             return False
         self._begin_zoom_pan(button, pos)
@@ -536,15 +534,6 @@ class VideoView(QWidget):
         super().mouseDoubleClickEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
-        if self._label_press is not None and event.button() == Qt.MouseButton.LeftButton:
-            point = self.to_source(self._label_press)
-            self._label_press = None
-            if point is not None:
-                if self.labeling:
-                    self.labelClicked.emit(*point)
-                elif self.calibrating:
-                    self.calibClicked.emit(*point)
-            return
         if self._zoom_pan is not None and event.button() == self._zoom_pan[0]:
             self._zoom_pan = None
             if self._cursor_before is not None:
@@ -552,7 +541,7 @@ class VideoView(QWidget):
             else:
                 self.unsetCursor()
             return
-        if self._pan_from is not None and event.button() == Qt.MouseButton.LeftButton:
+        if self._pan_from is not None and event.button() == self._pan_button:
             self._pan_from = None
             self.unsetCursor()
             return
@@ -580,7 +569,8 @@ class VideoView(QWidget):
         return (first - pos).manhattanLength() <= self.CLOSE_DISTANCE
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
-        if self.virtual and event.button() == Qt.MouseButton.LeftButton:
+        if self.virtual and event.button() in PAN_BUTTONS:
+            self._pan_button = event.button()
             self._pan_from = event.position()
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
             return
@@ -605,9 +595,6 @@ class VideoView(QWidget):
                 self.drag.start(("calib", i), event.position())
                 return
         if (self.labeling or self.calibrating) and event.button() == Qt.MouseButton.LeftButton:
-            if self.zooms and self.zoom.zoomed:
-                self._label_press = event.position()  # a click labels, a drag pans
-                return
             point = self.to_source(event.position())
             if point is not None:
                 if self.labeling:
@@ -637,14 +624,6 @@ class VideoView(QWidget):
                 scale = image.width() / t.width()  # picture pixels per widget pixel
                 self.viewDragged.emit(delta.x() * scale, delta.y() * scale)
             return
-        if self._label_press is not None:
-            start = self._label_press
-            if (event.position() - start).manhattanLength() < QApplication.startDragDistance():
-                return
-            # Dragged: a pan from where the button went down, and no label.
-            self._label_press = None
-            if self.labeling or self.calibrating:
-                self._begin_zoom_pan(Qt.MouseButton.LeftButton, start)
         if self.drag.active:
             self.drag.move(event.position())
             return
@@ -657,7 +636,7 @@ class VideoView(QWidget):
         if self.area_draft is not None:
             self._hover = event.position()
             self.update()
-        if self.calibrating and self._label_press is None and self._zoom_pan is None:
+        if self.calibrating and self._zoom_pan is None:
             if self.calib_point_at(event.position()) is not None:
                 self.setCursor(Qt.CursorShape.SizeAllCursor)
             else:

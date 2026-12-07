@@ -59,7 +59,8 @@ def window(app, videos, tmp_path, monkeypatch):
     w.close()
 
 
-def _mouse(view, kind, pos):
+def _mouse(view, kind, pos, button=None):
+    """A mouse event at widget ``pos``; the middle button (panning) by default."""
     from PySide6.QtCore import QEvent, QPointF, Qt
     from PySide6.QtGui import QMouseEvent
 
@@ -68,10 +69,10 @@ def _mouse(view, kind, pos):
         "move": QEvent.Type.MouseMove,
         "release": QEvent.Type.MouseButtonRelease,
     }
-    left = Qt.MouseButton.LeftButton
-    held = Qt.MouseButton.NoButton if kind == "release" else left
+    button = button or Qt.MouseButton.MiddleButton
+    held = Qt.MouseButton.NoButton if kind == "release" else button
     p = QPointF(*pos)
-    event = QMouseEvent(types[kind], p, p, left, held, Qt.KeyboardModifier.NoModifier)
+    event = QMouseEvent(types[kind], p, p, button, held, Qt.KeyboardModifier.NoModifier)
     {"press": view.mousePressEvent, "move": view.mouseMoveEvent}.get(kind, view.mouseReleaseEvent)(
         event
     )
@@ -114,9 +115,17 @@ def test_toggle_drag_zoom_and_overview(app, window, videos):
     window.repaint()
     app.processEvents()
     cx, cy = window.view.width() / 2, window.view.height() / 2
-    _mouse(window.view, "press", (cx, cy))
-    _mouse(window.view, "move", (cx + 100, cy + 40))
-    _mouse(window.view, "release", (cx + 100, cy + 40))
+    from PySide6.QtCore import Qt
+
+    left = Qt.MouseButton.LeftButton
+    _mouse(window.view, "press", (cx, cy), left)  # the left button never pans
+    _mouse(window.view, "move", (cx + 100, cy + 40), left)
+    _mouse(window.view, "release", (cx + 100, cy + 40), left)
+    assert window.virtual.camera == start
+    right = Qt.MouseButton.RightButton
+    _mouse(window.view, "press", (cx, cy), right)
+    _mouse(window.view, "move", (cx + 100, cy + 40), right)
+    _mouse(window.view, "release", (cx + 100, cy + 40), right)
     _until(app, lambda: window.view.image is not image)
     moved = window.virtual.camera
     assert moved.yaw < start.yaw - 2 and moved.pitch > start.pitch + 0.5

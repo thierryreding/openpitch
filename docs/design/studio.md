@@ -45,17 +45,17 @@ by stream copy. Analysis views come later ([architecture.md](architecture.md)).
 ## Zoom
 A far ball is 8-12 source pixels of 4K footage, 3-4 pixels of the fitted preview: too
 small to see, let alone click. The picture zooms (`studio/zoom.py`, without Qt, and
-`VideoView`), outside the virtual camera (which has its own wheel and drag, unchanged)
+`VideoView`), outside the virtual camera (which has its own wheel, and pans with the same buttons)
 and the seam view.
 - **Zoom.** The wheel over the picture zooms about the pointer (1.25x per notch), the
   keys about the middle (1.5x), from fit up to 8 screen pixels per source pixel (a 10
   pixel ball 80 pixels wide), at least 4x for small videos. A corner of the picture
   shows the factor over fit ("4x").
-- **Pan.** Middle-drag or right-drag, and left-drag when no tool is on or while
-  labeling: there a left press labels on release, unless the pointer moved past the
-  drag distance first, which makes it a pan and labels nothing. Drawing or editing the
-  area use left drags. While editing the area, a right-click
-  on a point still deletes it; right-drag elsewhere pans. Space is play/pause, so it
+- **Pan.** Middle-drag or right-drag only (right for touchpads), also for the virtual
+  camera's view. The left button always belongs to the tool on: a label, a team mark,
+  a calibration point, the area's points; it never pans, so a click zoomed in acts
+  where it goes down. While editing the area, a right-click on a point still deletes
+  it; right-drag elsewhere pans. Space is play/pause, so it
   does not pan.
 - The zoom and the source pixel in the middle stay across steps, seeks and playback,
   and are clamped so the picture always fills the view; opening a video and entering
@@ -255,7 +255,7 @@ has the focus, through Qt's shortcut override) and selects the next one. The win
 (`PitchTools`); the fitting is core's.
 - Clicks on the picture place the selected landmark, in source pixels of the frame on
   screen, mapped to the reference picture through the motion file. Zoomed in, a click
-  places and a drag pans, as when labeling the ball. The next landmark without a point
+  places; middle- or right-drag pans. The next landmark without a point
   is selected after each click. Every change (a point, a deleted point, the pitch's
   size) refits and appends the view to the annotations file, with the pitch area kept.
 - While calibrating, the pitch lines of the fitted camera are drawn over the picture
