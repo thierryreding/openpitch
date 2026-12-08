@@ -1,6 +1,6 @@
 # 0031: Goalkeepers are found by where they stand
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-08
 
 ## Context

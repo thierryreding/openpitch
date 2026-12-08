@@ -1,6 +1,6 @@
 # 0020: Teams come from shirt colours, seeded and corrected by marks in the annotations
 
-- Status: accepted; classes amended by [0030](0030-substitutes-carried-marks-and-colours-per-game.md) (substitutes, carried marks)
+- Status: accepted; classes amended by [0030](0030-substitutes-carried-marks-and-colours-per-game.md) (substitutes, carried marks) and [0031](0031-goalkeepers-found-by-position.md) (goalkeepers by position)
 - Date: 2026-11-26
 
 ## Context
