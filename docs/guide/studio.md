@@ -493,6 +493,11 @@ the other team's along the same track, and to the track that starts right after 
 close by when the track breaks. One mark near the start of a game often holds for long
 stretches; mark again where it went wrong.
 
+Once the pitch is calibrated, Studio also finds goalkeepers by themselves: whoever
+stays in front of a goal is the goalkeeper of the team defending it, even where fog or
+a kit close to the other team's hides it in the colours. Which team defends which goal
+comes from the kick-off, or from a goalkeeper mark in that game.
+
 Players are followed by tracks, and a track sometimes jumps from one player to another
 when they cross; Studio notices when the shirt changes and splits the track there.
 

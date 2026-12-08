@@ -691,6 +691,22 @@ spectators); substitutes since
   segment holds the class. The limits keep a carried segment like a mark, except
   against a mark. On that recording, 13 goalkeeper and referee marks carried into 10
   more segments, up to 341 s long.
+- Goalkeepers by position (0031), on a calibrated pitch: per playing time, the end each
+  team defends comes from its marked or carried goalkeepers (the median of their feet
+  along the length), else from the kick-off (the teams' players' median positions in
+  the first `kickoff_window`, 10 s, at least `kickoff_gap`, 5 m, apart). A colour or
+  unsampled segment (not a referee or substitute) of at least `keeper_min` (20 s) whose
+  feet are in one end's goal zone in at least `keeper_share` (70%) of its frames
+  becomes the goalkeeper of the team defending that end (source `position`, confidence
+  its share). The zone: `keeper_depth` (20%) of the length in from the goal line,
+  `sub_margin` (1 m) behind it, the middle `keeper_width` (60%) of the width. Per team,
+  claims are taken highest share first, never where a marked or carried goalkeeper of
+  that team or an earlier claim holds the place (beyond the 1 s tolerance); the part
+  that overlaps keeps its colour class. In the limits a position ranks below a carried
+  class and above colours, so a goalkeeper by colour alone gives way to it. Measured on
+  one camera of four small-sided games (47 x 40 m field) before it was built: 8 of 10
+  marked goalkeeper segments were in the zone 70% of the time or more (median 83%),
+  65 of 730 player segments (median 8%), some of them unmarked goalkeepers.
 - A mark sets its segment's class (source `manual`, confidence 1); two marks of
   different classes on one segment split it halfway between them.
 - Limits: at most one referee and one goalkeeper per team at once (`AssignSpec`;

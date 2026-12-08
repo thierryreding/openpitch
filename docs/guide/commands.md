@@ -299,6 +299,15 @@ change (fog, shade), and to the track that starts within 2 s and 3 m of where th
 marked one ended (a track break), until the next mark. `show` lists these carried
 segments and counts the substitutes found by position.
 
+On a calibrated pitch, goalkeepers are also found by where they stand: someone who
+spends at least 20 s, 70% of it in front of one goal (the fifth of the length nearest
+the goal line, in the middle of the width), is the goalkeeper of the team defending
+that goal, whatever their shirt looks like. Which team defends which goal comes from a
+goalkeeper mark in that playing time, else from the kick-off, when each team stands in
+its own half. A playing time recorded without its kick-off needs one goalkeeper mark.
+A goalkeeper found this way teaches no colours, and marks and carried marks come first.
+`show` counts them.
+
 `name` sets a team's name and drawing colour. Team 0 and 1 are the two kits: on a
 tournament day, where the same kits are worn by different teams from game to game, or
 the other team wears another kit, `--period N` names or colours a team in playing time

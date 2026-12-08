@@ -23,10 +23,15 @@ redone whenever a mark changes.
 6. Carried marks: a goalkeeper's or referee's mark carries to the rest of its track
    where the colours change, and across track breaks to the track that starts right
    after and close to where the marked one ended, and on.
-7. Limits: at most one referee and one goalkeeper per team at once (``AssignSpec``).
+7. Goalkeepers by position (docs/decisions/0031): on a calibrated pitch, a segment
+   that keeps its feet in front of one goal is the goalkeeper of the team defending
+   that end in its playing time (from a goalkeeper mark, else the kick-off). One per
+   team at once, never where a marked or carried goalkeeper of that team is; no seed.
+8. Limits: at most one referee and one goalkeeper per team at once (``AssignSpec``).
    Where more segments claim such a class at the same time, the ones that fit it best
-   keep it (marks first); the others get their nearest other class for the overlap.
-   Each such overlap is a ``Conflict``, a place worth a mark.
+   keep it (marks first, then carried, then by position); the others get their nearest
+   other class for the overlap. Each such overlap is a ``Conflict``, a place worth a
+   mark.
 """
 
 from __future__ import annotations
@@ -100,6 +105,20 @@ class AssignSpec(BaseModel):
     carry_gap: float = 2.0
     carry_reach: float = 3.0
     carry_heights: float = 2.0
+    #: Goalkeepers by position, on a calibrated pitch: a segment of at least
+    #: ``keeper_min`` seconds whose feet are in one end's goal zone in at least
+    #: ``keeper_share`` of its frames (0 or less: no such test). The zone reaches
+    #: ``keeper_depth`` of the length in from the goal line, across the middle
+    #: ``keeper_width`` of the width, and ``sub_margin`` behind the line.
+    keeper_share: float = 0.7
+    keeper_min: float = 20.0
+    keeper_depth: float = 0.2
+    keeper_width: float = 0.6
+    #: Which team defends which end, where no goalkeeper mark says: the teams' players'
+    #: median positions along the length in the first ``kickoff_window`` seconds of the
+    #: playing time, at least ``kickoff_gap`` meters apart.
+    kickoff_window: float = 10.0
+    kickoff_gap: float = 5.0
 
     def limits(self) -> dict[str, int]:
         out = {"r": self.referees, "0g": self.goalkeepers, "1g": self.goalkeepers}
@@ -119,7 +138,8 @@ class Segment:
     #: 0..1: the share of the segment's votes for its class (1 for a mark).
     confidence: float
     #: "auto" (colours), "manual" (a mark), "carried" (a mark across a track break),
-    #: "position" (a substitute, off the playing area) or "none" (nothing to go by).
+    #: "position" (a substitute off the playing area, a goalkeeper in front of a goal,
+    #: docs/decisions/0030 and 0031) or "none" (nothing to go by).
     source: str
     samples: int = 0
 
@@ -241,7 +261,16 @@ class TeamAssignment:
                 if s.source == "carried"
             ],
             "substitutes_by_position": sum(
-                1 for t in self.tracks.values() for s in t.segments if s.source == "position"
+                1
+                for t in self.tracks.values()
+                for s in t.segments
+                if s.source == "position" and s.role == "substitute"
+            ),
+            "goalkeepers_by_position": sum(
+                1
+                for t in self.tracks.values()
+                for s in t.segments
+                if s.source == "position" and s.role == "goalkeeper"
             ),
         }
 
@@ -441,6 +470,11 @@ class TeamModel:
         #: their distance outside the playing area (meters); empty without a projector.
         self.ground: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]] = (
             _ground(index, projector) if projector is not None else {}
+        )
+        #: The playing area's half length and half width (meters), goals at both ends
+        #: of the length; None without a projector.
+        self.half: tuple[float, float] | None = (
+            tuple(projector.dims.half) if projector is not None else None
         )
         found: list[tuple[int, int, list]] = []
         for frame in sorted(samples):
@@ -686,6 +720,7 @@ def _assign(model: TeamModel, marks: list, spec: AssignSpec) -> TeamAssignment:
 
     _substitutes(result, model, spec)
     _carry(result, model, spec)
+    _keepers(result, model, spec)
     conflicts = _limit(result, model, prototypes, spec)
 
     # Classes, with a colour each from their members' shirts.
@@ -835,6 +870,145 @@ def _carry(result: dict[int, TrackTeams], model: TeamModel, spec: AssignSpec) ->
             queue.append((u, carried))
 
 
+def _period_of(model: TeamModel, frame: int) -> int:
+    """The playing time ``frame`` lies in (its index; -1 outside all; 0 without any)."""
+    if not model.periods:
+        return 0
+    pts = model.index.pts.get(frame)
+    if pts is None:
+        return -1
+    return next((n for n, (a, b) in enumerate(model.periods) if a <= pts < b), -1)
+
+
+def _feet(model: TeamModel, t: int, start: int, end: int) -> np.ndarray:
+    """Track ``t``'s feet on the pitch ``(N, 2)`` from frame ``start`` to ``end``."""
+    ground = model.ground.get(t)
+    if ground is None:
+        return np.zeros((0, 2))
+    frames, xy, _ = ground
+    xy = xy[(frames >= start) & (frames <= end)]
+    return xy[np.isfinite(xy).all(axis=1)]
+
+
+def _ends(result: dict[int, TrackTeams], model: TeamModel, spec: AssignSpec) -> dict:
+    """Per playing time, the end each team defends: ``{period: {team: -1 or 1}}`` (the
+    sign of the goal along the length). A marked or carried goalkeeper tells it, else
+    the teams' players at the kick-off; a playing time neither tells is left out."""
+    keepers: dict[int, dict[int, list[np.ndarray]]] = {}
+    for t, track in result.items():
+        for seg in track.segments:
+            if seg.role == "goalkeeper" and seg.source in ("manual", "carried"):
+                xy = _feet(model, t, seg.start, seg.end)
+                if len(xy):
+                    p = _period_of(model, (seg.start + seg.end) // 2)
+                    keepers.setdefault(p, {}).setdefault(seg.team, []).append(xy[:, 0])
+    out: dict[int, dict[int, int]] = {}
+    for p, teams in keepers.items():
+        if p < 0:
+            continue
+        sides = {team: float(np.median(np.concatenate(x))) for team, x in teams.items()}
+        if len(sides) == 2 and np.sign(sides[0]) == np.sign(sides[1]):
+            continue  # both at one end: no answer
+        for team, x in sides.items():
+            end = 1 if x > 0 else -1
+            out.setdefault(p, {}).update({team: end, 1 - team: -end})
+
+    # Kick-offs: the first seconds of every playing time.
+    index = model.index
+    if model.periods:
+        starts = {
+            n: next((f for f in index.frames if index.pts.get(f, -1) >= a), None)
+            for n, (a, _b) in enumerate(model.periods)
+        }
+    else:
+        starts = {0: index.frames[0] if index.frames else None}
+    window = spec.kickoff_window * model.fps
+    for p, first in starts.items():
+        if p in out or first is None:
+            continue
+        xs: dict[int, list[np.ndarray]] = {0: [], 1: []}
+        for t, track in result.items():
+            if track.last < first or track.first > first + window:
+                continue
+            for seg in track.segments:
+                if seg.role == "player" and seg.team in (0, 1):
+                    xy = _feet(model, t, max(seg.start, first), min(seg.end, first + window))
+                    if len(xy):
+                        xs[seg.team].append(xy[:, 0])
+        if not xs[0] or not xs[1]:
+            continue
+        m0, m1 = (float(np.median(np.concatenate(xs[k]))) for k in (0, 1))
+        if abs(m0 - m1) < spec.kickoff_gap:
+            continue
+        end = -1 if m0 < m1 else 1
+        out[p] = {0: end, 1: -end}
+    return out
+
+
+def _keepers(result: dict[int, TrackTeams], model: TeamModel, spec: AssignSpec) -> None:
+    """Goalkeepers found by position (step 7 of the module docstring); changes
+    ``result``."""
+    if not model.ground or model.half is None or spec.keeper_share <= 0:
+        return
+    ends = _ends(result, model, spec)
+    if not ends:
+        return
+    hl, hw = model.half
+    depth = spec.keeper_depth * 2 * hl
+    tolerance = spec.overlap_tolerance * model.fps
+    claims: dict[int, list[tuple[float, int, Segment]]] = {0: [], 1: []}
+    for t, track in result.items():
+        for seg in track.segments:
+            if seg.source not in ("auto", "none") or seg.role in ("referee", "substitute"):
+                continue
+            if (seg.end - seg.start) / model.fps < spec.keeper_min:
+                continue
+            sides = ends.get(_period_of(model, (seg.start + seg.end) // 2))
+            if sides is None:
+                continue
+            xy = _feet(model, t, seg.start, seg.end)
+            if len(xy) < 2:
+                continue
+            across = np.abs(xy[:, 1]) <= spec.keeper_width * hw
+            for team, end in sides.items():
+                along = end * xy[:, 0]
+                zone = across & (along >= hl - depth) & (along <= hl + spec.sub_margin)
+                share = float(zone.mean())
+                if share >= spec.keeper_share:
+                    claims[team].append((share, t, seg))
+    for team, found in claims.items():
+        # Marked and carried goalkeepers hold their place; then the claims that stay in
+        # the zone the most, one at a time.
+        kept = [
+            (seg.start, seg.end, t)
+            for t, track in result.items()
+            for seg in track.segments
+            if seg.team == team and seg.role == "goalkeeper"
+            and seg.source in ("manual", "carried")
+        ]  # fmt: skip
+        for share, t, seg in sorted(
+            found, key=lambda c: (c[0], c[2].end - c[2].start), reverse=True
+        ):
+            blocked = [
+                (a, b, w) for a, b, w in _blocked(seg.start, seg.end, kept, 1)
+                if b - a + 1 > tolerance
+            ]  # fmt: skip
+            pieces: list[Segment] = []
+            start = seg.start
+            for a, b, _w in [*blocked, (seg.end + 1, seg.end, -1)]:
+                if a > start:
+                    pieces.append(
+                        Segment(start, a - 1, team, "goalkeeper", share, "position", seg.samples)
+                    )
+                    kept.append((start, a - 1, t))
+                if b >= a:
+                    pieces.append(_span(seg, a, b))
+                start = b + 1
+            segments = result[t].segments
+            i = next(n for n, x in enumerate(segments) if x is seg)
+            result[t].segments = _merge_segments([*segments[:i], *pieces, *segments[i + 1 :]])
+
+
 def _merge_segments(segments: list[Segment]) -> list[Segment]:
     """Neighbours of one class from one source become one segment."""
     merged: list[Segment] = []
@@ -886,6 +1060,8 @@ def _limit(
             return d, np.inf
         if seg.source == "carried":
             return d, 1e9  # beats the colours, not a mark
+        if seg.source == "position":
+            return d, 1e8  # beats the colours, not a mark or a carried class
         own = d[keys.index(seg.key)]
         others = np.delete(d, keys.index(seg.key))
         margin = float(others.min() - own) if len(others) else 0.0

@@ -181,6 +181,10 @@ def show_cmd(
         click.echo(
             f"{summary['substitutes_by_position']} track segments off the playing area: substitutes"
         )
+    if summary["goalkeepers_by_position"]:
+        click.echo(
+            f"{summary['goalkeepers_by_position']} track segments in front of a goal: goalkeepers"
+        )
     if summary["carried"]:
         fps = header.video.fps_nominal or 30.0
         click.echo(f"{len(summary['carried'])} track segments carried from a mark:")

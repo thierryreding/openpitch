@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Substitutes per team and marks carried across track breaks (docs/decisions/0030)."""
+"""Substitutes per team, marks carried across track breaks (docs/decisions/0030) and
+goalkeepers found by position (0031)."""
 
 import numpy as np
 from click.testing import CliRunner
@@ -183,3 +184,85 @@ def test_a_goalkeeper_mark_holds_where_the_shirt_changes_along_its_track():
     # A mark later on the track says otherwise: it wins from there.
     a = model.assign([mark, _mark(8, 350, team=1, role="player")])
     assert a.at(8, 360).source == "manual" and a.at(8, 360).key == "1"
+
+
+#: A 40 x 30 m field: goals at x = -20 (team 0's at the kick-off below) and x = 20.
+HALF = (20.0, 15.0)
+#: One player of each team marked: red is team 0, blue team 1.
+SIDES = [_mark(1, 300, team=0, role="player"), _mark(3, 300, team=1, role="player")]
+
+
+def _stand(model, at: dict[int, float | tuple[float, float]]) -> None:
+    """Feet on the field for every track: ``at[t]`` is x (y 0), or (x, share): at x for
+    that share of its frames, at the centre spot for the rest. Unlisted tracks stand in
+    their team's half: team 0 at x -8, team 1 at x 8."""
+    model.half = HALF
+    model.ground = {}
+    for t, (a, b, colour) in model.tracks.items():
+        frames = np.arange(a, b + 1)
+        x, share = at.get(t, (-8.0 if colour is RED else 8.0, 1.0)), 1.0
+        if isinstance(x, tuple):
+            x, share = x
+        xs = np.zeros(len(frames))
+        xs[: int(round(share * len(frames)))] = x
+        xy = np.column_stack([xs, np.zeros(len(frames))])
+        model.ground[t] = (frames, xy, np.zeros(len(frames)))
+
+
+def test_goalkeepers_found_in_front_of_their_goal():
+    # 8 wears a shirt close to team 1's, but stands in front of team 0's goal; 9 is in
+    # team 1's colours in front of its own goal; 10 is a blue player who comes back.
+    tracks = {**TEAMS, 8: (0, FRAMES - 1, TEAL), 9: (0, FRAMES - 1, BLUE)}
+    tracks[10] = (0, FRAMES - 1, BLUE)
+    model = _with(tracks)
+    _stand(model, {8: -18.0, 9: 19.0, 10: (17.0, 0.5)})
+    a = model.assign(SIDES)
+    assert (a.at(8, 100).key, a.at(8, 100).source) == ("0g", "position")
+    assert (a.at(9, 100).key, a.at(9, 100).source) == ("1g", "position")
+    assert a.at(10, 100).key == "1" and a.at(1, 100).key == "0"
+    assert a.summary()["goalkeepers_by_position"] == 2
+    assert a.summary()["substitutes_by_position"] == 0
+    # Behind the line by more than a meter is not the goal zone.
+    _stand(model, {8: -22.0, 9: 19.0})
+    assert model.assign(SIDES).at(8, 100).key != "0g"
+    # Turned off, or without a calibrated pitch: colours only.
+    _stand(model, {8: -18.0, 9: 19.0})
+    assert model.assign(SIDES, AssignSpec(keeper_share=0)).at(8, 100).source == "auto"
+    model.ground, model.half = {}, None
+    assert model.assign(SIDES).at(8, 100).source == "auto"
+
+
+def test_goalkeepers_by_position_need_time_in_the_zone():
+    # 9 is in front of team 1's goal for 15 s only (10 fps): a defender, not a keeper.
+    tracks = {**TEAMS, 9: (0, 149, BLUE)}
+    model = _with(tracks)
+    _stand(model, {9: 19.0})
+    assert model.assign(SIDES).at(9, 100).key == "1"
+    assert model.assign(SIDES, AssignSpec(keeper_min=10)).at(9, 100).key == "1g"
+
+
+def test_the_ends_come_from_a_goalkeeper_mark_else_the_kick_off():
+    tracks = {**TEAMS, 8: (0, FRAMES - 1, TEAL), 9: (0, FRAMES - 1, BLUE)}
+    model = _with(tracks)
+    # Everyone at the centre spot at the kick-off: it tells no ends.
+    _stand(model, {1: 0.0, 2: 0.0, 3: 0.0, 4: 0.0, 8: -18.0, 9: 19.0})
+    a = model.assign(SIDES)
+    assert a.at(8, 100).key != "0g" and a.at(9, 100).key != "1g"
+    # A goalkeeper mark of team 1 at the -x end gives the ends the other way round.
+    marks = [_mark(8, 100, team=1, role="goalkeeper")]
+    a = model.assign([*SIDES, *marks])
+    assert (a.at(8, 100).key, a.at(8, 100).source) == ("1g", "manual")
+    assert (a.at(9, 100).key, a.at(9, 100).source) == ("0g", "position")
+
+
+def test_one_goalkeeper_by_position_per_team_and_marks_first():
+    # 8 and 11 both stand in front of team 0's goal; 8 more of the time.
+    tracks = {**TEAMS, 8: (0, FRAMES - 1, TEAL), 11: (0, FRAMES - 1, RED)}
+    model = _with(tracks)
+    _stand(model, {8: -18.0, 11: (-17.0, 0.8)})
+    a = model.assign(SIDES)
+    assert a.at(8, 100).key == "0g" and a.at(11, 100).key == "0"
+    # A marked goalkeeper of team 0 holds the place: 8 keeps its colours' class.
+    a = model.assign([*SIDES, _mark(11, 100, team=0, role="goalkeeper")])
+    assert a.at(11, 100).key == "0g" and a.at(11, 100).source == "manual"
+    assert a.at(8, 100).key != "0g"

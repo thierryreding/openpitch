@@ -45,7 +45,7 @@ def _model(tracks: dict[int, tuple[int, int, np.ndarray]]) -> TeamModel:
     model = TeamModel.__new__(TeamModel)
     model.index = index
     model.fps = FPS
-    model.ground, model.periods = {}, []
+    model.ground, model.periods, model.half = {}, [], None
     rng = np.random.default_rng(1)
     model.frames, model.vectors, model.colors = {}, {}, {}
     for t, (a, b, colour) in tracks.items():
