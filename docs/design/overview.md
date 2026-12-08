@@ -188,7 +188,10 @@ Phase 1 was accepted on 2026-11-08. Phases 2-6 are still proposed.
      later, if a tight zoom shows it gains detail). Built: all but the originals
      ([panorama.md](panorama.md), "Virtual camera"). Later: whole halves along a
      followed path, as a normal-looking match video for sharing.
-6. Live capture on Jetson.
+6. Live capture on Jetson. A first step that needs no full analysis: checking the
+   footage at the pitch before kick-off (exposure, clipped shirts, a ball smeared by a
+   slow shutter), since coaches rarely bring a laptop to a game and can only judge a
+   playback on the camera ([guide/recording.md](../guide/recording.md)).
 
 CV experiments (detector/tracker comparison, homography) can run alongside phase 1, as
 CLI scripts or notebooks for learning.

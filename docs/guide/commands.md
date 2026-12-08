@@ -26,17 +26,8 @@ See [design/video.md](../design/video.md), "Checking footage".
 
 `openpitch probe VIDEO` shows a DJI recording's exposure (ISO, shutter, white balance;
 of a joined file, read from its parts next to it) and warns when it changed during the
-recording, or when the shutter was slow or ISO high for a while. For detection, set the
-exposure by hand before recording:
-- **Shutter** fixed and fast. In daylight 1/250 or faster: a shot (about 25 m/s) moves
-  the ball 25 cm, more than its size, in 1/100 s, and 10 cm in 1/250 s. Under
-  floodlights 1/100 on 50 Hz mains (1/120 on 60 Hz), since faster shutters show the
-  lights' flicker; the ball smears more there, and only the light helps. Auto exposure
-  goes as slow as one frame interval when the light fades. 50 fps suits 50 Hz mains.
-- **ISO** as low as the light allows for a bright enough picture: 100-800 in daylight.
-  Above about 3200 the noise starts to hide a small, far ball.
-- **White balance** fixed (e.g. 5500-6000 K in daylight), so shirt colours stay the
-  same over a game, and team assignment ([decisions/0020](../decisions/0020-team-assignment-from-shirt-colours.md)) sees the same kits all along.
+recording, or when the shutter was slow or ISO high for a while. Which settings to use,
+and how to check them at the pitch: [recording.md](recording.md).
 
 ## Join a recording the camera split
 ```sh
