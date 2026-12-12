@@ -105,6 +105,11 @@ def test_exposure_summary():
     (high,) = s.high_iso
     assert (high.start_s, high.end_s, high.worst) == (2, 6, "6400")
     assert len(s.warnings()) == 3
+    assert "only more light" not in s.warnings()[2]
+    # Floodlights: the shutter held at the limit, so the high ISO was the light's.
+    dim = [sample(2.0 * k, 12800.0, "1/100", 4000) for k in range(5)]
+    (high,) = summarize_exposure(dim, fps=50, time_base=tb).warnings()
+    assert "with the shutter at 1/100 already, only more light lowers it" in high
     # At 30 fps, 1/60 is half the frame interval: not slow.
     s = summarize_exposure([sample(0, 800.0, "1/60")], fps=30, time_base=tb)
     assert s.slow_limit == "1/60" and not s.slow_shutter

@@ -19,7 +19,10 @@ during a game, and so do shirt colours and the ball's sharpness with them.
   floodlights a faster shutter shows the lights' flicker, so there the light is the
   only help.
 - **Low ISO.** Lower ISO leaves more room before bright colours clip, and less noise.
-  Above about 3200 the noise starts to hide a small, far ball.
+  Above about 3200 the noise starts to hide a small, far ball. Under dim floodlights
+  1/100 s may need ISO 10000 or more, though. Take it: a darker picture is no less
+  noisy once brightened, and a shutter slower than 1/100 smears the ball. Fixing ISO
+  and white balance by hand there keeps the picture steady.
 - **Rather too dark than too bright.** A dark picture can be brightened later. A white
   or pale shirt that clipped has lost its colour for good, and the green of a kit
   washes out towards white long before it clips. One recording of a foggy morning

@@ -291,6 +291,11 @@ class ExposureSummary(BaseModel):
 
     def warnings(self) -> list[str]:
         out = []
+        # The shutter never faster than the limit: the light allowed no lower ISO
+        # (floodlights at dusk), and a darker picture would be no less noisy.
+        light_limited = self.shutter is not None and Fraction(self.shutter[0]) >= Fraction(
+            self.slow_limit
+        )
         if self.changing:
             out.append(
                 f"exposure changed during the recording ({', '.join(self.changing)}):"
@@ -307,7 +312,12 @@ class ExposureSummary(BaseModel):
                 f"ISO {HIGH_ISO:g} or more",
                 self.high_iso,
                 "highest",
-                "a small ball drowns in noise",
+                "a small ball drowns in noise"
+                + (
+                    f"; with the shutter at {self.slow_limit} already, only more light lowers it"
+                    if light_limited
+                    else ""
+                ),
             ),
         ):
             if stretches:
