@@ -60,6 +60,11 @@ shorter piece, e.g. to check a minute first.
 - `--top D` and `--bottom D`: the elevation of the top and bottom edge in degrees, e.g.
   `--top 15 --bottom -40`, to cut sky and foreground. Without them the panorama keeps the
   band both cameras cover. After `--tilt` the corners can go black; set them by hand.
+- `--profile strict` (the default) or `normal`: strict makes the panorama one of a few
+  sizes, 22:9 in whole 16x16 blocks (5632x2304, 4224x1728, 3520x1440, ...). It shows at
+  least the crop: wide crops get more ground at the bottom, narrow ones more at the
+  sides, and the scale changes by a few percent. Recodes to 1440, 1152 or 720 rows are
+  then exactly 3520x1440, 2816x1152 or 1760x720. `normal` keeps the crop as given.
 - `--feather D`: width of the seam in degrees (default 3). Wider hides exposure
   differences, narrower shows fewer doubled people near the cameras.
 - `--focal PX`: for cameras without a lens profile (the focal length in pixels at the

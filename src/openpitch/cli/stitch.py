@@ -41,6 +41,14 @@ def _fmt_s(seconds: float) -> str:
 @click.option("--bottom", type=float, help="Elevation of the bottom edge (e.g. -40).")
 @click.option("--feather", type=float, help="Width of the seam in degrees (default 3).")
 @click.option(
+    "--profile",
+    type=click.Choice(["strict", "normal"]),
+    help="How the size is chosen. strict (default): the crop widened or deepened to 22:9"
+    " and scaled to 352n x 144n pixels (5632x2304, 3520x1440, ...), whole 16x16 blocks;"
+    " normal: the crop at the cameras' focal length (default of --geometry's file if it"
+    " chose one).",
+)
+@click.option(
     "--focal",
     type=float,
     help="Focal length in px of both cameras, for footage without a lens profile.",
@@ -76,6 +84,7 @@ def stitch_cmd(
     top: float | None,
     bottom: float | None,
     feather: float | None,
+    profile: str | None,
     focal: float | None,
     warp: str,
     encoder: str,
@@ -109,6 +118,7 @@ def stitch_cmd(
         top=top,
         bottom=bottom,
         feather=feather,
+        profile=profile,
     )
     settings = StitchSettings(
         panorama=spec,

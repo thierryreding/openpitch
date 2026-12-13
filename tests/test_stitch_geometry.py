@@ -154,6 +154,58 @@ def test_crop_by_elevation(geometry):
     assert abs(half.width - layout.width / 2) <= 2
 
 
+def test_strict_profile_sizes_from_the_series(geometry):
+    """docs/decisions/0035: 352n x 144n, the crop kept, wide crops deepened at the bottom,
+    narrow ones widened at both sides, the focal length changed by a few percent."""
+    from openpitch.core.stitch.panorama import strict_size
+
+    for top, bottom in ((10, -12), (30, -60)):  # wider, then narrower than 22:9
+        normal = make_layout(geometry, PanoramaSpec(top=top, bottom=bottom))
+        strict = make_layout(geometry, PanoramaSpec(top=top, bottom=bottom, profile="strict"))
+        n = strict.width // 352
+        assert (strict.width, strict.height) == strict_size(n) and n >= 1
+        # Rounding to the nearest n: at most half a member (3% at n = 16).
+        assert abs(strict.focal / normal.focal - 1) < 0.5 / n + 0.02
+        assert abs(strict.top_deg - top) < 1e-9 and strict.bottom_deg <= bottom + 1e-9
+        assert strict.azimuth_deg >= normal.azimuth_deg - 0.3  # 2 px of rounding
+        wide = normal.width / normal.height > 22 / 9
+        if wide:  # rows added at the bottom, the sides as they were
+            assert strict.bottom_deg < bottom - 0.5
+            assert abs(strict.theta0 - normal.theta0) < 1e-9
+        else:  # columns added at both sides equally
+            assert abs(strict.bottom_deg - bottom) < 1e-6
+            middle = strict.theta0 + strict.width / strict.focal / 2
+            normal_middle = normal.theta0 + math.radians(normal.azimuth_deg) / 2
+            assert abs(middle - normal_middle) < 1e-6
+            assert strict.azimuth_deg > normal.azimuth_deg + 1
+        # The layout describes its pixels: width and height at its focal length.
+        assert abs(math.radians(strict.azimuth_deg) * strict.focal - strict.width) < 1e-6
+        rows = math.tan(math.radians(-strict.bottom_deg)) + math.tan(math.radians(top))
+        assert abs(rows * strict.focal - strict.height) < 1e-6
+
+
+def test_new_stitches_are_strict_unless_chosen(monkeypatch, geometry):
+    from types import SimpleNamespace
+
+    from openpitch.core.stitch import run
+
+    assert run.panorama_spec().profile == "strict"
+    assert run.panorama_spec(profile="normal").profile == "normal"
+    before = PanoramaSpec.model_validate({"top": 5.0, "bottom": -40.0})  # before profiles
+    assert before.profile == "normal"
+    chosen = PanoramaSpec.model_validate({"top": 5.0, "profile": "normal"})
+    files = {"old": before, "chosen": chosen}
+    monkeypatch.setattr(
+        run,
+        "load_geometry_source",
+        lambda path: (geometry, SimpleNamespace(panorama=files[path])),
+    )
+    spec = run.panorama_spec("old")
+    assert spec.profile == "strict" and spec.top == 5.0 and spec.bottom == -40.0
+    assert run.panorama_spec("chosen").profile == "normal"
+    assert run.panorama_spec("chosen", profile="strict").profile == "strict"
+
+
 def test_lens_profile_needs_a_known_camera(tmp_path, videos):
     from openpitch.core.stitch.geometry import LensError
 

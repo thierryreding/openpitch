@@ -165,16 +165,25 @@ def load_geometry_source(path: str | os.PathLike[str]) -> tuple[StitchGeometry, 
     return StitchGeometry.model_validate(data), None
 
 
+#: The profile of new stitches (docs/decisions/0035).
+DEFAULT_PROFILE = "strict"
+
+
 def panorama_spec(
-    geometry: str | os.PathLike[str] | None = None, **overrides: float | None
+    geometry: str | os.PathLike[str] | None = None, **overrides: float | str | None
 ) -> PanoramaSpec:
     """The panorama spec of a stitch file given as ``geometry`` (default spec for a plain
-    geometry file or none), with the ``overrides`` that are not None."""
+    geometry file or none), with the ``overrides`` that are not None. A new stitch gets
+    the ``DEFAULT_PROFILE`` unless the stitch file chose one."""
     base = PanoramaSpec()
     if geometry is not None:
         _, stitch = load_geometry_source(geometry)
         if stitch is not None:
             base = stitch.panorama
+    if "profile" not in base.model_fields_set:
+        # No choice made (a stitch file from before profiles is normal, but a new
+        # stitch from it gets the default).
+        base = base.model_copy(update={"profile": DEFAULT_PROFILE})
     return base.model_copy(update={k: v for k, v in overrides.items() if v is not None})
 
 

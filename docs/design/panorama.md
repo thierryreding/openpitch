@@ -146,6 +146,16 @@ hand, the same on both cameras, so that the two pictures match at the seam.
    about 4870x1580. Sizes are even. After `--tilt` the cameras' footprints curve and
    the default band gets thin, so the crop is set by hand. Setting it in Studio is
    still to come.
+
+   **Profiles** (decision 0035, `--profile`, stored in the spec): **normal** is the
+   sizing above. **strict**, the default for new stitches, takes the crop as the least
+   to show, grows it to 22:9 (rows at the bottom when it is wider, columns at both
+   sides when narrower), and sets the focal length so that the size is the nearest
+   352n x 144n (whole 16x16 blocks): `panorama.make_layout` via `_strict`. On a mast
+   at the touchline, `--top 4 --bottom -55` gives 5632x2304 (n = 16) at 212° of
+   azimuth, focal 1522 instead of 1515, bottom at −55.3°; a recode to 1440 rows is
+   exactly 3520x1440. Stitch files from before profiles are normal; a new stitch that
+   reuses one with `--geometry` is strict unless `--profile normal` is given.
 6. **Blend.** Across the overlap a narrow, feathered seam, placed where it cuts the
    fewest people. A seam that moves around people is left for later, if a fixed one
    shows too much.

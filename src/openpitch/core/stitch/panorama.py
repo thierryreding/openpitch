@@ -25,17 +25,32 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from typing import Literal
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict
 
 from openpitch.core.stitch.geometry import Lens, StitchGeometry, rotation_matrix, rotation_vector
 
+#: The "strict" profile's sizes: ``STRICT_BLOCKS * n`` 16-pixel blocks (docs/decisions/0035).
+STRICT_BLOCKS = (22, 9)
+BLOCK = 16
+
+
+def strict_size(n: int) -> tuple[int, int]:
+    """Member ``n`` of the strict series: 352 n x 144 n pixels."""
+    return STRICT_BLOCKS[0] * BLOCK * n, STRICT_BLOCKS[1] * BLOCK * n
+
 
 class PanoramaSpec(BaseModel):
     """How the panorama is laid out (the geometry says how the cameras relate)."""
 
     model_config = ConfigDict(frozen=True)
+
+    #: How the size is chosen (docs/decisions/0035). normal: the crop at the cameras'
+    #: focal length, even sizes. strict: the crop, widened or deepened to 22:9 (rows at
+    #: the bottom, columns at both sides), scaled to the nearest 352 n x 144 n.
+    profile: Literal["normal", "strict"] = "normal"
 
     #: Size relative to the cameras' angular resolution (1: the larger camera focal).
     scale: float = 1.0
@@ -150,8 +165,11 @@ def make_layout(geometry: StitchGeometry, spec: PanoramaSpec | None = None) -> P
         h_bottom = min(band_bottom, -math.tan(math.radians(spec.min_bottom)))
     if not h_bottom > h_top:
         raise ValueError("the bottom of the panorama must be below its top")
-    width = int(math.ceil((t1 - t0) * focal / 2)) * 2
-    height = int(math.ceil((h_bottom - h_top) * focal / 2)) * 2
+    if spec.profile == "strict":
+        width, height, focal, t0, t1, h_bottom = _strict(focal, t0, t1, h_top, h_bottom)
+    else:
+        width = int(math.ceil((t1 - t0) * focal / 2)) * 2
+        height = int(math.ceil((h_bottom - h_top) * focal / 2)) * 2
     return PanoramaLayout(
         width=max(2, width),
         height=max(2, height),
@@ -163,6 +181,25 @@ def make_layout(geometry: StitchGeometry, spec: PanoramaSpec | None = None) -> P
         bottom_deg=-math.degrees(math.atan(h_bottom)),
         azimuth_deg=math.degrees(t1 - t0),
     )
+
+
+def _strict(
+    focal: float, t0: float, t1: float, h_top: float, h_bottom: float
+) -> tuple[int, int, float, float, float, float]:
+    """The strict profile: the crop ``[t0, t1] x [h_top, h_bottom]`` grown to 22:9 (rows
+    at the bottom, or columns at both sides), at the focal length that makes it the
+    nearest member of the series. Returns width, height, focal, t0, t1, h_bottom."""
+    aw, ah = STRICT_BLOCKS
+    span, depth = t1 - t0, h_bottom - h_top  # radians of azimuth, units of h
+    if span * ah > depth * aw:
+        depth = span * ah / aw
+    else:
+        middle = (t0 + t1) / 2
+        span = depth * aw / ah
+        t0, t1 = middle - span / 2, middle + span / 2
+    n = max(1, round(depth * focal / (ah * BLOCK)))
+    width, height = strict_size(n)
+    return width, height, height / depth, t0, t1, h_top + depth
 
 
 @dataclass
