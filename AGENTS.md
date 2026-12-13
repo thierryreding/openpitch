@@ -11,6 +11,7 @@ no capable GPU, so analysis must work from JSONL extracted elsewhere.
 - `src/openpitch/studio/`: PySide6 desktop UI ("Studio").
 - `tests/`: pytest, must pass without a GPU.
 - `docs/decisions/`: decision records (ADRs). `docs/design/`: living design docs.
+- `packaging/`: the coach build (PyInstaller spec, Windows installer; docs/decisions/0033).
 - `tools/`: footage inspection scripts (e.g. DJI metadata). `tools/benchmarks/`: raw
   measurement scripts. `openpitch bench-decode` compares decoders.
 

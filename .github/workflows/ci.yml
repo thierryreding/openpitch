@@ -37,4 +37,4 @@ jobs:
       - name: Studio imports PySide6
         run: uv run --locked python -c "import PySide6.QtWidgets"
 
-  # Coach installers (PyInstaller / pyside6-deploy / Briefcase) come later; see docs/issues.
+  # The coach build (PyInstaller, Inno Setup) is .github/workflows/build.yml (decision 0033).

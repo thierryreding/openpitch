@@ -5,7 +5,7 @@ look at player detections. This guide is for users; how it works inside is in
 [design/studio.md](../design/studio.md).
 
 ## Install and start
-From a checkout of the repository, with [uv](https://docs.astral.sh/uv/):
+Coaches install the coach build: see [install.md](install.md). From a checkout of the repository, with [uv](https://docs.astral.sh/uv/):
 
 ```sh
 uv sync --extra studio                          # Studio only

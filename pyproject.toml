@@ -44,6 +44,9 @@ openpitch = "openpitch.cli:main"
 openpitch-studio = "openpitch.studio:main"
 
 [dependency-groups]
+build = [
+    "pyinstaller>=6.11",
+]
 dev = [
     "pytest>=8",
     "ruff>=0.8",
