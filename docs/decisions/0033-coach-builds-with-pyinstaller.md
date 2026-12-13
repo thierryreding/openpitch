@@ -1,6 +1,6 @@
 # 0033: Coach builds are made with PyInstaller
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-12
 
 ## Context

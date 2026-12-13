@@ -54,4 +54,4 @@ Template:
 | [0030](0030-substitutes-carried-marks-and-colours-per-game.md) | Substitutes per team, marks that carry across track breaks, colours per game | accepted |
 | [0031](0031-goalkeepers-found-by-position.md) | Goalkeepers are found by where they stand | accepted |
 | [0032](0032-goalkeepers-stay-in-their-own-half.md) | A goalkeeper by colour stays in their own half | proposed |
-| [0033](0033-coach-builds-with-pyinstaller.md) | Coach builds are made with PyInstaller | proposed |
+| [0033](0033-coach-builds-with-pyinstaller.md) | Coach builds are made with PyInstaller | accepted |
