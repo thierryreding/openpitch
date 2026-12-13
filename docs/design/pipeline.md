@@ -253,7 +253,11 @@ any of them per frame is not the answer; measuring the sway is.
   minutes, the change of that displacement between consecutive measured frames (95th,
   99th, max; small against the displacement itself means slow drift, large means
   sway) and the largest move of a single point between them, the fit errors (median,
-  95th), and the references (knocks, re-aims) with their times.
+  95th), and the references (knocks, re-aims) with their times. Last come the jolts:
+  the largest single-point moves between consecutive measured frames (`--jolts N`,
+  default 5), each at least 3 s from a larger one, at their time in the video (pts
+  times time base, so a run with `--start` shows the times of the video, not of the
+  run).
 - Measured on a real half (28 minutes, static wide view on a tripod on the ground, an
   autumn afternoon; SIFT on the LRF proxy, every 2nd frame; `openpitch motion
   --summary`): the camera did not sway, it drifted. The worst point of the pitch area

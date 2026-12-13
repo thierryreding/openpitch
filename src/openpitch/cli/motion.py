@@ -39,6 +39,13 @@ import click
     help="Measure nothing: summarize the existing motion file (-o, or the video's).",
 )
 @click.option("--json", "as_json", is_flag=True, help="With --summary: print it as JSON.")
+@click.option(
+    "--jolts",
+    default=5,
+    show_default=True,
+    help="With --summary: list this many of the largest sudden moves (a knock on the"
+    " mast, a ball hitting it), at least 3 s apart.",
+)
 def motion_cmd(
     video: Path,
     output: Path | None,
@@ -50,6 +57,7 @@ def motion_cmd(
     no_proxy: bool,
     summary: bool,
     as_json: bool,
+    jolts: int,
 ) -> None:
     """Measure how the camera of VIDEO moved (sway on a mast, a knock).
 
@@ -64,7 +72,7 @@ def motion_cmd(
 
     if summary:
         try:
-            s = summarize_video_motion(video, output)
+            s = summarize_video_motion(video, output, jolts=jolts)
         except (MotionError, ValueError, OSError) as e:
             raise click.ClickException(str(e)) from e
         if as_json:

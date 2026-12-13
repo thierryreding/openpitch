@@ -143,6 +143,9 @@ median, the high percentiles and the maximum with its time, and per 5 minutes. A
 pixels is the measurement's own noise. A small change between measured frames next to
 a large displacement means the camera drifted slowly; a large one means it swayed.
 New references are knocks or re-aims: check the pitch area at their times.
+The summary ends with the largest jolts: the sudden moves between two measured frames,
+at their times in the video, at least 3 s apart (`--jolts N` lists more). A ball hitting
+the mast, or someone knocking it, shows up there.
 
 See [design/pipeline.md](../design/pipeline.md), "Camera sway".
 

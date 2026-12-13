@@ -24,6 +24,9 @@ from pydantic import BaseModel
 BLOCK = 300.0
 #: Grid over the picture when there is no pitch area (columns, rows).
 GRID = (5, 4)
+#: Jolts listed by default, and how far apart (s) two must be to count as two.
+JOLTS = 5
+JOLT_GAP = 3.0
 
 
 class Stats(BaseModel):
@@ -41,6 +44,19 @@ class Block(BaseModel):
     median: float
     p95: float
     max: float
+
+
+class Jolt(BaseModel):
+    """A sudden move of the picture: the largest move of one point between two
+    consecutive measured frames (a knock on the mast, a ball hitting it)."""
+
+    #: Seconds in the video (its pts times the time base), and the frame.
+    time: float
+    frame: int
+    #: The point's move between the measured frames, and the displacement from the
+    #: reference there (source pixels).
+    step: float
+    displacement: float
 
 
 class ReferenceInfo(BaseModel):
@@ -80,6 +96,8 @@ class MotionSummary(BaseModel):
     error_median: float | None = None
     error_p95: float | None = None
     references: list[ReferenceInfo] = []
+    #: The largest sudden moves, largest first, at least ``JOLT_GAP`` s apart.
+    jolts: list[Jolt] = []
     #: Length of the blocks (s).
     block: float = BLOCK
 
@@ -112,6 +130,7 @@ def summarize_motion(
     points=None,
     *,
     block: float = BLOCK,
+    jolts: int = JOLTS,
 ) -> MotionSummary:
     """Summarize the motion file ``path`` for ``points`` of the reference picture
     (source pixels, e.g. the pitch area polygon), or a grid over the picture."""
@@ -176,6 +195,17 @@ def summarize_motion(
         summary.change = _stats(np.abs(np.diff(worst))[same])
         step = np.linalg.norm(where[1:] - where[:-1], axis=2).max(axis=1)
         summary.point_change = _stats(step[same])
+        step = np.where(same, step, 0.0)  # a new unrelated reference is no move
+        seconds = track.pts[1:] * tb
+        summary.jolts = [
+            Jolt(
+                time=float(seconds[i]),
+                frame=int(track.frames[i + 1]),
+                step=float(step[i]),
+                displacement=float(worst[i + 1]),
+            )
+            for i in _peaks(step, seconds, jolts, JOLT_GAP)
+        ]
     errors = track.errors[np.isfinite(track.errors)]
     if len(errors):
         summary.error_median = float(np.median(errors))
@@ -183,8 +213,23 @@ def summarize_motion(
     return summary
 
 
+def _peaks(values: np.ndarray, times: np.ndarray, count: int, gap: float) -> list[int]:
+    """Indices of the ``count`` largest positive ``values``, each at least ``gap``
+    seconds from a larger one."""
+    out: list[int] = []
+    for i in np.argsort(values)[::-1]:
+        if len(out) >= count or values[i] <= 0:
+            break
+        if all(abs(times[i] - times[j]) >= gap for j in out):
+            out.append(int(i))
+    return out
+
+
 def summarize_video_motion(
-    video: str | os.PathLike[str], motion: str | os.PathLike[str] | None = None
+    video: str | os.PathLike[str],
+    motion: str | os.PathLike[str] | None = None,
+    *,
+    jolts: int = JOLTS,
 ) -> MotionSummary:
     """Summarize the motion of ``video`` (its motion file, or ``motion``) over its
     pitch area, if it has one, else over a grid. Raises ``FileNotFoundError`` without a
@@ -208,7 +253,7 @@ def summarize_video_motion(
     if header is None:
         raise ValueError(f"{motion}: not a motion file")
     area = pitch_area(header.video.content_hash, Path(video))
-    return summarize_motion(motion, area)
+    return summarize_motion(motion, area, jolts=jolts)
 
 
 def format_summary(s: MotionSummary, short: bool = False) -> list[str]:
@@ -249,6 +294,13 @@ def format_summary(s: MotionSummary, short: bool = False) -> list[str]:
         lines.append("references: 1 (no knock or re-aim)")
     if s.unlinked:
         lines.append(f"{s.unlinked} frames cannot be related to the first reference")
+    if not short and s.jolts:
+        lines.append("largest jolts (time in the video, move of one point between frames):")
+        for j in s.jolts:
+            lines.append(
+                f"  {mmss(j.time)} (frame {j.frame}): {j.step:.1f} px,"
+                f" {j.displacement:.1f} px from the reference"
+            )
     if not short and s.blocks:
         lines.append(f"per {s.block / 60:g} minutes:")
         for b in s.blocks:

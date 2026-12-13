@@ -44,8 +44,28 @@ def test_drift_by_translation(tmp_path):
     assert s.change.median < 0.05  # otherwise slow drift
     assert s.error_median is None
     assert [r.id for r in s.references] == [0] and s.unlinked == 0
+    assert abs(s.jolts[0].time - 400.0) < 1e-6 and abs(s.jolts[0].step - 3.0) < 1e-6
     text = "\n".join(format_summary(s))
     assert "max 9.0 at 6:40.0" in text and "per 5 minutes" in text
+    assert "6:40.0 (frame 12000): 3.0 px" in text
+
+
+def test_jolts_are_the_sudden_moves_far_apart(tmp_path):
+    # Measured from 100 s on: a shake of 5 frames at 130 s (up to 8 px), a smaller one
+    # at 170 s (4 px), and slow drift of a few pixels in between.
+    frames = np.arange(3000, 6000, 2)
+    t = frames / 30
+    dx = 2.0 + 2.0 * np.sin(t / 20)
+    for at, size in ((130.0, 8.0), (170.0, 4.0)):
+        near = np.abs(t - at) < 0.2
+        dx = dx + np.where(near, size * np.cos((t - at) * 40), 0.0)
+    path = tmp_path / "m.motion.jsonl"
+    write_motion(path, VIDEO, frames, frames, [_shift(x) for x in dx])
+    s = summarize_motion(path, jolts=3)
+    assert len(s.jolts) == 3
+    assert abs(s.jolts[0].time - 130.0) < 0.3 and abs(s.jolts[1].time - 170.0) < 0.3
+    assert s.jolts[0].step > s.jolts[1].step > 2 * s.jolts[2].step
+    assert abs(s.jolts[2].time - 130.0) >= 3.0 and abs(s.jolts[2].time - 170.0) >= 3.0
 
 
 def test_sway_over_given_points(tmp_path):
