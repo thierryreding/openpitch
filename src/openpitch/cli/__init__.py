@@ -7,6 +7,7 @@ from openpitch import __version__
 from openpitch.cli.area import area_cmd
 from openpitch.cli.bench import bench_decode_cmd
 from openpitch.cli.camera import camera_cmd
+from openpitch.cli.carry import carry_cmd
 from openpitch.cli.clip import clip_cmd
 from openpitch.cli.compare import compare_cmd
 from openpitch.cli.data import data_cmd
@@ -57,6 +58,7 @@ main.add_command(unpack_cmd)
 main.add_command(whistles_cmd)
 main.add_command(sync_cmd)
 main.add_command(stitch_cmd)
+main.add_command(carry_cmd)
 main.add_command(footage_cmd)
 main.add_command(compare_cmd)
 main.add_command(join_cmd)

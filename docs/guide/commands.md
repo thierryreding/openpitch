@@ -464,6 +464,19 @@ playing: View > Virtual camera ([studio.md](studio.md), "Watch a panorama").
 
 See [design/panorama.md](../design/panorama.md), "Virtual camera".
 
+## Stitched again: keep the marks
+```sh
+uv run openpitch carry pano.mp4 pano-strict.mp4    # playing time, clips, team names
+```
+A panorama stitched again from the same recordings, with another crop or profile
+(`--geometry` of the first one), is a new file to OpenPitch. `openpitch carry` copies
+the first one's events (the playing time with its team names, clips, moments) and team
+names onto it, moved to its timeline. It refuses two panoramas of other recordings or
+another sync. What is placed on the picture (the pitch area, calibration, team marks,
+camera paths) and the analyses stay behind: the pixels of the two differ, so draw the
+pitch area again and run detection on the new one. The new panorama's annotations are
+kept unless `--force` (then renamed, never deleted).
+
 ## Let the camera follow the action in clips of a panorama
 ```sh
 uv run openpitch follow pano.mp4 --all                 # every clip (not playing time)

@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Carrying a recording's data onto files exported from it (docs/decisions/0026)."""
 
+from fractions import Fraction
+from pathlib import Path
+
 import numpy as np
 import pytest
 from click.testing import CliRunner
@@ -32,7 +35,7 @@ from openpitch.core.schema.labels import locate as labels_locate
 from openpitch.core.teams.marks import MarkError, name_team
 from openpitch.core.teams.sample import find_colors
 from openpitch.core.video import export_clip, load_frame_index
-from openpitch.core.video.carry import CarryError, carry, mapping
+from openpitch.core.video.carry import CarryError, carry, carry_events, mapping
 from openpitch.core.video.recode import RecodeSettings, recode
 from videogen import VideoSpec, make_video
 
@@ -394,3 +397,78 @@ def test_recode_cli_carries_on_request(recording, tmp_path):
     assert "annotations: small.mp4.annotations.jsonl" in res.output
     view = Annotations.load(tmp_path / "small.mp4.annotations.jsonl").view()
     assert view.area[0] == (2, 20)
+
+
+def _stitched(monkeypatch, steps: dict):
+    """Make ``probe`` report a stitch step for the files in ``steps`` (name -> step)."""
+    import importlib
+
+    probe_module = importlib.import_module("openpitch.core.video.probe")
+
+    real = probe_module.probe
+
+    def fake(path, *args, **kwargs):
+        info = real(path, *args, **kwargs)
+        step = steps.get(path.name if hasattr(path, "name") else str(path).rsplit("/", 1)[-1])
+        return info if step is None else info.model_copy(update={"provenance": [step]})
+
+    monkeypatch.setattr(probe_module, "probe", fake)
+
+
+def _stitch_step(pts_offset: int, offset: float = 41.0, left: str = "opfp1:left"):
+    from openpitch.core.video.provenance import SourceRef, StepInput, make_step
+
+    def ref(h):
+        return SourceRef(content_hash=h, file_name=h, width=64, height=48, time_base="1/1000")
+
+    step = make_step("stitch", Path(left), left, 64, 48, Fraction(1, 1000), pts_offset)
+    return step.model_copy(
+        update={
+            "inputs": [
+                StepInput(source=ref(left)),
+                StepInput(source=ref("opfp1:right"), offset=offset),
+            ]
+        }
+    )
+
+
+def test_carry_events_onto_another_stitch(recording, tmp_path, monkeypatch):
+    """A panorama stitched again (another crop, starting 0.5 s later on the first
+    camera) gets the playing time, clips and teams, moved; nothing placed on pixels."""
+    path, index = recording
+    again = make_video(tmp_path / "again.mp4", VideoSpec(frames=90, gop=15))
+    tb = index.time_base
+    half = round(Fraction(1, 2) / tb)
+    _stitched(monkeypatch, {"day.mp4": _stitch_step(0), "again.mp4": _stitch_step(500)})
+    result = runner_invoke(["carry", str(path), str(again)])
+    assert result.exit_code == 0, result.output
+    assert "pitch area and calibration" in result.output
+    assert "2 team marks" in result.output
+    new_index = load_frame_index(again)
+    ann = Annotations.load(find_annotations(new_index.content_hash, again))
+    periods = sorted((e.pts_start, e.pts_end) for e in ann.events if e.event_type == PERIOD)
+    pts = index.pts_of
+    assert periods == [(0, pts(28) - half), (pts(32) - half, pts(58) - half)]
+    assert ann.view().area is None and ann.view().calibration is None
+    assert [t.label for t in ann.view().teams] == ["Home", "Away"]
+    assert not ann.marks
+    # Not again unless forced; then the old file is set aside.
+    assert "exists already" in runner_invoke(["carry", str(path), str(again)]).output
+    assert "kept as" in runner_invoke(["carry", str(path), str(again), "--force"]).output
+
+
+def test_carry_events_needs_the_same_recordings_and_sync(recording, tmp_path, monkeypatch):
+    path, _ = recording
+    again = make_video(tmp_path / "again.mp4", VideoSpec(frames=30, gop=15))
+    _stitched(monkeypatch, {"day.mp4": _stitch_step(0), "again.mp4": _stitch_step(0, 40.0)})
+    with pytest.raises(CarryError, match="sync"):
+        carry_events(path, again)
+    _stitched(
+        monkeypatch, {"day.mp4": _stitch_step(0), "again.mp4": _stitch_step(0, left="opfp1:x")}
+    )
+    with pytest.raises(CarryError, match="other recordings"):
+        carry_events(path, again)
+
+
+def runner_invoke(args):
+    return CliRunner().invoke(main, args)

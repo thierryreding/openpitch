@@ -1014,3 +1014,115 @@ def _samples(m: Mapping, samples, new_index: list[int | None] | None) -> list:
             continue
         out.append(s.model_copy(update={"index": index, "bbox": bbox}))
     return out
+
+
+# -- another stitch of the same recordings ----------------------------------------------
+
+
+def stitch_shift(source: str | os.PathLike[str], target: str | os.PathLike[str]) -> Fraction:
+    """Seconds on ``source``'s timeline = seconds on ``target``'s + the result, for two
+    panoramas stitched from the same recordings with the same sync (a stitch made again
+    with another crop or profile). Raises ``CarryError`` otherwise."""
+    from openpitch.core.video.probe import probe
+
+    def last_stitch(path: Path) -> ProvenanceStep:
+        steps = probe(path).provenance
+        if not steps or steps[-1].op != "stitch":
+            raise CarryError(f"{path.name} is not a panorama made by 'openpitch stitch'")
+        return steps[-1]
+
+    a, b = last_stitch(Path(source)), last_stitch(Path(target))
+    if a.source.content_hash != b.source.content_hash or [
+        i.source.content_hash for i in a.inputs
+    ] != [i.source.content_hash for i in b.inputs]:
+        raise CarryError(
+            f"{Path(source).name} and {Path(target).name} are stitched from other recordings"
+        )
+    for x, y in zip(a.inputs, b.inputs, strict=True):
+        if abs(x.offset - y.offset) > 1e-3 or abs(x.drift_ppm - y.drift_ppm) > 0.1:
+            raise CarryError(
+                f"{Path(source).name} and {Path(target).name} sync the cameras differently"
+            )
+    return (b.pts_offset - a.pts_offset) * Fraction(a.source.time_base)
+
+
+def carry_events(
+    source_video: str | os.PathLike[str],
+    target: str | os.PathLike[str],
+    *,
+    force: bool = False,
+    index: FrameIndex | None = None,
+) -> CarryResult:
+    """Copy the events (playing time with its team names, clips, moments) and the teams
+    of the panorama ``source_video`` onto ``target``, another stitch of the same
+    recordings (``stitch_shift``). Pixels do not carry between two stitches: the pitch
+    area, calibration, field, team marks, camera paths and analyses stay behind. The
+    target's annotations are kept unless ``force`` (then set aside, never deleted)."""
+    from openpitch.core.fingerprint import fingerprint
+    from openpitch.core.schema.annotations import (
+        Annotations,
+        AnnotationsError,
+        VideoRef,
+        find_annotations,
+        locate,
+    )
+    from openpitch.core.video.probe import probe
+
+    source_video, target = Path(source_video), Path(target)
+    shift = stitch_shift(source_video, target)
+    source_hash = fingerprint(source_video)
+    info = probe(target)
+    m = Mapping(
+        source_hash=source_hash,
+        source_name=source_video.name,
+        source_size=(probe(source_video).width, probe(source_video).height),
+        target=target,
+        index=index if index is not None else load_frame_index(target),
+        target_size=(info.width, info.height),
+        shift=shift,
+        scale=(1.0, 1.0),
+    )
+    result = CarryResult(target=str(target), source_hash=source_hash)
+    found = find_annotations(source_hash, source_video)
+    if found is None:
+        result.notes.append(f"annotations: {source_video.name} has none")
+        return result
+    try:
+        source = Annotations.load(found)
+    except (AnnotationsError, OSError) as e:
+        raise CarryError(f"{found.name} unreadable ({e})") from e
+    out_path = locate(target, m.target_hash)
+    if _skip(out_path, "annotations", result, force):
+        return result
+    _set_aside(out_path, result)
+    tb = Fraction(source.header.video.time_base)
+    ref = VideoRef(
+        content_hash=m.target_hash, path_hint=target.name, time_base=str(m.index.time_base)
+    )
+    out = Annotations.open(out_path, ref, derived_from=info.provenance)
+    views = events = 0
+    for view in source.views:
+        if view.teams:
+            out.put_view(view.model_copy(update={"area": None, "calibration": None, "field": None}))
+            views += 1
+    for event in source.events:
+        moved = _event(m, event, tb)
+        if moved is not None:
+            out.put(moved)
+            events += 1
+    left = []
+    if source.marks:
+        left.append(f"{_n(len(source.marks), 'team mark')}")
+    if any(v.area is not None or v.calibration is not None for v in source.views):
+        left.append("the pitch area and calibration")
+    if left:
+        result.notes.append(f"not carried (pixels differ): {', '.join(left)}")
+    result.files.append(
+        Carried(
+            "annotations",
+            str(out_path),
+            str(found),
+            f"{_n(views, 'view')} (teams only), {_n(events, 'event')}",
+        )
+    )
+    return result
