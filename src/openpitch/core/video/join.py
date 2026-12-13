@@ -34,6 +34,7 @@ whole file once more): the joined file is a working copy, not for streaming.
 
 from __future__ import annotations
 
+import bisect
 import os
 import time
 from dataclasses import dataclass
@@ -44,6 +45,8 @@ import av
 from pydantic import BaseModel
 
 from openpitch.core.video import dji
+from openpitch.core.video.camdata import CamDataWriter, camdata_path
+from openpitch.core.video.camdata import Part as CamPart
 from openpitch.core.video.clip import output_format
 from openpitch.core.video.metadata import recording_tags
 from openpitch.core.video.provenance import ProvenanceStep
@@ -101,14 +104,32 @@ class JoinResult(BaseModel):
     #: The joined proxy, or why there is none.
     proxy: str | None = None
     proxy_note: str | None = None
+    #: The camera data sidecar (docs/decisions/0036) and the data tracks it holds.
+    camdata: str | None = None
+    camdata_tracks: list[str] = []
     annotations: CarriedAnnotations | None = None
     seconds: float
 
 
 def default_output(first: str | os.PathLike[str]) -> Path:
-    """``<first part's stem>_joined<ext>`` next to the first part."""
-    first = Path(first)
-    return first.with_name(f"{first.stem}_joined{first.suffix}")
+    """``<camera folder>-<YYYYMMDD-HHMM>.mp4`` in the folder above the camera folder
+    (docs/decisions/0036): the time the first part started, in local time (its creation
+    time, else its modification time)."""
+    import datetime as _dt
+
+    from openpitch.core.audio import parse_creation_time
+
+    first = Path(first).absolute()
+    try:
+        with av.open(str(first)) as c:
+            created = parse_creation_time(c.metadata.get("creation_time"))
+    except av.error.FFmpegError:
+        created = None
+    if created is None:
+        created = _dt.datetime.fromtimestamp(first.stat().st_mtime, _dt.UTC)
+    stamp = created.astimezone().strftime("%Y%m%d-%H%M")
+    folder = first.parent
+    return folder.parent / f"{folder.name}-{stamp}.mp4"
 
 
 def find_parts(path: str | os.PathLike[str]) -> list[Path]:
@@ -295,12 +316,16 @@ def _concat(
     audio: bool,
     metadata: dict[str, str],
     report,
-) -> tuple[int, list[int]]:
-    """Copy the parts into ``tmp``. Returns the frames written and the frames per part."""
+    camdata: CamDataWriter | None = None,
+) -> tuple[int, list[int], list[tuple[dict[str, int], dict[str, int]]]]:
+    """Copy the parts into ``tmp``, and their data tracks into ``camdata`` when given.
+    Returns the frames written, the frames per part and per part the packets per track
+    read and written (``video``, ``audio``, data tracks by handler name)."""
     total = sum(max(1, p.info.path.stat().st_size) for p in parts)
     done_bytes = 0
     frames = 0
     per_part: list[int] = []
+    counts: list[tuple[dict[str, int], dict[str, int]]] = []
     first = parts[0].info
     vtb = first.time_base
     with av.open(str(tmp), "w", format=muxer, options=options) as out:
@@ -333,6 +358,20 @@ def _concat(
                     a_shift = round(part.start / atb)  # type: ignore[operator]
                     a_end = None if part.audio_end is None else a_zero + part.audio_end
                 streams = [s for s in (vin, ain) if s is not None]
+                data = {}
+                if camdata is not None:
+                    for s in inp.streams:
+                        name = s.metadata.get("handler_name")
+                        if s.type == "data" and name and name != "TimeCodeHandler":
+                            data[s.index] = name
+                read: dict[str, int] = {"video": 0}
+                written: dict[str, int] = {"video": 0}
+                if ain is not None:
+                    read["audio"] = written["audio"] = 0
+                for name in data.values():
+                    read[name] = written[name] = 0
+                video_end = info.duration * in_vtb if k < len(parts) - 1 else None
+                streams += [s for s in inp.streams if s.index in data]
                 count = 0
                 for packet in inp.demux(*streams):
                     count += 1
@@ -340,7 +379,28 @@ def _concat(
                         report(min(0.999, (done_bytes + packet.pos) / total))
                     if packet.dts is None or packet.pts is None:
                         continue
+                    if packet.stream.index in data:
+                        name = data[packet.stream.index]
+                        if not packet.size:
+                            continue
+                        read[name] += 1
+                        in_dtb = Fraction(packet.stream.time_base)
+                        t = packet.pts * in_dtb - v_zero * in_vtb  # from the first frame
+                        if (k > 0 and t < 0) or (video_end is not None and t >= video_end):
+                            continue
+                        dtb = camdata.time_base(name) or in_dtb  # type: ignore[union-attr]
+                        camdata.add(  # type: ignore[union-attr]
+                            name,
+                            None,
+                            dtb,
+                            round((part.start + t) / dtb),
+                            _rescale(packet.duration or 0, in_dtb, dtb),
+                            bytes(packet),
+                        )
+                        written[name] += 1
+                        continue
                     if packet.stream is vin:
+                        read["video"] += 1
                         if v_cut is not None and packet.pts >= v_cut:
                             dropped_video = True
                             continue
@@ -365,7 +425,9 @@ def _concat(
                         packet.stream = vout
                         out.mux(packet)
                         frames += 1
+                        written["video"] += 1
                     else:
+                        read["audio"] += 1
                         t = packet.pts * in_atb
                         if k > 0 and t < a_zero:
                             continue  # priming before the part's first frame
@@ -383,10 +445,12 @@ def _concat(
                         last_adts = dts
                         packet.stream = aout
                         out.mux(packet)
+                        written["audio"] += 1
             per_part.append(frames - sum(per_part))
+            counts.append((read, written))
             done_bytes += max(1, info.path.stat().st_size)
             report(min(0.999, done_bytes / total))
-    return frames, per_part
+    return frames, per_part, counts
 
 
 def _rescale(value: int, src: Fraction, dst: Fraction | None) -> int:
@@ -395,10 +459,19 @@ def _rescale(value: int, src: Fraction, dst: Fraction | None) -> int:
     return round(value * src / dst)
 
 
-def _write(parts, output: Path, muxer, options, *, audio, metadata, report):
+def _write(parts, output: Path, muxer, options, *, audio, metadata, report, camdata=None):
     tmp = output.with_name(f".{output.name}.partial")
     try:
-        result = _concat(parts, tmp, muxer, options, audio=audio, metadata=metadata, report=report)
+        result = _concat(
+            parts,
+            tmp,
+            muxer,
+            options,
+            audio=audio,
+            metadata=metadata,
+            report=report,
+            camdata=camdata,
+        )
         os.replace(tmp, output)
     except BaseException:
         tmp.unlink(missing_ok=True)
@@ -462,8 +535,9 @@ def join(
     muxer, options = output_format(out_path)
     if "movflags" in options:
         options["movflags"] = options["movflags"].replace("+faststart", "")
-    if out_path.exists():
-        raise JoinError(f"{out_path} exists, not overwriting it")
+    for existing in (out_path, camdata_path(out_path)):
+        if existing.exists():
+            raise JoinError(f"{existing} exists, not overwriting it")
     if any(out_path.resolve() == p.resolve() for p in parts_in):
         raise JoinError("the output would overwrite a part")
     report = checked_progress(progress, cancel)
@@ -520,25 +594,41 @@ def join(
             proxy_path = _join_proxies(proxies[0], proxies[1], plan, lambda f: report(f * weight))
         except JoinError as e:
             proxy_note = str(e)
+    sidecar = CamDataWriter(camdata_path(out_path))
     try:
-        frames, per_part = _write(
+        frames, per_part, counts = _write(
             plan,
             out_path,
             muxer,
             options,
             audio=audio,
             metadata=metadata,
-            report=lambda f: report(weight + f * (1 - weight)),
+            report=lambda f: report(weight + f * (1 - weight) * 0.97),
+            camdata=sidecar,
         )
+        for info, h, (read, written) in zip(infos, hashes, counts, strict=True):
+            sidecar.part(
+                CamPart(
+                    file_name=info.path.name,
+                    content_hash=h,
+                    metadata=info.metadata,
+                    read=read,
+                    written=written,
+                )
+            )
+        camdata = sidecar.finish(fingerprint(out_path), out_path.name)
     except BaseException:
+        sidecar.discard()
+        out_path.unlink(missing_ok=True)
         if proxy_path is not None:
             proxy_path.unlink(missing_ok=True)
         raise
+    carried_tracks = sorted({t for read, _ in counts for t in read} - {"video", "audio"})
     has_audio = audio and infos[0].audio is not None
     tracks = ["video"]
     if has_audio:
         tracks.append("audio")
-    dropped = sorted({o for i in infos for o in i.other})
+    dropped = sorted({o for i in infos for o in i.other} - set(carried_tracks))
     if infos[0].audio is not None and not audio:
         dropped.insert(0, "audio")
 
@@ -569,6 +659,8 @@ def join(
         forced=problems,
         proxy=None if proxy_path is None else str(proxy_path),
         proxy_note=proxy_note,
+        camdata=str(camdata),
+        camdata_tracks=carried_tracks,
         annotations=carried,
         seconds=time.perf_counter() - started,
     )
@@ -586,7 +678,8 @@ def _proxy_paths(parts: list[Path], output: Path) -> tuple[list[Path], Path] | N
     found = [camera_proxy(p) for p in parts]
     if any(f is None for f in found):
         return None
-    suffix = found[0].suffix  # type: ignore[union-attr]
+    # A camera's .LRF next to its .MP4; .lrf next to a joined .mp4.
+    suffix = found[0].suffix if output.suffix == ".MP4" else ".lrf"  # type: ignore[union-attr]
     target = output.with_suffix(suffix)
     if target.exists():
         return None
@@ -601,7 +694,8 @@ def _no_proxy_reason(parts: list[Path], output: Path) -> str:
     missing = [p.name for p in parts if camera_proxy(p) is None]
     if missing:
         return "no camera proxy (.LRF) for " + ", ".join(missing)
-    return f"{output.with_suffix('.LRF').name} exists, not overwriting it"
+    suffix = ".LRF" if output.suffix == ".MP4" else ".lrf"
+    return f"{output.with_suffix(suffix).name} exists, not overwriting it"
 
 
 def _join_proxies(proxies: list[Path], target: Path, plan: list[_Part], report) -> Path:
@@ -696,4 +790,175 @@ def carry_annotations(
                 )
             )
             result.events += 1
+    return result
+
+
+# -- removing the parts (docs/decisions/0036) ---------------------------------------------
+
+
+class RemovedPart(BaseModel):
+    file_name: str
+    #: The part and its proxy, as found (empty when it was gone already).
+    paths: list[str] = []
+    bytes: int = 0
+
+
+class RemoveResult(BaseModel):
+    joined: str
+    parts: list[RemovedPart]
+    #: The camera folders removed because they were empty.
+    folders: list[str] = []
+    #: Whether the files were deleted (False: only checked).
+    removed: bool = False
+
+    @property
+    def bytes(self) -> int:
+        return sum(p.bytes for p in self.parts)
+
+
+def _find_part(joined: Path, name: str) -> Path | None:
+    """A part next to the joined file or in a folder beside it."""
+    for folder in (joined.parent, *sorted(d for d in joined.parent.iterdir() if d.is_dir())):
+        candidate = folder / name
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _count_joined(joined: Path, starts: list[Fraction]) -> list[dict[str, int]]:
+    """Video and audio packets of ``joined`` per part (by where the parts start, in
+    seconds), reading every packet: a file that cannot be read to its end fails."""
+    counts = [{"video": 0, "audio": 0} for _ in starts]
+    try:
+        with av.open(str(joined)) as c:
+            v = c.streams.video[0]
+            a = c.streams.audio[0] if c.streams.audio else None
+            for packet in c.demux(*[s for s in (v, a) if s is not None]):
+                if packet.pts is None or packet.dts is None or not packet.size:
+                    continue
+                t = packet.pts * Fraction(packet.stream.time_base)
+                k = max(0, bisect.bisect_right(starts, t) - 1)
+                counts[k]["video" if packet.stream is v else "audio"] += 1
+            if a is None:
+                for row in counts:
+                    del row["audio"]
+            # The first and the last frames decode.
+            c.seek(0, stream=v)
+            next(c.decode(v))
+            end = (v.start_time or 0) + (v.duration or 0)
+            c.seek(max(0, end - round(1 / Fraction(v.time_base))), stream=v, backward=True)
+            last = None
+            for frame in c.decode(v):
+                last = frame
+            if last is None:
+                raise JoinError(f"{joined.name}: its last frames do not decode")
+    except (av.error.FFmpegError, StopIteration) as e:
+        raise JoinError(f"{joined.name} does not read to its end: {e}") from e
+    return counts
+
+
+def remove_parts(
+    joined: str | os.PathLike[str], *, dry_run: bool = False, progress=None
+) -> RemoveResult:
+    """Delete the parts a joined file was made from, with their camera proxies, once
+    the joined file is checked to hold all of them (docs/decisions/0036): the parts are
+    the files its lineage names (fingerprints), it and its camera data sidecar have
+    every packet the join wrote for each part, and it reads to its end. A camera folder
+    left empty is removed. Raises ``JoinError`` when a check fails; nothing is deleted
+    then. ``dry_run`` checks only."""
+    from openpitch.core.fingerprint import fingerprint
+    from openpitch.core.video.camdata import CamDataError, open_camdata
+    from openpitch.core.video.probe import probe
+    from openpitch.core.video.proxy import camera_proxy
+
+    joined = Path(joined)
+    report = progress or (lambda fraction: None)
+    steps = probe(joined).provenance
+    if not steps or steps[-1].op != "join" or not steps[-1].inputs:
+        raise JoinError(f"{joined.name} was not joined by 'openpitch join'")
+    step = steps[-1]
+    content_hash = fingerprint(joined)
+    try:
+        data = open_camdata(joined)
+    except CamDataError as e:
+        raise JoinError(str(e)) from e
+    if data is None:
+        raise JoinError(
+            f"{joined.name} has no camera data sidecar: it was joined before"
+            " docs/decisions/0036 and is not a full copy; join its parts again"
+        )
+    with data:
+        manifest = data.manifest
+        if manifest.content_hash != content_hash:
+            raise JoinError(f"{data.path.name} belongs to another file than {joined.name}")
+        names = [i.source.file_name for i in step.inputs]
+        if [p.file_name for p in manifest.parts] != names:
+            raise JoinError(f"{data.path.name} lists other parts than {joined.name}'s lineage")
+        tb = Fraction(step.source.time_base)
+        starts = [(i.start or 0) * tb for i in step.inputs]
+        sidecar = []
+        for track in manifest.tracks:
+            ttb = Fraction(track.time_base)
+            per = [0] * len(starts)
+            for pts in data.index(track.name)[:, 0]:
+                per[max(0, bisect.bisect_right(starts, int(pts) * ttb) - 1)] += 1
+            sidecar.append((track.name, per))
+
+    # The parts: still the files that were joined.
+    found: list[Path | None] = []
+    for k, (inp, part) in enumerate(zip(step.inputs, manifest.parts, strict=True)):
+        path = _find_part(joined, inp.source.file_name)
+        if path is not None and fingerprint(path) != inp.source.content_hash:
+            raise JoinError(f"{path} is not the file that was joined (another fingerprint)")
+        found.append(path)
+        if part.read.get("video") != part.written.get("video"):
+            raise JoinError(f"{part.file_name}: not every video frame was joined")
+        report(0.05 * (k + 1) / len(manifest.parts))
+
+    counts = _count_joined(joined, starts)
+    report(0.95)
+    for k, part in enumerate(manifest.parts):
+        have = dict(counts[k])
+        for name, per in sidecar:
+            have[name] = per[k]
+        want = dict(part.written)
+        if have != want:
+            diff = ", ".join(
+                f"{key} {have.get(key, 0)} of {n}" for key, n in want.items() if have.get(key) != n
+            )
+            raise JoinError(f"{joined.name} does not hold all of {part.file_name}: {diff}")
+
+    result = RemoveResult(joined=str(joined), parts=[])
+    for inp, path in zip(step.inputs, found, strict=True):
+        entry = RemovedPart(file_name=inp.source.file_name)
+        if path is not None:
+            files = [path]
+            proxy = camera_proxy(path)
+            if proxy is not None:
+                files.append(proxy)
+            entry.paths = [str(f) for f in files]
+            entry.bytes = sum(f.stat().st_size for f in files)
+        result.parts.append(entry)
+    report(1.0)
+    return result if dry_run else delete_parts(result)
+
+
+def delete_parts(checked: RemoveResult) -> RemoveResult:
+    """Delete the parts ``remove_parts(..., dry_run=True)`` checked, unless one changed
+    since (its size)."""
+    result = checked.model_copy(deep=True)
+    joined = Path(result.joined)
+    for entry in result.parts:
+        if entry.paths and sum(Path(f).stat().st_size for f in entry.paths) != entry.bytes:
+            raise JoinError(f"{entry.file_name} changed since it was checked")
+    folders = set()
+    for entry in result.parts:
+        for f in entry.paths:
+            Path(f).unlink()
+            folders.add(Path(f).parent)
+    for folder in sorted(folders):
+        if folder != joined.parent and not any(folder.iterdir()):
+            folder.rmdir()
+            result.folders.append(str(folder))
+    result.removed = True
     return result

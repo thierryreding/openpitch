@@ -384,11 +384,14 @@ def test_match_files_prefer_the_joined_file(tmp_path):
     from openpitch.core.video.join import join
     from test_join import _recorded
 
-    a1 = _recorded(tmp_path / "A1.MP4", 0.0)
-    a2 = _recorded(tmp_path / "A2.MP4", 4.0)
+    cam = tmp_path / "A"
+    cam.mkdir()
+    a1 = _recorded(cam / "A1.MP4", 0.0)
+    a2 = _recorded(cam / "A2.MP4", 4.0)
     joined = Path(join([a1, a2]).output)
-    later = _recorded(tmp_path / "B1.MP4", 3600.0)
-    next_day = _recorded(tmp_path / "C1.MP4", 86400.0)
+    assert joined.parent == tmp_path  # in the match folder (0036)
+    later = _recorded(cam / "B1.MP4", 3600.0)
+    next_day = _recorded(cam / "C1.MP4", 86400.0)
 
     def listing(video):
         return [(Path(m.path).name, m.same_day, m.current, m.parts) for m in match_files(video)]

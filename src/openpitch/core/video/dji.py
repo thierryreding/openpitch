@@ -447,15 +447,50 @@ def _read_samples(path: Path, step: float, offset: float = 0.0) -> list[Exposure
     return out
 
 
+def _sidecar_samples(path: Path, step: float) -> list[ExposureSample] | None:
+    """Exposure every ``step`` seconds from the camera data sidecar of a joined file
+    (docs/decisions/0036); None without one."""
+    from openpitch.core.fingerprint import fingerprint
+    from openpitch.core.video.camdata import CamDataError, camdata_path, open_camdata
+
+    if not camdata_path(path).is_file():
+        return None
+    try:
+        data = open_camdata(path, fingerprint(path))
+    except CamDataError:
+        return None
+    if data is None:
+        return None
+    with data:
+        track = data.track(META_TRACK)
+        if track is None:
+            return None
+        tb = Fraction(track.time_base)
+        out: list[ExposureSample] = []
+        due = None
+        for pts, payload in data.packets(META_TRACK):
+            seconds = float(pts * tb)
+            if due is None or seconds >= due:
+                out.append(ExposureSample(seconds=seconds, exposure=parse_exposure(payload)))
+                due = (due if due is not None else seconds) + step
+                while due <= seconds:
+                    due += step
+    return out
+
+
 def read_exposure(
     path: str | os.PathLike[str], step: float = EXPOSURE_STEP
 ) -> list[ExposureSample] | None:
     """The exposure of a DJI recording every ``step`` seconds, on its timeline. A file
-    joined from parts (``openpitch join``, which cannot copy ``CAM meta``) is read from
-    its parts, found next to it by name and fingerprint. None when neither has the
+    joined from parts (``openpitch join``, which cannot copy ``CAM meta`` into the video)
+    is read from its camera data sidecar (docs/decisions/0036), or for older joins from
+    its parts, found next to it by name and fingerprint. None when none has the
     track."""
     path = Path(path)
     samples = _read_samples(path, step)
+    if samples is not None:
+        return samples
+    samples = _sidecar_samples(path, step)
     if samples is not None:
         return samples
     from openpitch.core.fingerprint import fingerprint

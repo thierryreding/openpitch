@@ -356,8 +356,8 @@ def _video_files(
 
 
 def _joined(videos: list[Path]) -> dict[Path, Path]:
-    """part -> the joined file among ``videos`` (same folder and camera) that stands for
-    it (docs/decisions/0015)."""
+    """part -> the joined file among ``videos`` (same camera, in the part's folder or the
+    one above) that stands for it (docs/decisions/0015, 0036)."""
     from openpitch.core.video.footage import read_file
 
     facts = {}
@@ -366,11 +366,14 @@ def _joined(videos: list[Path]) -> dict[Path, Path]:
             facts[v] = read_file(v)
         except (ValueError, OSError):
             continue
-    by_name = {(v.parent, f.camera, v.name): v for v, f in facts.items()}
+    # A joined file lies next to its parts (0015) or in the folder above (0036).
+    by_name = {(f.camera, v.name): v for v, f in facts.items()}
     out: dict[Path, Path] = {}
     for v, f in facts.items():
         for name in f.joined_from or []:
-            part = by_name.get((v.parent, f.camera, name))
+            part = by_name.get((f.camera, name))
+            if part is not None and v.parent not in (part.parent, part.parent.parent):
+                continue
             if part is not None and part != v:
                 out[part] = v
     return out

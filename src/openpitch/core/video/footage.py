@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import os
+import re
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -234,13 +235,27 @@ def read_file(path: str | os.PathLike[str]) -> FootageFile:
         start=start,
         start_from=start_from,
         proxy=_proxy(path),
-        camera=f"serial:{serial}" if serial else f"folder:{path.parent}",
+        camera=f"serial:{serial}" if serial else f"folder:{camera_folder(path, joined_from)}",
         model=header.model if header is not None else None,
         serial=serial,
         fov=header.fov if header is not None else None,
         stabilization=header.stabilization if header is not None else None,
         joined_from=joined_from,
     )
+
+
+def camera_folder(path: Path, joined_from: list[str] | None = None) -> Path:
+    """The folder of the camera that recorded ``path``: its own folder, or for a file
+    joined into the match folder (``<camera folder>-<YYYYMMDD-HHMM>.mp4``,
+    docs/decisions/0036) the camera folder it was joined from."""
+    if joined_from:
+        m = _JOINED_NAME.fullmatch(path.stem)
+        if m is not None:
+            return path.parent / m[1]
+    return path.parent
+
+
+_JOINED_NAME = re.compile(r"(.+)-\d{8}-\d{4}")
 
 
 # -- grouping -----------------------------------------------------------------------------
@@ -540,11 +555,18 @@ def match_files(video: str | os.PathLike[str]) -> list[MatchFile]:
     """The files in ``video``'s folder from the same camera (serial, else the folder),
     sorted by start: the recordings that may belong to the same match. A file joined
     from parts (docs/decisions/0015) stands for them: its parts are left out, by its
-    lineage. Unless ``video`` itself is a part, then the joined file is left out. Files
-    that cannot be read are left out; ``video`` is always in the list."""
+    lineage. A joined file in the match folder counts with its camera folder, and the
+    folder above a part is looked in too (0036). Unless ``video`` itself is a part,
+    then the joined file is left out. Files that cannot be read are left out; ``video``
+    is always in the list."""
     video = Path(video)
-    folder = video.parent
-    names = sorted(p for p in folder.iterdir() if p.is_file()) if folder.is_dir() else []
+    # A joined file in the match folder and its camera folder belong together (0036).
+    folders = {video.parent, video.parent.parent}
+    if _JOINED_NAME.fullmatch(video.stem):
+        folders.add(video.parent / _JOINED_NAME.fullmatch(video.stem)[1])
+    names = sorted(
+        p for folder in folders if folder.is_dir() for p in folder.iterdir() if p.is_file()
+    )
     files: list[FootageFile] = []
     current: FootageFile | None = None
     for path in find_videos([*names, video]):

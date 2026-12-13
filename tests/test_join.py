@@ -4,6 +4,7 @@
 import datetime as _dt
 import os
 from fractions import Fraction
+from pathlib import Path
 
 import av
 import numpy as np
@@ -45,9 +46,21 @@ def _recorded(path, started: float, *, fps=10, frames=40, width=64, height=48, a
     return path
 
 
+def _camera(tmp_path, name="A"):
+    folder = tmp_path / name
+    folder.mkdir(exist_ok=True)
+    return folder
+
+
+def _joined(tmp_path, name="A", suffix=".mp4"):
+    """Where a recording of camera folder ``name`` started at T0 is joined to (0036)."""
+    return tmp_path / f"{name}-{T0.astimezone():%Y%m%d-%H%M}{suffix}"
+
+
 @pytest.fixture
 def parts(tmp_path):
-    return [_recorded(tmp_path / "A1.MP4", 0.0), _recorded(tmp_path / "A2.MP4", 4.0)]
+    cam = _camera(tmp_path)
+    return [_recorded(cam / "A1.MP4", 0.0), _recorded(cam / "A2.MP4", 4.0)]
 
 
 def _packets(path, kind):
@@ -62,13 +75,13 @@ def _packets(path, kind):
 
 def test_join_makes_one_continuous_timeline(parts, tmp_path):
     result = join(parts)
-    out = tmp_path / "A1_joined.MP4"
+    out = _joined(tmp_path)
     assert result.output == str(out) and out.is_file()
     assert result.frames == 80 and [p.frames for p in result.parts] == [40, 40]
     assert result.duration_s == pytest.approx(8.0)
     assert [p.start_s for p in result.parts] == [0.0, 4.0]
     assert result.tracks == ["video", "audio"] and result.audio == "copied"
-    assert not list(tmp_path.glob(".*partial"))
+    assert not list(tmp_path.glob(".*partial*"))
 
     # Video: one frame interval everywhere, also across the join; frames in order.
     video = _packets(out, "video")
@@ -141,16 +154,17 @@ def test_join_refuses_to_overwrite_and_leaves_nothing_when_cancelled(parts, tmp_
     cancel.cancel()
     with pytest.raises(Cancelled):
         join(parts, tmp_path / "other.mp4", cancel=cancel)
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["A1.MP4", "A2.MP4", "out.mp4"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["A", "out.mp4"]
 
 
 def test_join_joins_the_camera_proxies(tmp_path):
-    parts = [_recorded(tmp_path / "A1.MP4", 0.0), _recorded(tmp_path / "A2.MP4", 4.0)]
+    cam = _camera(tmp_path)
+    parts = [_recorded(cam / "A1.MP4", 0.0), _recorded(cam / "A2.MP4", 4.0)]
     # Small stand-ins for DJI LRFs: half the frame rate, one frame longer than the part.
     for p in parts:
         make_video(p.with_suffix(".LRF"), VideoSpec(frames=21, fps=5, width=32, height=24))
     result = join(parts)
-    proxy = tmp_path / "A1_joined.LRF"
+    proxy = _joined(tmp_path, suffix=".lrf")
     assert result.proxy == str(proxy)
     assert camera_proxy(result.output) == proxy
     video = _packets(proxy, "video")
@@ -190,7 +204,7 @@ def test_join_carries_views_and_events(parts, tmp_path):
     # Only into a joined file without annotations.
     step = probe(result.output).provenance[-1]
     hashes = [fingerprint(p) for p in parts]
-    again = carry_annotations(parts, hashes, tmp_path / "A1_joined.MP4", step)
+    again = carry_annotations(parts, hashes, _joined(tmp_path), step)
     assert again.path is None and "already" in again.note
 
 
@@ -213,7 +227,7 @@ def test_footage_lists_a_joined_file_once(parts, tmp_path):
     other.mkdir()
     _recorded(other / "B1.MP4", 0.0, frames=80)  # a second camera, 0-8 s
     report = check_footage([tmp_path])
-    mine = [r for r in report.recordings if r.camera == f"folder:{tmp_path}"]
+    mine = [r for r in report.recordings if r.camera == f"folder:{tmp_path / 'A'}"]
     (rec,) = mine
     assert rec.files == [joined] and rec.join is None
     assert rec.parts == [str(p) for p in parts]
@@ -224,7 +238,7 @@ def test_footage_lists_a_joined_file_once(parts, tmp_path):
     assert len(report.pairs) == 1 and not report.warnings  # no "several partners"
     out = CliRunner().invoke(main, ["footage", str(tmp_path)])
     assert out.exit_code == 0, out.output
-    assert "A1_joined.MP4: joined from A1.MP4 (0:04), A2.MP4 (0:04)" in out.output
+    assert f"{_joined(tmp_path).name}: joined from A1.MP4 (0:04), A2.MP4 (0:04)" in out.output
     assert "join them" not in out.output
 
 
@@ -233,10 +247,10 @@ def test_join_cli_finds_the_parts_of_one_file(parts, tmp_path):
     assert out.exit_code == 0, out.output
     assert "joining A1.MP4, A2.MP4" in out.output
     assert "0:08, 80 frames" in out.output
-    assert (tmp_path / "A1_joined.MP4").is_file()
+    assert _joined(tmp_path).is_file()
     again = CliRunner().invoke(main, ["join", str(parts[0])])
     assert again.exit_code != 0 and "not overwriting" in again.output
-    probed = CliRunner().invoke(main, ["probe", str(tmp_path / "A1_joined.MP4")])
+    probed = CliRunner().invoke(main, ["probe", str(_joined(tmp_path))])
     assert "join of A1.MP4" in probed.output and "A2.MP4" in probed.output
 
 
@@ -299,3 +313,148 @@ def test_recording_tags():
         "location": "x",
     }
     assert recording_tags({"creation_time": "garbage"}) == {}
+
+
+def _with_camera_data(path, tracks=("CAM meta", "CAM dbgi")):
+    """Rewrite ``path`` with data tracks like a DJI camera's: one packet per frame,
+    naming the file and the frame."""
+    tmp = path.with_name("tmp-" + path.name)
+    with av.open(str(path)) as src, av.open(str(tmp), "w", format="mp4") as out:
+        out.metadata.update(src.metadata)
+        v = src.streams.video[0]
+        a = src.streams.audio[0] if src.streams.audio else None
+        vo = out.add_stream_from_template(v)
+        ao = out.add_stream_from_template(a) if a is not None else None
+        data = []
+        for name in tracks:
+            d = out.add_data_stream(codec_name="bin_data")
+            d.metadata["handler_name"] = name
+            data.append(d)
+        n = 0
+        for packet in src.demux(*[s for s in (v, a) if s is not None]):
+            if packet.dts is None:
+                continue
+            is_video = packet.stream is v
+            packet.stream = vo if is_video else ao
+            out.mux(packet)
+            if is_video:
+                for d in data:
+                    p = av.Packet(f"{path.name}:{d.metadata['handler_name']}:{n}".encode())
+                    p.stream = d
+                    p.time_base = Fraction(v.time_base)
+                    p.pts = p.dts = packet.pts
+                    p.duration = packet.duration
+                    out.mux(p)
+                n += 1
+    st = path.stat()
+    os.replace(tmp, path)
+    os.utime(path, (st.st_atime, st.st_mtime))
+    return path
+
+
+def test_join_keeps_the_camera_data_in_a_sidecar(parts):
+    from openpitch.core.video.camdata import CamData, camdata_path
+
+    for p in parts:
+        _with_camera_data(p)
+    result = join(parts)
+    assert result.camdata == str(camdata_path(result.output))
+    assert result.camdata_tracks == ["CAM dbgi", "CAM meta"]
+    assert "CAM meta" not in result.dropped
+    with CamData(result.camdata) as data:
+        m = data.manifest
+        assert m.content_hash == fingerprint(result.output)
+        assert [p.file_name for p in m.parts] == ["A1.MP4", "A2.MP4"]
+        assert m.parts[0].metadata["creation_time"].startswith("2026-01-01T10:00:00")
+        assert m.parts[1].written == {"video": 40, "audio": m.parts[1].written["audio"],
+                                      "CAM meta": 40, "CAM dbgi": 40}  # fmt: skip
+        packets = list(data.packets("CAM meta"))
+        dtb = Fraction(data.track("CAM meta").time_base)
+    assert len(packets) == 80
+    # On the joined timeline: the same time as the video frame they belong to.
+    vtb = probe(result.output).time_base
+    video = sorted(round(p * vtb, 3) for p, _ in _packets(result.output, "video"))
+    assert sorted(round(p * dtb, 3) for p, _ in packets) == video
+    assert packets[40][1] == b"A2.MP4:CAM meta:0"
+
+
+def test_remove_parts_after_checking(parts, tmp_path):
+    from openpitch.core.video.join import delete_parts, remove_parts
+
+    for p in parts:
+        _with_camera_data(p)
+        make_video(p.with_suffix(".LRF"), VideoSpec(frames=21, fps=5, width=32, height=24))
+    result = join(parts)
+    checked = remove_parts(result.output, dry_run=True)
+    assert not checked.removed and all(p.is_file() for p in parts)
+    assert [len(p.paths) for p in checked.parts] == [2, 2]
+    done = delete_parts(checked)
+    assert done.removed and not (tmp_path / "A").exists()
+    assert done.folders == [str(tmp_path / "A")]
+    # The joined file stays and still reads; again finds nothing to delete.
+    assert probe(result.output).provenance[-1].op == "join"
+    again = remove_parts(result.output)
+    assert all(not p.paths for p in again.parts)
+
+
+def test_remove_parts_refuses_what_is_not_a_full_copy(parts, tmp_path):
+    from openpitch.core.video.camdata import camdata_path
+    from openpitch.core.video.join import remove_parts
+
+    result = join(parts)
+    # A part changed since: not the file that was joined.
+    _recorded(parts[1], 4.0, frames=30)
+    with pytest.raises(JoinError, match="another fingerprint"):
+        remove_parts(result.output)
+    # A join without its sidecar (as before 0036).
+    camdata_path(result.output).unlink()
+    with pytest.raises(JoinError, match="join its parts again"):
+        remove_parts(result.output)
+    assert all(p.is_file() for p in parts)
+
+
+def test_remove_parts_finds_a_short_joined_file(parts, tmp_path):
+    from openpitch.core.video.join import remove_parts
+
+    result = join(parts)
+    out = Path(result.output)
+    with av.open(str(out)) as c:
+        tb = Fraction(c.streams.video[0].time_base)
+    from openpitch.core.video.clip import export_clip
+
+    # Stand-in for a truncated copy: the same lineage and sidecar, fewer frames.
+    short = tmp_path / "short.mp4"
+    export_clip(out, short, 0, round(Fraction(6) / tb))
+    meta = probe(out).provenance
+    assert meta[-1].op == "join"
+    os.replace(short, out)
+    with pytest.raises(JoinError):
+        remove_parts(out)
+    assert all(p.is_file() for p in parts)
+
+
+def test_join_cli_removes_parts_when_asked(parts, tmp_path):
+    for p in parts:
+        _with_camera_data(p)
+    out = CliRunner().invoke(main, ["join", str(parts[0]), "--remove-parts"], input="n\n")
+    assert out.exit_code == 0, out.output
+    assert "camera data: CAM dbgi, CAM meta" in out.output and "parts kept" in out.output
+    assert all(p.is_file() for p in parts)
+    joined = _joined(tmp_path)
+    out = CliRunner().invoke(main, ["join", str(joined), "--remove-parts", "--yes"])
+    assert out.exit_code == 0, out.output
+    assert "deleted 2 files" in out.output and not (tmp_path / "A").exists()
+
+
+def test_exposure_from_the_sidecar(parts, monkeypatch):
+    from openpitch.core.video.camdata import camdata_path
+
+    for p in parts:
+        _with_camera_data(p, tracks=("CAM meta",))
+    result = join(parts)
+    assert camdata_path(result.output).is_file()
+    seen = []
+    monkeypatch.setattr(dji, "parse_exposure", lambda b: seen.append(b) or dji.Exposure())
+    samples = dji.read_exposure(result.output, step=2.0)
+    assert [round(s.seconds) for s in samples] == [0, 2, 4, 6]
+    assert seen[2] == b"A2.MP4:CAM meta:0"

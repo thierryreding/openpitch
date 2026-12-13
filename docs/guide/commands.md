@@ -25,32 +25,42 @@ Read the warnings before analyzing or stitching:
 See [design/video.md](../design/video.md), "Checking footage".
 
 `openpitch probe VIDEO` shows a DJI recording's exposure (ISO, shutter, white balance;
-of a joined file, read from its parts next to it) and warns when it changed during the
+of a joined file, read from its camera data sidecar) and warns when it changed during the
 recording, or when the shutter was slow or ISO high for a while. Which settings to use,
 and how to check them at the pitch: [recording.md](recording.md).
 
 ## Join a recording the camera split
 ```sh
-uv run openpitch join "path/X_0005_D.MP4" "path/X_0006_D.MP4"   # the parts, in order
-uv run openpitch join "path/X_0005_D.MP4"                       # finds the parts after it
+uv run openpitch join Links/X_0005_D.MP4 Links/X_0006_D.MP4   # the parts, in order
+uv run openpitch join Links/X_0005_D.MP4                      # finds the parts after it
+uv run openpitch join Links/X_0005_D.MP4 --remove-parts       # then delete the parts
+uv run openpitch join Links-20261212-1628.mp4 --remove-parts  # later
 uv run openpitch join A.MP4 B.MP4 -o half1.mp4 --no-proxy
 ```
 A camera splits a long recording into files of 16 GiB (about 28 minutes at 4K60). Join
 them before anything else: `openpitch footage` shows the files of each such recording
-and the `openpitch join` command for them. The joined file is named after the first
-part with `_joined` (e.g. `X_0005_D_joined.MP4`), next to it, unless `-o` is given. An
-existing file is never overwritten.
+and the `openpitch join` command for them. The joined file goes to the folder above the
+camera folder, named after it and the time the recording started (local time): the
+parts in `Links/` become `Links-20261212-1628.mp4` in the match folder, one file per
+camera. `-o` chooses another name. An existing file is never overwritten.
 
 Nothing is re-encoded: it takes as long as copying the files (under a minute for a
 19 GB half on a fast USB SSD) and needs that much free space. The DJI `.LRF` proxies
-are joined too (`X_0005_D_joined.LRF`), and the parts' pitch area and events are copied
-into the joined file's annotations if it has none yet. The parts stay as they are:
-keep them as the archive, and delete the joined file when it is no longer needed.
+are joined too (`Links-20261212-1628.lrf`), and the parts' pitch area and events are
+copied into the joined file's annotations if it has none yet. The camera's data tracks
+(DJI: exposure, camera clock, debug data, about 350 MB per hour) go into
+`Links-20261212-1628.mp4.camdata` next to it, with the parts' own tags: keep it with the
+video as part of the archive; it is never uploaded or shared.
+
+The joined file is the archive ([0036](../decisions/0036-joined-recordings-are-the-archive.md)).
+`--remove-parts` deletes the parts and their proxies, after asking (`--yes` does not ask),
+and only once the parts are the files that were joined (fingerprints), the joined file
+and its sidecar hold every packet joined from them, and the joined file reads to its
+end; a camera folder left empty is removed. Joins made before 0036 have no sidecar and
+are refused: join their parts again.
 
 It refuses files that do not continue each other (another mode, or a gap in time);
-`--force` joins them anyway. The joined file has video and audio only: the camera's
-settings (FOV, stabilization) are kept, but its per-frame data (motion sensor) is not;
-it stays in the parts. See [design/video.md](../design/video.md), "Multi-segment recordings".
+`--force` joins them anyway. See [design/video.md](../design/video.md), "Multi-segment recordings".
 
 ## Split a recording into games
 ```sh

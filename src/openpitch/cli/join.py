@@ -22,24 +22,50 @@ def _duration(seconds: float) -> str:
     "-o",
     "--output",
     type=click.Path(dir_okay=False, path_type=Path),
-    help="Output file (default: next to the first file, named <first>_joined.<ext>).",
+    help="Output file (default: <camera folder>-<YYYYMMDD-HHMM>.mp4 in the folder above"
+    " the camera folder).",
 )
 @click.option("-f", "--force", is_flag=True, help="Join even if the files do not seem to continue.")
 @click.option("--no-proxy", is_flag=True, help="Do not join the camera proxies (.LRF).")
-def join_cmd(files: tuple[Path, ...], output: Path | None, force: bool, no_proxy: bool) -> None:
+@click.option(
+    "--remove-parts",
+    is_flag=True,
+    help="Then delete the parts and their proxies, once the joined file is checked to hold"
+    " all of them. Given a joined file alone: only that.",
+)
+@click.option("-y", "--yes", is_flag=True, help="Do not ask before deleting the parts.")
+def join_cmd(
+    files: tuple[Path, ...],
+    output: Path | None,
+    force: bool,
+    no_proxy: bool,
+    remove_parts: bool,
+    yes: bool,
+) -> None:
     """Join FILES, the parts of one recording that the camera split, into one file.
 
     FILES are given in order. A single file is joined with the files in its folder that
     continue its recording (see `openpitch footage`). Nothing is re-encoded: video and
     audio are copied, with the timestamps of each part moved to follow the previous
-    one. The camera proxies (.LRF) are joined too when every part has one, and the
-    parts' annotations (pitch area, events) are carried over. The joined file records
-    its parts (its lineage), so times map back to them. An existing output is never
+    one. The camera's data tracks (DJI: exposure, camera clock, debug data) go into a
+    sidecar, <joined file>.camdata, which belongs to the archive and is not shared. The
+    camera proxies (.LRF) are joined too when every part has one, and the parts'
+    annotations (pitch area, events) are carried over. The joined file records its
+    parts (its lineage), so times map back to them. An existing output is never
     overwritten.
+
+    The joined file goes to the folder above the camera folder, named after it and the
+    time the recording started: the parts in Links/ become Links-20261212-1628.mp4.
+    With --remove-parts the joined file is the archive (docs/decisions/0036): the parts
+    are deleted once their fingerprints match its lineage, it and its sidecar hold
+    every packet joined from them and it reads to its end.
     """
     from openpitch.core.video.join import JoinError, find_parts, join
 
     parts = list(files)
+    if len(parts) == 1 and remove_parts and _is_joined(parts[0]):
+        _remove(parts[0], yes)
+        return
     if len(parts) == 1:
         parts = find_parts(parts[0])
         if len(parts) == 1:
@@ -97,3 +123,43 @@ def join_cmd(files: tuple[Path, ...], output: Path | None, force: bool, no_proxy
         )
     elif carried is not None and carried.note:
         click.echo(f"  annotations: {carried.note}")
+    if result.camdata:
+        held = ", ".join(result.camdata_tracks) or "no data tracks, the parts' tags"
+        click.echo(f"  camera data: {held} -> {result.camdata}")
+    if remove_parts:
+        _remove(Path(result.output), yes)
+
+
+def _is_joined(path: Path) -> bool:
+    from openpitch.core.video.probe import probe
+
+    steps = probe(path).provenance
+    return bool(steps) and steps[-1].op == "join"
+
+
+def _remove(joined: Path, yes: bool) -> None:
+    from openpitch.core.video.join import JoinError, delete_parts, remove_parts
+
+    click.echo(f"checking {joined.name} against its parts")
+    try:
+        check = remove_parts(joined, dry_run=True)
+    except JoinError as e:
+        raise click.ClickException(f"parts kept: {e}") from e
+    present = [p for p in check.parts if p.paths]
+    if not present:
+        click.echo("  the parts are gone already")
+        return
+    for p in check.parts:
+        what = ", ".join(Path(f).name for f in p.paths) if p.paths else "gone already"
+        click.echo(f"  {p.file_name}: {what}")
+    size = f"{check.bytes / 1e9:.1f} GB"
+    if not yes and not click.confirm(f"delete {len(present)} parts ({size})?", default=False):
+        click.echo("parts kept")
+        return
+    try:
+        done = delete_parts(check)
+    except (JoinError, OSError) as e:
+        raise click.ClickException(f"parts kept: {e}") from e
+    click.echo(f"deleted {sum(len(p.paths) for p in done.parts)} files ({size})")
+    for folder in done.folders:
+        click.echo(f"  removed the empty folder {folder}")

@@ -156,7 +156,8 @@ def test_clean_deletes_only_what_is_no_longer_needed(tmp_path):
     assert result.exit_code == 0, result.output
     assert "deleted 6 files" in result.output
     left = sorted(p.name for p in tmp_path.iterdir())
-    assert left == sorted([*(p.name for p in parts), joined.name, *(p.name for p in kept)])
+    camdata = joined.name + ".camdata"  # the archive's camera data (0036) stays
+    assert left == sorted([*(p.name for p in parts), joined.name, camdata, *(p.name for p in kept)])
     assert all(p.exists() for p in kept)
     assert CliRunner().invoke(main, ["data", "clean", str(tmp_path)]).output == (
         "nothing to clean\n"

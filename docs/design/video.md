@@ -132,7 +132,13 @@ The Osmo Action 6 splits a recording into 16 GiB files (about 28 minutes at 4K60
 30 minute half arrives as two files. Each file's timestamps restart at 0, and the next
 file continues at the next frame. `openpitch join` (`openpitch.core.video.join`,
 [0015](../decisions/0015-split-recordings-are-joined-into-one-file.md)) joins them into
-one file by stream copy before anything else works on it; the parts stay as the archive.
+one file by stream copy before anything else works on it. The joined file, with its
+camera data sidecar, is the archive and the parts can be deleted
+([0036](../decisions/0036-joined-recordings-are-the-archive.md)).
+- Named `<camera folder>-<YYYYMMDD-HHMM>.mp4` in the folder above the camera folder
+  (`default_output`): the first part's creation time in local time, else its
+  modification time. `openpitch footage` and `openpitch data` count such a file as the
+  camera folder's (`footage.camera_folder`) and find its parts in it.
 - Check first (`check_parts`; `--force` overrides): the same codec, codec parameters
   (SPS/PPS), size, pixel format and frame rate, the same audio (codec, rate, layout),
   and that each file starts where the previous one ends. For DJI files that is the
@@ -151,15 +157,32 @@ one file by stream copy before anything else works on it; the parts stay as the 
   dropped, and so is audio before a later part's first frame (encoder priming, in files
   that have it). The last kept packet may overlap the next part by up to one packet
   (2 ms on the real join); the muxer shortens it.
-- Other tracks are left out. The MP4 muxer cannot write DJI's data tracks (`CAM meta`,
-  `CAM dbgi`) by stream copy ("could not find tag for codec none"); the MOV muxer
-  writes them but without a valid sample entry. PyAV writes no timecode track. The
-  MJPEG cover image is not needed. The first part's DJI header (camera, serial, FOV,
-  stabilization) is kept as a container tag `org.openpitch.dji` (JSON), which
-  `dji.read_header` reads when there is no `CAM meta` track, so `openpitch footage`
-  and the stitch's lens check still know the mode. The per-frame data (camera clock,
-  IMU orientation and gravity, exposure) is lost; read it from the parts
-  (`dji.read_exposure` does, finding them next to the joined file by fingerprint).
+- Data tracks go to the sidecar `<joined file name>.camdata` (`core/video/camdata.py`).
+  The MP4 muxer cannot write DJI's data tracks (`CAM meta`, `CAM dbgi`) by stream
+  copy ("could not find tag for codec none"), Matroska takes only audio, video and
+  subtitles, and the MOV muxer writes them but loses their sample entry types. The
+  sidecar is a ZIP (deflate: the tracks halve): `manifest.json` (the joined file's
+  fingerprint; per track its handler name and time base; per part its file name,
+  fingerprint, container tags and packets read and written per track) and per track
+  the packets one after another (`tracks/<n>.bin`) with an int64 index of
+  `pts, duration, size` (`tracks/<n>.npy`), pts on the joined timeline. Data packets
+  are cut like the audio: before a later part's first frame and at or after the end
+  of a part's video. A join always writes one, also without data tracks. On the Osmo
+  Action 6, `CAM meta` is about 25 MB and `CAM dbgi` about 630 MB per hour before
+  compression. The timecode track and the MJPEG cover image are left out. The first
+  part's DJI header (camera, serial, FOV, stabilization) is also kept as a container
+  tag `org.openpitch.dji` (JSON), which `dji.read_header` reads when there is no
+  `CAM meta` track, so `openpitch footage` and the stitch's lens check know the mode.
+  `dji.read_exposure` reads a joined file's exposure from the sidecar (older joins:
+  from the parts next to it, by fingerprint).
+- `--remove-parts` (`remove_parts`, `delete_parts`): the parts are found next to the
+  joined file or in a folder beside it and must have the fingerprints of the lineage;
+  every video frame read from a part must have been written; the joined file's video
+  and audio packets and the sidecar's packets per part (by the starts in the lineage)
+  must be the counts the join wrote; and the joined file must read to its end, its
+  first and last frames decoding. Then the parts and their camera proxies are deleted
+  and an empty camera folder removed. The check and the deletion are separate, so the
+  command asks in between; a part whose size changed since the check is not deleted.
 - **Exposure** (`dji.exposure_summary`): ISO, shutter and white balance read every 2 s
   (a seek each: about 1 to 2 s for a recording of several 4K parts, against 15 to 20 s
   per part to read every packet), summarized as ranges, the settings that changed
@@ -170,7 +193,8 @@ one file by stream copy before anything else works on it; the parts stay as the 
 - The lineage (0010) has a `join` step with every part, its fingerprint and its start
   ("Provenance" below). `openpitch probe` lists the parts.
 - Proxies: when every part has its `.LRF`, they are joined too, as
-  `<output stem>.LRF` next to the joined `.MP4`, where `find_proxy` finds it. Each
+  `<output stem>.lrf` next to the joined `.mp4` (`.LRF` next to an `.MP4`), where
+  `find_proxy` finds it. Each
   LRF part starts where its MP4 part starts on the joined timeline and is cut at the
   MP4 part's end: an LRF runs one frame (29.97 fps) longer than its MP4, which would
   otherwise put the proxy 33 ms late after every join. Only the proxy's video is
