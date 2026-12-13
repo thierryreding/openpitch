@@ -29,9 +29,11 @@ and lies in the camera folder next to the parts: long, hard to type, and not one
 per camera.
 
 ## Decision
-- `openpitch join` writes the video and audio of every part, by stream copy, into a
-  Matroska file (`.mkv`), as it now writes an MP4: lineage (0010) and the DJI header
-  in its tags.
+- `openpitch join` writes the video and audio of every part, by stream copy, into an
+  MP4, as it does now: lineage (0010) and the DJI header in its tags. With the camera
+  data in the sidecar, MP4 keeps what it does well: it plays everywhere, like the
+  camera's own files and the recodes, and the join, proxy and probe code stay as they
+  are.
 - The camera's data tracks go into a sidecar next to it, `<video file name>.camdata`:
   a ZIP holding, per track, its handler name, codec tag, time base and every packet
   with its pts on the joined timeline, and the container tags of every part. Like a
@@ -40,9 +42,9 @@ per camera.
 - Tools that read `CAM meta` (exposure, camera clock) read it from the sidecar when the
   video itself has no such track.
 - The joined file goes into the folder above the camera folder (the match folder) and
-  is named `<camera folder>-<YYYYMMDD-HHMM>.mkv`. The time is when the first part
+  is named `<camera folder>-<YYYYMMDD-HHMM>.mp4`. The time is when the first part
   started (its creation time, in the computer's local time). The parts in `Links/`
-  become `Links-20261212-1628.mkv`, `Links-20261212-1628.mkv.camdata` and the proxy
+  become `Links-20261212-1628.mp4`, `Links-20261212-1628.mp4.camdata` and the proxy
   `Links-20261212-1628.lrf`. `-o` still chooses another name.
 - The joined file is the archive. Once it is checked, the parts can be deleted:
   `openpitch join --remove-parts` (after joining, or on an existing joined file) deletes
@@ -54,7 +56,7 @@ per camera.
   Files of other kinds in the camera folder are left alone, and the folder is removed
   only if it is then empty.
 - A recording of a single file is not joined; it keeps its camera name and folder.
-- Joined files made before this decision (MP4 without a sidecar) are not archive
+- Joined files made before this decision (without a sidecar) are not archive
   copies: `--remove-parts` refuses them. Join their parts again.
 
 ## Consequences
