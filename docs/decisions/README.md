@@ -36,7 +36,7 @@ Template:
 | [0012](0012-two-camera-recordings-become-one-panorama.md) | Two-camera recordings become one panorama video | accepted |
 | [0013](0013-labels-file-for-ground-truth.md) | Ground truth lives in a per-video labels file | accepted |
 | [0014](0014-every-analysis-is-an-openpitch-tool.md) | Every analysis is an OpenPitch tool, with no hosted service needed | accepted |
-| [0015](0015-split-recordings-are-joined-into-one-file.md) | Split recordings are joined into one file | accepted |
+| [0015](0015-split-recordings-are-joined-into-one-file.md) | Split recordings are joined into one file | accepted; the archive part superseded by 0036 |
 | [0016](0016-virtual-camera-paths-for-panoramas.md) | A virtual camera shows panoramas, along paths stored with clips | accepted |
 | [0017](0017-per-camera-analysis-as-a-fallback.md) | Each camera can be analyzed on its own, and the results merged | accepted |
 | [0018](0018-tidying-up-per-video-data.md) | Per-video data can be listed, moved back, compacted and cleaned up | accepted |
@@ -57,4 +57,4 @@ Template:
 | [0033](0033-coach-builds-with-pyinstaller.md) | Coach builds are made with PyInstaller | accepted |
 | [0034](0034-calendar-versions.md) | Versions are calendar versions, YYYY.0M.P | accepted |
 | [0035](0035-panorama-profiles.md) | Panoramas come in profiles; "strict" sizes are a series of 16-pixel blocks | accepted |
-| [0036](0036-joined-recordings-are-the-archive.md) | The joined recording is the archive, losslessly, named after its camera folder | proposed |
+| [0036](0036-joined-recordings-are-the-archive.md) | The joined recording is the archive, named after its camera folder | accepted |

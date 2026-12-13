@@ -1,6 +1,6 @@
 # 0036: The joined recording is the archive, named after its camera folder
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-13
 - Supersedes: the archive part of [0015](0015-split-recordings-are-joined-into-one-file.md)
 

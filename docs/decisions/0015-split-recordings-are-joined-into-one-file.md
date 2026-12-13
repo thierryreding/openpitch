@@ -1,6 +1,6 @@
 # 0015: Split recordings are joined into one file
 
-- Status: accepted
+- Status: accepted; the archive part superseded by [0036](0036-joined-recordings-are-the-archive.md)
 - Date: 2026-11-25
 
 ## Context
