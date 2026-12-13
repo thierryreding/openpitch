@@ -19,6 +19,17 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
         help="Decode the preview in software even when a hardware decoder works.",
     )
     parser.add_argument(
+        "--self-test",
+        nargs="?",
+        const=True,
+        default=None,
+        metavar="DIR",
+        help="Check that Studio works here: open a small generated panorama, its virtual"
+        " camera and overview, run a worker process, quit. Exit status 0 if it worked;"
+        " the steps go to selftest.log in DIR (kept, with the panorama), else to a"
+        " temporary folder.",
+    )
+    parser.add_argument(
         "--calibration-board",
         action="store_true",
         help="Show a camera calibration board full-screen and write it (image and"
@@ -44,6 +55,12 @@ def main(argv: list[str] | None = None) -> int:
     except ImportError:
         print("OpenPitch Studio needs the 'studio' extra: uv sync --extra studio", file=sys.stderr)
         return 1
+
+    if args.self_test is not None:
+        from openpitch.studio.selftest import run
+
+        directory = None if args.self_test is True else Path(args.self_test)
+        return run(directory, hwaccel=None if args.software_decode else "auto")
 
     if args.calibration_board:
         from openpitch.studio.calibration import show_board
