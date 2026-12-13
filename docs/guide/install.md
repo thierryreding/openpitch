@@ -52,5 +52,7 @@ iscc /DAppVersion=<version> packaging\windows\openpitch.iss   # Windows installe
 `packaging/build.py` runs PyInstaller with `packaging/openpitch.spec` into
 `dist/OpenPitch/`, adds the licences of everything bundled (`licenses/`), tests the
 result with `--self-test` and zips the folder. The version is the package version in
-`pyproject.toml`: set it before tagging a release. A module that the build misses
-shows up in the self-test, and is added to the spec's hidden imports.
+`pyproject.toml`, a calendar version `YYYY.0M.P` (decision 0034). To release, set it
+(e.g. `2026.12.0`, without `.dev0`), commit, and tag `v2026.12.0`. Then set main to the
+next version with `.dev0`. A module that the build misses shows up in the self-test,
+and is added to the spec's hidden imports.

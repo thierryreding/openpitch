@@ -1,6 +1,6 @@
 [project]
 name = "openpitch"
-version = "0.1.0.dev0"
+version = "2026.12.0.dev0"
 description = "Football video tools for amateur coaches: clipping, detection, tracking and pitch analysis"
 readme = "README.md"
 license = "GPL-3.0-or-later"

@@ -33,9 +33,8 @@ def main() -> int:
     parser.add_argument("--self-test", action="store_true", help="Test the build after.")
     args = parser.parse_args()
 
-    from importlib.metadata import version
+    from openpitch import __version__ as ver  # YYYY.0M.P (docs/decisions/0034)
 
-    ver = version("openpitch")
     subprocess.run(
         [
             sys.executable,
