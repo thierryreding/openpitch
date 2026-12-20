@@ -54,10 +54,14 @@ user's pitch library ([0021](../decisions/0021-pitch-library-and-measuring-on-a-
   library entry lists the markings fitted on the map (`markings`); the others are the
   standard ones, scaled on a pitch too small for them. On the command line, `-m NAME=`
   measures a marking as a distance between two clicks.
-- A map entry also keeps the picture's absolute path, the clicks (scale bar ends, then
-  corners) and the scale bar's length, so Studio's pitch library dialog can open it
-  again with its points and fitted markings. The library stays on the user's computer
-  (0021), so the path is no new exposure. Editing an entry is a new record of the same
+- A map entry also keeps the map picture, the clicks (scale bar ends, then corners) and
+  the scale bar's length, so Studio's pitch library dialog can open it again with its
+  points and fitted markings. The picture is copied into `maps/` next to the library
+  file, named after its content (`store_map_picture`), and referred to relative to the
+  library's folder, with the original file's name for display: moving or deleting the
+  screenshot breaks nothing, and the library moves with its maps. Like the library, the
+  copies stay on the user's computer (0021); the sizes, not the picture, go into each
+  video's view. Editing an entry is a new record of the same
   name; a rename is a record under the new name and a `pitch_removed` of the old one
   (`update_pitch`). Typing over a map entry's length or width makes it `given`; its map
   points stay.
