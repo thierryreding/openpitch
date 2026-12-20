@@ -6,6 +6,11 @@ The dialog shows a picture (a screenshot of a satellite map with its scale bar):
 the scale bar's two ends and type its length, then the pitch's four corners. The size
 shows as soon as the clicks allow it, and is saved in the library under a name.
 Wheel zooms, right or middle drag pans; a click near a placed point moves it.
+
+Once the corners are placed, the markings are drawn onto the picture at their standard
+sizes. Where the painted lines differ (pitches do not always keep the standard
+markings), drag a marking's handle onto its line, or type the size: the fitted markings
+are saved with the pitch and noted as measured on the map.
 """
 
 from __future__ import annotations
@@ -14,8 +19,9 @@ import contextlib
 import math
 from pathlib import Path
 
+import numpy as np
 from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QBrush, QColor, QPainter, QPen, QPixmap
+from PySide6.QtGui import QBrush, QColor, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -24,7 +30,9 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QGraphicsEllipseItem,
     QGraphicsLineItem,
+    QGraphicsPathItem,
     QGraphicsPixmapItem,
+    QGraphicsRectItem,
     QGraphicsScene,
     QGraphicsView,
     QHBoxLayout,
@@ -43,12 +51,35 @@ from openpitch.core.pitch.library import (
     map_entry,
     save_pitch,
 )
-from openpitch.core.pitch.measure import MeasureError, Scale, measure_pitch, pitch_dims
+from openpitch.core.pitch.measure import (
+    MARKINGS,
+    MeasureError,
+    Scale,
+    apply_homography,
+    marking_handles,
+    marking_value,
+    measure_pitch,
+    pitch_dims,
+    pitch_to_picture,
+)
+from openpitch.core.pitch.model import lines as pitch_lines
 
 #: What the clicks are, in order.
 STEPS = ["scale bar, one end", "scale bar, other end"] + [f"corner {i}" for i in (1, 2, 3, 4)]
 SCALE_COLOR = "#ffd400"
 CORNER_COLOR = "#ff4040"
+MARKING_COLOR = "#40e0ff"
+FITTED_COLOR = "#ffffff"
+#: Short labels of the markings, for the size fields.
+MARKING_LABELS = {
+    "penalty_depth": "Penalty area depth",
+    "penalty_width": "Penalty area width",
+    "goal_area_depth": "Goal area depth",
+    "goal_area_width": "Goal area width",
+    "penalty_spot": "Penalty spot",
+    "circle_radius": "Circle radius",
+    "goal_width": "Goal width",
+}
 
 
 class MapView(QGraphicsView):
@@ -84,10 +115,15 @@ class MapView(QGraphicsView):
             self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() - delta.x())
             self.verticalScrollBar().setValue(self.verticalScrollBar().value() - delta.y())
             return
+        if event.buttons() & Qt.MouseButton.LeftButton and self.dialog.dragging:
+            p = self.mapToScene(event.position().toPoint())
+            self.dialog.drag(p.x(), p.y())
+            return
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
         self._pan = None
+        self.dialog.release()
         super().mouseReleaseEvent(event)
 
     def _grab_radius(self) -> float:
@@ -103,6 +139,11 @@ class MapMeasureDialog(QDialog):
         self.points: list[tuple[float, float]] = []
         self.saved: PitchEntry | None = None
         self._items: list = []
+        #: Markings the user fitted (dragged or typed); the others follow the pitch's size.
+        self.adjusted: set[str] = set()
+        #: The marking being dragged, if any.
+        self.dragging: str | None = None
+        self._homography = None
 
         layout = QHBoxLayout(self)
         self.scene = QGraphicsScene(self)
@@ -118,7 +159,9 @@ class MapMeasureDialog(QDialog):
             "A screenshot of a satellite map, zoomed in as far as the whole pitch still"
             " fits, with the scale bar in it.\n\nClick the scale bar's ends and type its"
             " length, then the pitch's four corners (where touchline and goal line meet)."
-            " Wheel zooms, right drag pans; click a point again to move it."
+            " Wheel zooms, right drag pans; click a point again to move it.\n\nThen the"
+            " markings show at standard sizes: drag a handle (small square) onto the"
+            " painted line, or type the size, where they differ."
         )
         help_text.setWordWrap(True)
         side.addWidget(help_text)
@@ -136,6 +179,24 @@ class MapMeasureDialog(QDialog):
         self.result.setWordWrap(True)
         self.result.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         side.addWidget(self.result)
+        markings_form = QFormLayout()
+        self.marking_spins: dict[str, QDoubleSpinBox] = {}
+        for name in MARKINGS:
+            spin = QDoubleSpinBox()
+            spin.setRange(0.1, 60.0)
+            spin.setDecimals(2)
+            spin.setSingleStep(0.1)
+            spin.setSuffix(" m")
+            spin.setToolTip(MARKINGS[name])
+            spin.valueChanged.connect(self._marking_typed)
+            spin.setProperty("marking", name)
+            markings_form.addRow(MARKING_LABELS[name], spin)
+            self.marking_spins[name] = spin
+        side.addLayout(markings_form)
+        self.reset_markings = QPushButton("Standard markings")
+        self.reset_markings.setToolTip("Forget the fitted markings")
+        self.reset_markings.clicked.connect(self.standard_markings)
+        side.addWidget(self.reset_markings)
         undo = QPushButton("Undo last point")
         undo.clicked.connect(self.undo)
         side.addWidget(undo)
@@ -163,6 +224,7 @@ class MapMeasureDialog(QDialog):
         panel.setFixedWidth(320)
         layout.addWidget(panel)
         self.measurement = None
+        self._text = ""
         if image is not None:
             self.load(image)
         self._update()
@@ -184,6 +246,7 @@ class MapMeasureDialog(QDialog):
         self.scene.clear()
         self._items = []
         self.points = []
+        self.adjusted.clear()
         self.scene.addItem(QGraphicsPixmapItem(pixmap))
         self.scene.setSceneRect(0, 0, pixmap.width(), pixmap.height())
         self.view.resetTransform()
@@ -202,6 +265,72 @@ class MapMeasureDialog(QDialog):
         if len(self.points) < len(STEPS):
             self.points.append((x, y))
             self._update()
+            return
+        self.dragging = self._handle_at(x, y, radius)
+
+    # -- markings -------------------------------------------------------------------------
+
+    def _handle_at(self, x: float, y: float, radius: float) -> str | None:
+        """The marking whose handle is within ``radius`` picture pixels of (x, y)."""
+        dims = self.dims()
+        if dims is None or self._homography is None:
+            return None
+        best = None
+        for name, points in marking_handles(dims).items():
+            for px, py in apply_homography(self._homography, points):
+                d = math.hypot(px - x, py - y)
+                if d <= radius and (best is None or d < best[0]):
+                    best = (d, name)
+        return best[1] if best else None
+
+    def drag(self, x: float, y: float) -> None:
+        """Move the dragged marking's handle to (x, y) in the picture."""
+        dims = self.dims()
+        if self.dragging is None or dims is None or self._homography is None:
+            return
+        inverse = np.linalg.inv(self._homography)
+        ((px, py),) = apply_homography(inverse, [(x, y)])
+        value = marking_value(self.dragging, (float(px), float(py)), dims)
+        self.marking_spins[self.dragging].setValue(round(value, 2))
+
+    def release(self) -> None:
+        self.dragging = None
+
+    def _marking_typed(self) -> None:
+        name = self.sender().property("marking") if self.sender() is not None else None
+        if name:
+            self.adjusted.add(name)
+        self._show()
+
+    def standard_markings(self) -> None:
+        self.adjusted.clear()
+        self._sync_markings()
+        self._show()
+
+    def _sync_markings(self) -> None:
+        """Markings not fitted by the user follow the pitch's measured size."""
+        m = self.measurement
+        if m is None:
+            return
+        base = pitch_dims(m.length, m.width)
+        for name, spin in self.marking_spins.items():
+            if name not in self.adjusted:
+                spin.blockSignals(True)
+                spin.setValue(getattr(base, name))
+                spin.blockSignals(False)
+
+    def dims(self):
+        """The pitch with the markings as shown; None without a measurement, or when
+        the markings do not fit the pitch."""
+        m = self.measurement
+        if m is None:
+            return None
+        try:
+            return pitch_dims(
+                m.length, m.width, {n: s.value() for n, s in self.marking_spins.items()}
+            )
+        except ValueError:
+            return None
 
     def undo(self) -> None:
         if self.points:
@@ -234,9 +363,34 @@ class MapMeasureDialog(QDialog):
             line.setPen(QPen(QColor(color), 0))
             self.scene.addItem(line)
             self._items.append(line)
+        self._draw_markings(r)
+
+    def _draw_markings(self, r: float) -> None:
+        dims = self.dims()
+        if dims is None or self._homography is None:
+            return
+        path = QPainterPath()
+        for polyline in pitch_lines(dims)[1:]:  # the outline is the clicked corners already
+            mapped = apply_homography(self._homography, polyline)
+            path.moveTo(*mapped[0])
+            for p in mapped[1:]:
+                path.lineTo(*p)
+        item = QGraphicsPathItem(path)
+        item.setPen(QPen(QColor(MARKING_COLOR), 0))
+        self.scene.addItem(item)
+        self._items.append(item)
+        h = r * 0.6
+        for name, points in marking_handles(dims).items():
+            color = QColor(FITTED_COLOR if name in self.adjusted else MARKING_COLOR)
+            for x, y in apply_homography(self._homography, points):
+                box = QGraphicsRectItem(x - h, y - h, 2 * h, 2 * h)
+                box.setPen(QPen(color, 0))
+                box.setBrush(QBrush(color))
+                box.setToolTip(MARKINGS[name])
+                self.scene.addItem(box)
+                self._items.append(box)
 
     def _update(self) -> None:
-        self._draw()
         n = len(self.points)
         self.next_label.setText(f"Next: {STEPS[n]}" if n < len(STEPS) else "All points placed.")
         self.measurement = None
@@ -256,8 +410,34 @@ class MapMeasureDialog(QDialog):
                     text += "".join(f"\n\nWarning: {w}" for w in m.warnings())
             except MeasureError as e:
                 text = str(e)
+        self._homography = None
+        if self.measurement is not None:
+            self._sync_markings()
+            self._homography = pitch_to_picture(
+                self.points[2:], self.measurement.length, self.measurement.width
+            )
+        self._text = text
+        self._show()
+
+    def _show(self) -> None:
+        """Draw the points and markings, and the result with the fitted markings."""
+        self._draw()
+        text = self._text
+        ready = self.measurement is not None
+        for spin in self.marking_spins.values():
+            spin.setEnabled(ready)
+        self.reset_markings.setEnabled(ready and bool(self.adjusted))
+        if ready:
+            if self.dims() is None:
+                text += "\n\nThe markings do not fit this pitch: check the sizes."
+            elif self.adjusted:
+                text += "\n\nFitted on the map: " + ", ".join(
+                    f"{MARKING_LABELS[n].lower()} {self.marking_spins[n].value():.2f} m"
+                    for n in MARKINGS
+                    if n in self.adjusted
+                )
         self.result.setText(text)
-        self.save_button.setEnabled(self.measurement is not None)
+        self.save_button.setEnabled(ready and self.dims() is not None)
 
     # -- saving ---------------------------------------------------------------------------
 
@@ -266,7 +446,11 @@ class MapMeasureDialog(QDialog):
         name = self.name.currentText().strip()
         if m is None or not name:
             return None
-        return map_entry(name, m, pitch_dims(m.length, m.width), self.note.text().strip() or None)
+        dims = self.dims()
+        if dims is None:
+            return None
+        fitted = tuple(n for n in MARKINGS if n in self.adjusted)
+        return map_entry(name, m, dims, self.note.text().strip() or None, fitted)
 
     def save(self) -> None:
         entry = self.entry()

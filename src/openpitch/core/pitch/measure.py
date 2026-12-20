@@ -11,6 +11,10 @@ A map's picture is close to a vertical view at one scale across a pitch (web map
 the scale of their centre over a screenful), so plain distances in pixels times the
 scale are good to about the click error. Satellite pictures are sometimes taken a little
 obliquely; the corner angles show that.
+
+Pitches do not always keep the standard markings. Once the corners are placed, the
+markings can be drawn onto the picture (``pitch_to_picture``) and fitted to the painted
+lines by dragging them (``marking_handles``, ``marking_value``).
 """
 
 from __future__ import annotations
@@ -191,6 +195,73 @@ MARKINGS = {
     "circle_radius": "centre circle (the radius)",
     "goal_width": "between the posts",
 }
+
+
+def pitch_to_picture(corners: Sequence[Point], length: float, width: float):
+    """The homography ``(3, 3)`` from pitch meters (centre origin, x along the
+    touchlines) to the picture's pixels, through the four clicked corners (any order).
+
+    The markings are symmetric about both of the pitch's axes, so which corner becomes
+    which is decided only by which pair of sides is the length.
+    """
+    import numpy as np
+
+    from openpitch.core.pitch.calibration import fit_homography
+
+    c = order_corners(corners)
+    sides = [math.dist(c[i], c[(i + 1) % 4]) for i in range(4)]
+    hl, hw = length / 2, width / 2
+    if sides[0] + sides[2] >= sides[1] + sides[3]:  # c0 -> c1 runs along a touchline
+        pitch = [(-hl, -hw), (hl, -hw), (hl, hw), (-hl, hw)]
+    else:
+        pitch = [(-hl, -hw), (-hl, hw), (hl, hw), (hl, -hw)]
+    return fit_homography(np.array(pitch), np.array(c))
+
+
+def apply_homography(h, points):
+    """``points`` ``(N, 2)`` mapped by the homography ``h``."""
+    import numpy as np
+
+    p = np.asarray(points, np.float64).reshape(-1, 2)
+    q = np.column_stack([p, np.ones(len(p))]) @ np.asarray(h).T
+    return q[:, :2] / q[:, 2:3]
+
+
+def marking_handles(dims) -> dict[str, list[Point]]:
+    """Where each marking can be grabbed to change it, on the pitch (meters): the middle
+    of a box's front line (its depth), its front corners (its width), the penalty
+    spots, the centre circle's top and bottom (its radius), the posts (the goal's
+    width). Both ends of the pitch have them; they change the same size."""
+    hl = dims.length / 2
+    out: dict[str, list[Point]] = {name: [] for name in MARKINGS}
+    for sign in (-1.0, 1.0):
+        goal = sign * hl
+        for depth_name, width_name, depth, w in (
+            ("penalty_depth", "penalty_width", dims.penalty_depth, dims.penalty_width),
+            ("goal_area_depth", "goal_area_width", dims.goal_area_depth, dims.goal_area_width),
+        ):
+            x = goal - sign * depth
+            out[depth_name].append((x, 0.0))
+            out[width_name] += [(x, -w / 2), (x, w / 2)]
+        out["penalty_spot"].append((goal - sign * dims.penalty_spot, 0.0))
+        out["goal_width"] += [(goal, -dims.goal_width / 2), (goal, dims.goal_width / 2)]
+    out["circle_radius"] += [(0.0, -dims.circle_radius), (0.0, dims.circle_radius)]
+    return out
+
+
+def marking_value(name: str, point: Point, dims) -> float:
+    """The size ``name`` that puts its handle at ``point`` (pitch meters): a dragged
+    handle becomes a size. Depths count from the nearer goal line, widths are twice the
+    distance from the long axis, the circle's radius is the distance from the centre."""
+    x, y = point
+    hl = dims.length / 2
+    if name in ("penalty_depth", "goal_area_depth", "penalty_spot"):
+        return max(0.0, hl - abs(x))
+    if name in ("penalty_width", "goal_area_width", "goal_width"):
+        return 2 * abs(y)
+    if name == "circle_radius":
+        return math.hypot(x, y)
+    raise MeasureError(f"not a marking: {name}")
 
 
 def pitch_dims(length: float, width: float, markings: dict[str, float] | None = None):

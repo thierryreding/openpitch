@@ -59,6 +59,9 @@ class MapMeasurement(BaseModel):
     width_error: float
     #: Worst corner angle off square (degrees).
     worst_angle: float
+    #: Markings fitted to the painted lines on the map (``PitchDims`` fields); the others
+    #: are the standard ones (or scaled for a small pitch).
+    markings: tuple[str, ...] = ()
 
 
 class PitchEntry(BaseModel):
@@ -74,8 +77,15 @@ class PitchEntry(BaseModel):
     saved_at: str = Field(default_factory=_now)
 
 
-def map_entry(name: str, measurement, dims: PitchDims, note: str | None = None) -> PitchEntry:
-    """A library entry for a pitch measured on a map (a ``PitchMeasurement``)."""
+def map_entry(
+    name: str,
+    measurement,
+    dims: PitchDims,
+    note: str | None = None,
+    markings: tuple[str, ...] = (),
+) -> PitchEntry:
+    """A library entry for a pitch measured on a map (a ``PitchMeasurement``), with the
+    names of the markings fitted on the map."""
     return PitchEntry(
         name=name,
         dims=dims,
@@ -85,6 +95,7 @@ def map_entry(name: str, measurement, dims: PitchDims, note: str | None = None) 
             length_error=measurement.length_error,
             width_error=measurement.width_error,
             worst_angle=measurement.worst_angle,
+            markings=tuple(markings),
         ),
         note=note,
     )

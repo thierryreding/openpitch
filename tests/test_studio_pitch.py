@@ -244,6 +244,7 @@ def test_measure_pitch_on_a_map_picture(app, tmp_path):
     entry = find_pitch("training ground")
     assert (entry.dims.length, entry.dims.width) == (60.1, 40)  # the moved corner
     assert entry.dims.penalty_width < 40
+    assert entry.measurement.markings == ()
 
     panel = CalibrationPanel()
     got = []
@@ -410,3 +411,62 @@ def test_delete_key_in_the_points_table(app, window):
     assert [p.name for p in window.calibration.points] == NAMES[:1] + NAMES[3:]
     # The window's Delete clip shortcut did not get the keys.
     assert window.annotations.get(clip.id) is not None
+
+
+def test_fit_markings_on_a_map_picture(app, tmp_path):
+    from PySide6.QtGui import QColor, QImage
+
+    from openpitch.core.pitch.library import find_pitch
+    from openpitch.core.pitch.measure import apply_homography, marking_handles
+    from openpitch.studio.pitchmap import MapMeasureDialog
+
+    picture = QImage(1400, 1000, QImage.Format.Format_RGB32)
+    picture.fill(QColor("#2e6b34"))
+    path = tmp_path / "map.png"
+    picture.save(str(path))
+    dialog = MapMeasureDialog(image=path)
+    assert not dialog.marking_spins["penalty_width"].isEnabled()
+    # 10 px per meter: a 100 x 66 m pitch.
+    dialog.bar_meters.setValue(20)
+    for x, y in [(50, 950), (250, 950), (100, 100), (1100, 100), (1100, 760), (100, 760)]:
+        dialog.clicked(x, y)
+    dims = dialog.dims()
+    assert dims.penalty_width == pytest.approx(40.32)
+    assert dialog.marking_spins["penalty_width"].isEnabled()
+    assert not dialog.reset_markings.isEnabled()
+
+    # Drag a front corner of a penalty area out to 21 m from the long axis.
+    corner = marking_handles(dims)["penalty_width"][0]
+    x, y = apply_homography(dialog._homography, [corner])[0]
+    dialog.clicked(float(x), float(y), radius=5)
+    assert dialog.dragging == "penalty_width"
+    tx, ty = apply_homography(dialog._homography, [(corner[0], -21.0)])[0]
+    dialog.drag(float(tx), float(ty))
+    dialog.release()
+    assert dialog.dragging is None
+    assert dialog.dims().penalty_width == pytest.approx(42.0, abs=0.01)
+    # Typed sizes count as fitted too.
+    dialog.marking_spins["goal_area_depth"].setValue(5.0)
+    assert dialog.adjusted == {"penalty_width", "goal_area_depth"}
+    assert "Fitted on the map" in dialog.result.text()
+    # Moving a corner keeps the fitted markings; the others follow the size.
+    dialog.clicked(1101, 760, radius=3)
+    assert dialog.dims().penalty_width == pytest.approx(42.0, abs=0.01)
+
+    # Markings that cannot fit (a goal area wider than the penalty area) block saving.
+    dialog.marking_spins["goal_area_width"].setValue(45.0)
+    assert dialog.dims() is None and not dialog.save_button.isEnabled()
+    assert "do not fit" in dialog.result.text()
+    dialog.marking_spins["goal_area_width"].setValue(18.32)
+    dialog.adjusted.discard("goal_area_width")
+
+    dialog.name.setCurrentText("Club ground")
+    dialog.save()
+    entry = find_pitch("club ground")
+    assert entry.dims.penalty_width == 42.0 and entry.dims.goal_area_depth == 5.0
+    assert entry.dims.penalty_depth == 16.5
+    assert entry.measurement.markings == ("penalty_width", "goal_area_depth")
+
+    dialog.standard_markings()
+    assert dialog.adjusted == set()
+    assert dialog.dims().penalty_width == pytest.approx(40.32)

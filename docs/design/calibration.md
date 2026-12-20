@@ -43,6 +43,17 @@ user's pitch library ([0021](../decisions/0021-pitch-library-and-measuring-on-a-
   and oblique pictures.
 - Web maps keep one scale over a screenful, so plain distances are enough at pitch
   scale.
+- Markings: pitches do not always keep the standard ones, and a wrong box size shows
+  in the calibration only as large residuals. Once the corners are placed, the
+  markings are drawn onto the picture through the homography from pitch meters to
+  the four corners (`pitch_to_picture`; markings are symmetric about both axes, so only
+  which pair of sides is the length matters). Each size has handles
+  (`marking_handles`: a box's front middle for its depth, its front corners for its
+  width, the spots, the circle's top and bottom, the posts); a dragged handle is mapped
+  back to the pitch and becomes the size (`marking_value`), the same at both ends. The
+  library entry lists the markings fitted on the map (`markings`); the others are the
+  standard ones, scaled on a pitch too small for them. On the command line, `-m NAME=`
+  measures a marking as a distance between two clicks.
 
 When a library pitch is used, its size is copied into the view.
 

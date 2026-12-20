@@ -396,8 +396,12 @@ clips. Do it once per video (or per recording, if the camera was moved).
    before from the Library list. Or press Measure on a map (also Analysis > Measure
    pitch on a map): open a screenshot of a satellite map with its scale bar, click the
    bar's two ends and type its length, then click the pitch's four corners. Wheel zooms,
-   right drag pans, and a click on a placed point moves it. Save in library keeps the
-   size under a name for every video filmed there.
+   right drag pans, and a click on a placed point moves it. Then the markings show on
+   the picture at their standard sizes. Club and youth pitches do not always keep them:
+   where a box, the penalty spot, the centre circle or the goal is painted elsewhere,
+   drag its small square onto the painted line (or type the size). Fitted markings turn
+   white; Standard markings forgets them. Save in library keeps the size and the fitted
+   markings under a name for every video filmed there.
 3. Pick a landmark on the small pitch diagram (a corner, where the halfway line meets a
    touchline, the centre spot, a corner of a penalty or goal area, a penalty spot...),
    then click exactly that spot in the video. Zoom in with the wheel to click

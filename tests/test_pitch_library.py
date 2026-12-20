@@ -183,3 +183,47 @@ def test_cli_measure_needs_a_scale():
     result = CliRunner().invoke(main, ["pitch", "measure", "-c", "0,0"])
     assert result.exit_code != 0
     assert "scale" in result.output
+
+
+def test_markings_drawn_onto_the_picture_and_fitted():
+    from openpitch.core.pitch.measure import (
+        apply_homography,
+        marking_handles,
+        marking_value,
+        pitch_to_picture,
+    )
+
+    m = measure_pitch(CORNERS, Scale.from_bar(*BAR, 20))
+    h = pitch_to_picture(list(reversed(CORNERS)), m.length, m.width)
+    # Markings are symmetric, so the turned pitch maps exactly whichever corner is first.
+    spot = apply_homography(h, [(32 - 11, 0)])[0]
+    assert spot == pytest.approx(_picture(21, 0), abs=1e-6) or spot == pytest.approx(
+        _picture(-21, 0), abs=1e-6
+    )
+    corners = apply_homography(h, [(-32, -22.5), (32, 22.5)])
+    assert {tuple(round(v, 6) for v in c) for c in corners} <= {
+        tuple(round(v, 6) for v in p) for p in CORNERS
+    }
+    # Each handle gives back its own size; a moved handle gives the new one.
+    dims = pitch_dims(m.length, m.width)
+    for name, points in marking_handles(dims).items():
+        for p in points:
+            assert marking_value(name, p, dims) == pytest.approx(getattr(dims, name))
+    assert marking_value("penalty_width", (20.0, -21.0), dims) == pytest.approx(42.0)
+    assert marking_value("goal_area_depth", (-27.0, 3.0), dims) == pytest.approx(5.0)
+    assert marking_value("circle_radius", (3.0, 4.0), dims) == pytest.approx(5.0)
+    with pytest.raises(MeasureError):
+        marking_value("length", (0, 0), dims)
+
+
+def test_library_records_markings_fitted_on_the_map(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENPITCH_PITCHES", str(tmp_path / "pitches.jsonl"))
+    m = measure_pitch(CORNERS, Scale.from_bar(*BAR, 20))
+    dims = pitch_dims(m.length, m.width, {"penalty_width": 30.0})
+    save_pitch(map_entry("Club", m, dims, markings=("penalty_width",)))
+    entry = find_pitch("club")
+    assert entry.dims.penalty_width == 30.0
+    assert entry.measurement.markings == ("penalty_width",)
+    # Entries written before the field read as no markings fitted.
+    old = parse_record(dump_record(map_entry("Old", m, dims)).replace(',"markings":[]', ""))
+    assert old.measurement.markings == ()

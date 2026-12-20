@@ -746,7 +746,7 @@ def measure_cmd(
             dims = pitch_dims(result.length, result.width, markings)
         except ValueError as e:
             raise click.ClickException(f"pitch size: {_reason(e)}") from e
-        path = save_pitch(map_entry(save_name, result, dims, note))
+        path = save_pitch(map_entry(save_name, result, dims, note, tuple(markings)))
         click.echo(f"saved {save_name!r} in {path}")
         _echo_markings(dims, markings)
 
