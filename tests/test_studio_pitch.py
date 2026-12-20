@@ -470,3 +470,83 @@ def test_fit_markings_on_a_map_picture(app, tmp_path):
     dialog.standard_markings()
     assert dialog.adjusted == set()
     assert dialog.dims().penalty_width == pytest.approx(40.32)
+
+
+def test_measure_again_on_the_map(app, tmp_path):
+    from PySide6.QtGui import QColor, QImage
+
+    from openpitch.core.pitch.library import find_pitch
+    from openpitch.studio.pitchmap import MapMeasureDialog
+
+    picture = QImage(1400, 1000, QImage.Format.Format_RGB32)
+    picture.fill(QColor("#2e6b34"))
+    path = tmp_path / "map.png"
+    picture.save(str(path))
+    points = [(50, 950), (250, 950), (100, 100), (1100, 100), (1100, 760), (100, 760)]
+    dialog = MapMeasureDialog(image=path)
+    dialog.bar_meters.setValue(20)
+    for x, y in points:
+        dialog.clicked(x, y)
+    dialog.marking_spins["penalty_width"].setValue(42.0)
+    dialog.name.setCurrentText("Ground")
+    dialog.note.setText("autumn")
+    dialog.save()
+    entry = find_pitch("ground")
+    assert entry.measurement.picture == str(path.resolve())
+    assert len(entry.measurement.points) == 6
+
+    again = MapMeasureDialog(entry=entry)
+    assert again.points == [tuple(map(float, p)) for p in points]
+    assert again.measurement.length == pytest.approx(100.0)
+    assert again.adjusted == {"penalty_width"}
+    assert again.dims().penalty_width == 42.0
+    assert again.name.currentText() == "Ground" and again.note.text() == "autumn"
+
+    # A moved picture: the points wait until it is opened again.
+    moved = tmp_path / "moved.png"
+    path.rename(moved)
+    waiting = MapMeasureDialog(entry=entry)
+    assert waiting.points == [] and "map.png" in waiting.result.text()
+    waiting.load(moved)
+    assert len(waiting.points) == 6 and waiting.dims().penalty_width == 42.0
+
+
+def test_pitch_library_dialog(app, tmp_path):
+    from openpitch.core.pitch.library import find_pitch, load_library, map_entry, save_pitch
+    from openpitch.core.pitch.measure import Scale, measure_pitch, pitch_dims
+    from openpitch.studio.pitchlib import PitchLibraryDialog
+
+    m = measure_pitch([(0, 0), (1000, 0), (1000, 660), (0, 660)], Scale(meters_per_pixel=0.1))
+    save_pitch(map_entry("Home", m, pitch_dims(m.length, m.width), "turf", points=((0, 0),) * 6))
+    save_pitch(map_entry("Away", m, pitch_dims(m.length, m.width)))
+    dialog = PitchLibraryDialog()
+    assert dialog.table.rowCount() == 2
+    dialog.table.selectRow(1)
+    assert dialog.current_name() == "Home" and dialog.again_button.isEnabled()
+    assert dialog.spins["length"].value() == 100.0
+    dialog.table.selectRow(0)
+    assert not dialog.again_button.isEnabled()  # saved without its map points
+
+    # Edit and rename.
+    dialog.table.selectRow(1)
+    dialog.spins["penalty_width"].setValue(42.0)
+    dialog.name.setText("Home ground")
+    assert dialog.save_changes()
+    assert set(load_library()) == {"Away", "Home ground"}
+    assert find_pitch("home ground").dims.penalty_width == 42.0
+    assert find_pitch("home ground").source == "map"
+    assert dialog.current_name() == "Home ground" and dialog.changed
+    # Sizes that cannot be a pitch are refused with the reason.
+    dialog.spins["goal_area_width"].setValue(45.0)
+    assert not dialog.save_changes() and "narrower" in dialog.message.text()
+    dialog.spins["goal_area_width"].setValue(18.32)
+    # A name another pitch has is refused.
+    dialog.name.setText("away")
+    assert not dialog.save_changes() and "already" in dialog.message.text()
+
+    assert dialog.duplicate() == "Home ground (copy)"
+    assert dialog.duplicate() == "Home ground (copy) (copy)"
+    dialog.remove(confirm=False)
+    assert "Home ground (copy) (copy)" not in load_library()
+    map_dialog = dialog.map_dialog(find_pitch("home ground"))
+    assert map_dialog.name.currentText() == "Home ground"

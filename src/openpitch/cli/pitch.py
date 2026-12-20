@@ -786,6 +786,8 @@ def library_list_cmd() -> None:
         if entry.measurement is not None:
             m = entry.measurement
             how += f", +-{m.length_error:.1f} x +-{m.width_error:.1f} m"
+            if m.markings:
+                how += ", markings fitted on the map: " + ", ".join(m.markings)
         click.echo(
             f"  {entry.name}: {d.length:g} x {d.width:g} m, penalty area"
             f" {d.penalty_depth:g} x {d.penalty_width:g}, goal area {d.goal_area_depth:g} x"
@@ -821,3 +823,18 @@ def library_remove_cmd(name: str) -> None:
     except LibraryError as e:
         raise click.ClickException(str(e)) from e
     click.echo(f"removed {name!r}")
+
+
+@library_cmd.command("rename")
+@click.argument("old")
+@click.argument("new")
+def library_rename_cmd(old: str, new: str) -> None:
+    """Rename a pitch in the library."""
+    from openpitch.core.pitch.library import LibraryError, find_pitch, update_pitch
+
+    try:
+        entry = find_pitch(old)
+        update_pitch(old, entry.model_copy(update={"name": new.strip()}))
+    except LibraryError as e:
+        raise click.ClickException(str(e)) from e
+    click.echo(f"renamed {entry.name!r} to {new.strip()!r}")

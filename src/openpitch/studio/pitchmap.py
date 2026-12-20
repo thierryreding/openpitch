@@ -132,9 +132,21 @@ class MapView(QGraphicsView):
 
 
 class MapMeasureDialog(QDialog):
-    def __init__(self, parent: QWidget | None = None, image: Path | None = None) -> None:
+    """``entry``: a library pitch measured on a map, to measure again: its picture opens
+    with its points and fitted markings (or, if the picture has moved, once it is opened
+    again)."""
+
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        image: Path | None = None,
+        entry: PitchEntry | None = None,
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Measure pitch on a map")
+        self.picture: Path | None = None
+        self._pending: PitchEntry | None = None
+        self._pending_text = ""
         self.resize(1200, 800)
         self.points: list[tuple[float, float]] = []
         self.saved: PitchEntry | None = None
@@ -227,6 +239,8 @@ class MapMeasureDialog(QDialog):
         self._text = ""
         if image is not None:
             self.load(image)
+        if entry is not None:
+            self.measure_again(entry)
         self._update()
 
     # -- picture ------------------------------------------------------------------------
@@ -247,12 +261,51 @@ class MapMeasureDialog(QDialog):
         self._items = []
         self.points = []
         self.adjusted.clear()
+        self.picture = path
         self.scene.addItem(QGraphicsPixmapItem(pixmap))
         self.scene.setSceneRect(0, 0, pixmap.width(), pixmap.height())
         self.view.resetTransform()
         self.view.fitInView(self.scene.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
+        if self._pending is not None:
+            self._restore(self._pending)
         self._update()
         return True
+
+    def measure_again(self, entry: PitchEntry) -> None:
+        """Open a library pitch measured on a map: its picture, points and markings."""
+        self.name.setCurrentText(entry.name)
+        self.note.setText(entry.note or "")
+        m = entry.measurement
+        picture = Path(m.picture) if m is not None and m.picture else None
+        if picture is not None and picture.is_file():
+            self.load(picture)
+            self._restore(entry)
+        else:
+            self._pending = entry
+            where = f" ({picture.name})" if picture is not None else ""
+            self._pending_text = (
+                f"Open the map picture of {entry.name!r}{where} to measure it again: its"
+                " points are placed on it."
+                if m is not None and m.points
+                else f"{entry.name!r} was saved without its map points: measure it anew."
+            )
+
+    def _restore(self, entry: PitchEntry) -> None:
+        self._pending = None
+        m = entry.measurement
+        if m is None or not m.points:
+            return
+        if m.bar_meters:
+            self.bar_meters.blockSignals(True)
+            self.bar_meters.setValue(m.bar_meters)
+            self.bar_meters.blockSignals(False)
+        self.points = [tuple(p) for p in m.points][: len(STEPS)]
+        self.adjusted = set(m.markings)
+        for name in self.adjusted:
+            spin = self.marking_spins[name]
+            spin.blockSignals(True)
+            spin.setValue(getattr(entry.dims, name))
+            spin.blockSignals(False)
 
     # -- points ---------------------------------------------------------------------------
 
@@ -410,6 +463,8 @@ class MapMeasureDialog(QDialog):
                     text += "".join(f"\n\nWarning: {w}" for w in m.warnings())
             except MeasureError as e:
                 text = str(e)
+        if self._pending is not None and n == 0:
+            text = self._pending_text
         self._homography = None
         if self.measurement is not None:
             self._sync_markings()
@@ -450,7 +505,16 @@ class MapMeasureDialog(QDialog):
         if dims is None:
             return None
         fitted = tuple(n for n in MARKINGS if n in self.adjusted)
-        return map_entry(name, m, dims, self.note.text().strip() or None, fitted)
+        return map_entry(
+            name,
+            m,
+            dims,
+            self.note.text().strip() or None,
+            fitted,
+            picture=self.picture,
+            points=tuple(self.points),
+            bar_meters=self.bar_meters.value(),
+        )
 
     def save(self) -> None:
         entry = self.entry()

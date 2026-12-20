@@ -249,7 +249,7 @@ clicking.
 `--save NAME` keeps the size in your pitch library, a file in the user data directory
 (`library list` shows where). It names places, so keep it out of the footage folders
 and out of any repository. `library add` takes a size you know (taped, or from the
-club), `library remove` drops one. Every command that takes a pitch size takes
+club), `library rename OLD NEW` renames one, `library remove` drops one. Every command that takes a pitch size takes
 `--pitch NAME`, and the size options change it. Markings you did not measure are the
 full-size ones, scaled down on a small pitch: measure the boxes too when the map shows
 them.

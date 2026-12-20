@@ -227,3 +227,49 @@ def test_library_records_markings_fitted_on_the_map(tmp_path, monkeypatch):
     # Entries written before the field read as no markings fitted.
     old = parse_record(dump_record(map_entry("Old", m, dims)).replace(',"markings":[]', ""))
     assert old.measurement.markings == ()
+
+
+def test_update_renames_and_edits(tmp_path, monkeypatch):
+    from openpitch.core.pitch.library import edited, update_pitch
+
+    monkeypatch.setenv("OPENPITCH_PITCHES", str(tmp_path / "pitches.jsonl"))
+    m = measure_pitch(CORNERS, Scale.from_bar(*BAR, 20))
+    pic = tmp_path / "map.png"
+    entry = map_entry(
+        "Club", m, pitch_dims(m.length, m.width), picture=pic, points=((1, 2), (3, 4)),
+        bar_meters=20.0,
+    )  # fmt: skip
+    save_pitch(entry)
+    save_pitch(map_entry("Other", m, pitch_dims(m.length, m.width)))
+    saved = find_pitch("club")
+    assert saved.measurement.picture == str(pic.resolve())
+    assert saved.measurement.points == ((1.0, 2.0), (3.0, 4.0))
+    assert saved.measurement.bar_meters == 20.0
+
+    # Markings typed over keep a map pitch a map pitch; its length makes it given.
+    boxes = saved.dims.model_copy(update={"penalty_width": 30.0})
+    assert edited(saved, boxes).source == "map"
+    longer = saved.dims.model_copy(update={"length": saved.dims.length + 2})
+    changed = edited(saved, longer, name=" Club B ", note="")
+    assert changed.source == "given" and changed.name == "Club B" and changed.note is None
+    assert changed.measurement.points  # can still be measured again
+
+    update_pitch("club", changed)
+    assert set(load_library()) == {"Club B", "Other"}
+    with pytest.raises(LibraryError, match="already"):
+        update_pitch("Club B", changed.model_copy(update={"name": "other"}))
+    update_pitch("club b", changed.model_copy(update={"name": "CLUB B"}))  # case only
+    assert set(load_library()) == {"CLUB B", "Other"}
+    with pytest.raises(LibraryError):
+        update_pitch("nowhere", changed)
+
+
+def test_cli_library_rename(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENPITCH_PITCHES", str(tmp_path / "pitches.jsonl"))
+    runner = CliRunner()
+    assert runner.invoke(main, ["pitch", "library", "add", "A", "--length", "60"]).exit_code == 0
+    result = runner.invoke(main, ["pitch", "library", "rename", "a", "B"])
+    assert result.exit_code == 0, result.output
+    assert list(load_library()) == ["B"]
+    result = runner.invoke(main, ["pitch", "library", "rename", "x", "y"])
+    assert result.exit_code != 0 and "no pitch" in result.output

@@ -245,6 +245,7 @@ class CalibrationPanel(QWidget):
     deletePoint = Signal(str)
     finished = Signal()
     measureOnMap = Signal()
+    editLibrary = Signal()
     #: The field mode (docs/decisions/0024) turned on or off.
     fieldToggled = Signal(bool)
     #: The field's size: (given, length, width, goal width); given False: measured.
@@ -273,6 +274,10 @@ class CalibrationPanel(QWidget):
         measure = QPushButton("Measure on a map…")
         measure.clicked.connect(self.measureOnMap)
         library.addWidget(measure)
+        edit = QPushButton("Edit…")
+        edit.setToolTip("The pitch library: edit, rename, remove, measure again on the map")
+        edit.clicked.connect(self.editLibrary)
+        library.addWidget(edit)
         form.addRow("Library", library)
         self._spins: dict[str, QDoubleSpinBox] = {}
 
@@ -733,6 +738,7 @@ class PitchTools:
         self.calibrate_panel.deletePoint.connect(self._calib_delete)
         self.calibrate_panel.finished.connect(self.stop_calibration)
         self.calibrate_panel.measureOnMap.connect(self.measure_pitch_on_map)
+        self.calibrate_panel.editLibrary.connect(self.open_pitch_library)
         self.calibrate_panel.fieldToggled.connect(self._field_toggled)
         self.calibrate_panel.fieldSizeChanged.connect(self._field_size)
         self.calibrate_panel.fieldArea.connect(self._field_area)
@@ -763,6 +769,13 @@ class PitchTools:
         self.measure_map_action.setToolTip(
             "Measure the pitch's size on a satellite map picture with a scale bar, and keep"
             " it in the pitch library"
+        )
+        self.pitch_library_action = self._action(
+            analysis, "Pitch &library…", None, self.open_pitch_library
+        )
+        self.pitch_library_action.setToolTip(
+            "Every saved pitch: edit its size and markings, rename, duplicate, remove, or"
+            " measure it again on its map"
         )
         self.pitch_view_action = self._action(
             view, "&Pitch view", "Shift+P", self.toggle_pitch_view
@@ -1114,6 +1127,14 @@ class PitchTools:
         )
         if answer == QMessageBox.StandardButton.Yes:
             self.calibrate_panel.use_dims(entry.dims)
+
+    def open_pitch_library(self) -> None:
+        from openpitch.studio.pitchlib import PitchLibraryDialog
+
+        dialog = PitchLibraryDialog(self)
+        dialog.exec()
+        if dialog.changed:
+            self.calibrate_panel.fill_library(select=self.calibrate_panel.library.currentData())
 
     def toggle_calibration(self) -> None:
         if self.calibrating:

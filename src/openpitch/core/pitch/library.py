@@ -11,6 +11,9 @@ repository or next to the footage.
 Append-only like every OpenPitch file: a header, then ``pitch`` records (a name and its
 size; a later record of the same name replaces the earlier one) and ``pitch_removed``
 records. Names match ignoring case.
+
+A pitch measured on a map keeps the path of the map picture and the clicks, so it can be
+measured again (opened with its points, corrected, saved under the same name).
 """
 
 from __future__ import annotations
@@ -62,6 +65,11 @@ class MapMeasurement(BaseModel):
     #: Markings fitted to the painted lines on the map (``PitchDims`` fields); the others
     #: are the standard ones (or scaled for a small pitch).
     markings: tuple[str, ...] = ()
+    #: The map picture (absolute path) and the clicks in its pixels: the scale bar's two
+    #: ends, then the four corners; with the scale bar's length. To measure again.
+    picture: str | None = None
+    points: tuple[tuple[float, float], ...] = ()
+    bar_meters: float | None = None
 
 
 class PitchEntry(BaseModel):
@@ -83,9 +91,14 @@ def map_entry(
     dims: PitchDims,
     note: str | None = None,
     markings: tuple[str, ...] = (),
+    *,
+    picture: str | os.PathLike[str] | None = None,
+    points: tuple[tuple[float, float], ...] = (),
+    bar_meters: float | None = None,
 ) -> PitchEntry:
     """A library entry for a pitch measured on a map (a ``PitchMeasurement``), with the
-    names of the markings fitted on the map."""
+    names of the markings fitted on the map, and the picture and clicks to measure it
+    again."""
     return PitchEntry(
         name=name,
         dims=dims,
@@ -96,6 +109,9 @@ def map_entry(
             width_error=measurement.width_error,
             worst_angle=measurement.worst_angle,
             markings=tuple(markings),
+            picture=str(Path(picture).resolve()) if picture is not None else None,
+            points=tuple((float(x), float(y)) for x, y in points),
+            bar_meters=bar_meters,
         ),
         note=note,
     )
@@ -184,3 +200,37 @@ def save_pitch(entry: PitchEntry, path: str | os.PathLike[str] | None = None) ->
 def remove_pitch(name: str, path: str | os.PathLike[str] | None = None) -> Path:
     entry = find_pitch(name, path)
     return _append(PitchRemoved(name=entry.name), path)
+
+
+def update_pitch(
+    old_name: str, entry: PitchEntry, path: str | os.PathLike[str] | None = None
+) -> Path:
+    """Replace the pitch ``old_name`` with ``entry``, which may have another name (a
+    rename: the old name is removed). Refuses a name that another pitch has."""
+    old = find_pitch(old_name, path)
+    new_name = entry.name.strip()
+    if not new_name:
+        raise LibraryError("a pitch needs a name")
+    renamed = _key(new_name) != _key(old.name)
+    if renamed and _key(new_name) in {_key(n) for n in load_library(path)}:
+        raise LibraryError(f"there is already a pitch {new_name!r}")
+    saved = save_pitch(entry.model_copy(update={"saved_at": _now()}), path)
+    if renamed:
+        _append(PitchRemoved(name=old.name), path)
+    return saved
+
+
+def edited(entry: PitchEntry, dims: PitchDims, name: str | None = None, note=...) -> PitchEntry:
+    """``entry`` with new sizes (and name, note): a pitch measured on a map whose length
+    or width is typed over becomes a given size; its map measurement stays, so it can
+    still be measured again."""
+    update: dict = {"dims": dims}
+    if name is not None:
+        update["name"] = name.strip()
+    if note is not ...:
+        update["note"] = note or None
+    if entry.source == "map" and (
+        abs(dims.length - entry.dims.length) > 0.05 or abs(dims.width - entry.dims.width) > 0.05
+    ):
+        update["source"] = "given"
+    return entry.model_copy(update=update)

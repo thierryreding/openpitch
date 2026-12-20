@@ -401,7 +401,11 @@ clips. Do it once per video (or per recording, if the camera was moved).
    where a box, the penalty spot, the centre circle or the goal is painted elsewhere,
    drag its small square onto the painted line (or type the size). Fitted markings turn
    white; Standard markings forgets them. Save in library keeps the size and the fitted
-   markings under a name for every video filmed there.
+   markings under a name for every video filmed there, with the map picture and your
+   clicks. Edit… next to the list (also Analysis > Pitch library) shows every saved
+   pitch: change its sizes, markings, name or note, duplicate it, remove it, or Measure
+   again on map, which opens its picture with the points where you left them (if the
+   picture has moved, open it again and the points follow).
 3. Pick a landmark on the small pitch diagram (a corner, where the halfway line meets a
    touchline, the centre spot, a corner of a penalty or goal area, a penalty spot...),
    then click exactly that spot in the video. Zoom in with the wheel to click
