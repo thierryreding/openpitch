@@ -492,19 +492,32 @@ def test_measure_again_on_the_map(app, tmp_path):
     dialog.note.setText("autumn")
     dialog.save()
     entry = find_pitch("ground")
-    assert entry.measurement.picture == str(path.resolve())
+    from openpitch.core.pitch.library import library_path, map_picture
+
+    # A copy is kept with the library, named by content; the original's name is shown.
+    copy = map_picture(entry)
+    assert copy.parent == library_path().parent / "maps" and copy.read_bytes()
+    assert entry.measurement.picture == f"maps/{copy.name}"
+    assert entry.measurement.picture_name == "map.png"
     assert len(entry.measurement.points) == 6
 
+    path.unlink()  # the original is gone: the copy is what opens
     again = MapMeasureDialog(entry=entry)
     assert again.points == [tuple(map(float, p)) for p in points]
     assert again.measurement.length == pytest.approx(100.0)
     assert again.adjusted == {"penalty_width"}
     assert again.dims().penalty_width == 42.0
     assert again.name.currentText() == "Ground" and again.note.text() == "autumn"
+    # Saving again keeps the one copy and the original name.
+    again.save()
+    resaved = find_pitch("ground")
+    assert resaved.measurement.picture == entry.measurement.picture
+    assert resaved.measurement.picture_name == "map.png"
 
-    # A moved picture: the points wait until it is opened again.
+    # Without the copy, the points wait until a picture is opened.
     moved = tmp_path / "moved.png"
-    path.rename(moved)
+    moved.write_bytes(copy.read_bytes())
+    copy.unlink()
     waiting = MapMeasureDialog(entry=entry)
     assert waiting.points == [] and "map.png" in waiting.result.text()
     waiting.load(moved)

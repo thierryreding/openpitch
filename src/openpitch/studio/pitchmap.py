@@ -49,7 +49,9 @@ from openpitch.core.pitch.library import (
     PitchEntry,
     load_library,
     map_entry,
+    map_picture,
     save_pitch,
+    store_map_picture,
 )
 from openpitch.core.pitch.measure import (
     MARKINGS,
@@ -145,6 +147,8 @@ class MapMeasureDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Measure pitch on a map")
         self.picture: Path | None = None
+        #: The original file's name (the copy kept with the library is named by content).
+        self.picture_name: str | None = None
         self._pending: PitchEntry | None = None
         self._pending_text = ""
         self.resize(1200, 800)
@@ -262,6 +266,7 @@ class MapMeasureDialog(QDialog):
         self.points = []
         self.adjusted.clear()
         self.picture = path
+        self.picture_name = None
         self.scene.addItem(QGraphicsPixmapItem(pixmap))
         self.scene.setSceneRect(0, 0, pixmap.width(), pixmap.height())
         self.view.resetTransform()
@@ -276,13 +281,14 @@ class MapMeasureDialog(QDialog):
         self.name.setCurrentText(entry.name)
         self.note.setText(entry.note or "")
         m = entry.measurement
-        picture = Path(m.picture) if m is not None and m.picture else None
-        if picture is not None and picture.is_file():
+        picture = map_picture(entry)
+        if picture is not None:
             self.load(picture)
             self._restore(entry)
         else:
             self._pending = entry
-            where = f" ({picture.name})" if picture is not None else ""
+            original = m.picture_name or Path(m.picture).name if m and m.picture else None
+            where = f" ({original})" if original else ""
             self._pending_text = (
                 f"Open the map picture of {entry.name!r}{where} to measure it again: its"
                 " points are placed on it."
@@ -293,6 +299,8 @@ class MapMeasureDialog(QDialog):
     def _restore(self, entry: PitchEntry) -> None:
         self._pending = None
         m = entry.measurement
+        if m is not None and m.picture_name:
+            self.picture_name = m.picture_name
         if m is None or not m.points:
             return
         if m.bar_meters:
@@ -512,11 +520,20 @@ class MapMeasureDialog(QDialog):
             self.note.text().strip() or None,
             fitted,
             picture=self.picture,
+            picture_name=self.picture_name or (self.picture.name if self.picture else None),
             points=tuple(self.points),
             bar_meters=self.bar_meters.value(),
         )
 
     def save(self) -> None:
+        if self.measurement is not None and self.picture is not None:
+            # Keep a copy with the library, so the entry survives the original moving.
+            try:
+                name = self.picture_name or self.picture.name
+                self.picture = store_map_picture(self.picture)
+                self.picture_name = name
+            except OSError as e:
+                QMessageBox.warning(self, "Measure pitch", f"Cannot keep the map picture: {e}")
         entry = self.entry()
         if entry is None:
             QMessageBox.information(self, "Measure pitch", "Give the pitch a name first.")

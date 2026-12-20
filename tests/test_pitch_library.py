@@ -242,7 +242,7 @@ def test_update_renames_and_edits(tmp_path, monkeypatch):
     save_pitch(entry)
     save_pitch(map_entry("Other", m, pitch_dims(m.length, m.width)))
     saved = find_pitch("club")
-    assert saved.measurement.picture == str(pic.resolve())
+    assert saved.measurement.picture == "map.png"  # inside the library's folder: relative
     assert saved.measurement.points == ((1.0, 2.0), (3.0, 4.0))
     assert saved.measurement.bar_meters == 20.0
 
@@ -273,3 +273,27 @@ def test_cli_library_rename(tmp_path, monkeypatch):
     assert list(load_library()) == ["B"]
     result = runner.invoke(main, ["pitch", "library", "rename", "x", "y"])
     assert result.exit_code != 0 and "no pitch" in result.output
+
+
+def test_map_pictures_are_kept_with_the_library(tmp_path, monkeypatch):
+    from openpitch.core.pitch.library import map_picture, maps_dir, store_map_picture
+
+    monkeypatch.setenv("OPENPITCH_PITCHES", str(tmp_path / "lib" / "pitches.jsonl"))
+    original = tmp_path / "Screenshot.PNG"
+    original.write_bytes(b"picture")
+    copy = store_map_picture(original)
+    assert copy.parent == maps_dir() == tmp_path / "lib" / "maps"
+    assert copy.suffix == ".png" and copy.read_bytes() == b"picture"
+    assert store_map_picture(original) == copy  # kept once
+    assert store_map_picture(copy) == copy
+    m = measure_pitch(CORNERS, Scale.from_bar(*BAR, 20))
+    entry = map_entry("A", m, pitch_dims(m.length, m.width), picture=copy, picture_name="x.png")
+    assert entry.measurement.picture == f"maps/{copy.name}"
+    assert map_picture(entry) == copy
+    # The library and its maps move together.
+    moved = tmp_path / "elsewhere"
+    (tmp_path / "lib").rename(moved)
+    monkeypatch.setenv("OPENPITCH_PITCHES", str(moved / "pitches.jsonl"))
+    assert map_picture(entry) == moved / "maps" / copy.name
+    copy_gone = map_entry("B", m, pitch_dims(m.length, m.width), picture=tmp_path / "no.png")
+    assert map_picture(copy_gone) is None

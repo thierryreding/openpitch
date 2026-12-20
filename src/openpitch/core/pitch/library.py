@@ -12,15 +12,20 @@ Append-only like every OpenPitch file: a header, then ``pitch`` records (a name 
 size; a later record of the same name replaces the earlier one) and ``pitch_removed``
 records. Names match ignoring case.
 
-A pitch measured on a map keeps the path of the map picture and the clicks, so it can be
-measured again (opened with its points, corrected, saved under the same name).
+A pitch measured on a map keeps a copy of the map picture and the clicks, so it can be
+measured again (opened with its points, corrected, saved under the same name). The copy
+lives in ``maps/`` next to the library file, named after its content
+(``store_map_picture``), so moving or deleting the original breaks nothing. Like the
+library, it stays on the user's computer.
 """
 
 from __future__ import annotations
 
 import datetime as _dt
+import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -65,9 +70,12 @@ class MapMeasurement(BaseModel):
     #: Markings fitted to the painted lines on the map (``PitchDims`` fields); the others
     #: are the standard ones (or scaled for a small pitch).
     markings: tuple[str, ...] = ()
-    #: The map picture (absolute path) and the clicks in its pixels: the scale bar's two
-    #: ends, then the four corners; with the scale bar's length. To measure again.
+    #: The map picture and the clicks in its pixels: the scale bar's two ends, then the
+    #: four corners; with the scale bar's length. To measure again. ``picture`` is the
+    #: stored copy, relative to the library's folder (``maps/...``), or an absolute
+    #: path; ``picture_name`` the original file's name, for display.
     picture: str | None = None
+    picture_name: str | None = None
     points: tuple[tuple[float, float], ...] = ()
     bar_meters: float | None = None
 
@@ -93,6 +101,7 @@ def map_entry(
     markings: tuple[str, ...] = (),
     *,
     picture: str | os.PathLike[str] | None = None,
+    picture_name: str | None = None,
     points: tuple[tuple[float, float], ...] = (),
     bar_meters: float | None = None,
 ) -> PitchEntry:
@@ -109,12 +118,65 @@ def map_entry(
             width_error=measurement.width_error,
             worst_angle=measurement.worst_angle,
             markings=tuple(markings),
-            picture=str(Path(picture).resolve()) if picture is not None else None,
+            picture=_picture_field(picture),
+            picture_name=picture_name or (Path(picture).name if picture is not None else None),
             points=tuple((float(x), float(y)) for x, y in points),
             bar_meters=bar_meters,
         ),
         note=note,
     )
+
+
+MAPS_DIR = "maps"
+
+
+def maps_dir(path: str | os.PathLike[str] | None = None) -> Path:
+    """Where map pictures are kept: ``maps/`` next to the library file."""
+    return (Path(path) if path is not None else library_path()).parent / MAPS_DIR
+
+
+def store_map_picture(
+    picture: str | os.PathLike[str], path: str | os.PathLike[str] | None = None
+) -> Path:
+    """Copy a map picture into the library's ``maps/`` folder, named after its content
+    (the same picture is kept once), and return the copy. A picture already there is
+    returned as it is."""
+    source = Path(picture)
+    target_dir = maps_dir(path)
+    if source.resolve().parent == target_dir.resolve():
+        return source
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()[:16]
+    target = target_dir / f"{digest}{source.suffix.lower()}"
+    if not target.exists():
+        target_dir.mkdir(parents=True, exist_ok=True)
+        partial = target.with_name(f".{target.name}.partial")
+        shutil.copyfile(source, partial)
+        os.replace(partial, target)
+    return target
+
+
+def _picture_field(picture: str | os.PathLike[str] | None) -> str | None:
+    """A picture in the library's ``maps/`` folder as a path relative to the library's
+    folder (so the library and its maps can move together); others absolute."""
+    if picture is None:
+        return None
+    p = Path(picture).resolve()
+    base = library_path().parent.resolve()
+    try:
+        return p.relative_to(base).as_posix()
+    except ValueError:
+        return str(p)
+
+
+def map_picture(entry: PitchEntry, path: str | os.PathLike[str] | None = None) -> Path | None:
+    """The map picture of ``entry`` on this computer, or None (none saved, or gone)."""
+    m = entry.measurement
+    if m is None or not m.picture:
+        return None
+    p = Path(m.picture)
+    if not p.is_absolute():
+        p = (Path(path) if path is not None else library_path()).parent / p
+    return p if p.is_file() else None
 
 
 class PitchRemoved(BaseModel):
