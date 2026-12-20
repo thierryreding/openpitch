@@ -108,6 +108,54 @@ worst spot on the pitch):
 - The hybrid keeps today's rig and its panorama for coaches and adds two single cameras
   at the far corners: the best nearest view (56 m) and the far side covered.
 
+**With more than one extra mast** (two views within 75 m whose lines of sight cross at
+30 to 150 degrees, a coarse measure):
+
+| layout | nearest view | second view | two good views |
+|---|---|---|---|
+| baseline + far middle | 62 m | 85 m | 78% |
+| baseline + both far corners | 56 m | 87 m | 54% |
+| baseline + far middle + one far corner | 62 m | 85 m | 93% |
+| baseline + behind both goals | 62 m | 85 m | 80% |
+| baseline + far middle + behind both goals | 39 m | 62 m | 100% |
+
+- One extra mast in the far middle is the cheapest step that tests fusion; the far
+  middle plus one far corner is the best of the three-mast layouts tried. The two far
+  corners alone do worse: their rays in midfield run nearly parallel. Behind the goals,
+  the goal frames and nets block the view where shots happen.
+- An extra source need not be a new camera: a tracking camera in a fixed (non-tracking)
+  mode works if it holds still all match, has stabilization and digital zoom off, gets
+  a lens profile, and covers enough: about 108 degrees across from the middle of the far
+  touchline, about 90 degrees from a corner.
+
+**What an extra camera needs** (in order): good low light with manual or locked
+exposure (sensor size over megapixels; night matches are the hard case); two hours of
+continuous recording on USB power without overheating; a constant frame rate and a time
+reference; true 4K, stabilization off; about 100 to 110 degrees across for the far
+middle, about 90 for a corner. A wide (fisheye) mode is fine for a single camera: the
+pitch calibration takes fisheye profiles, only the stitch needs rectilinear frames;
+the cost is fewer pixels per degree. Candidates: another action camera of the rig's
+family (a large sensor helps at night, and its metadata is already read), phones for
+daytime, not budget no-name 4K cameras (weak low light, uncertain resolution).
+
+**Security (CCTV) cameras as extra sources:** built for fixed, weatherproof, long
+recording at a constant frame rate; 4K models with large sensors (1/1.2") are made for
+colour at night; on one network all cameras share a clock (NTP), which settles coarse
+sync; wide fixed lenses (2.8 mm) have strong barrel distortion, fine with a profile.
+Against them for a small fast ball: bitrates of about 8 to 16 Mbit/s (a dual-lens 180
+degree model: at most 10 Mbit/s for 7680x2160), roughly a tenth of an action camera;
+4K often at 20 to 30 fps (the ball moves 1 m per frame at 25 fps); temporal noise
+reduction and slow night shutters smear or erase the ball (set noise reduction low, a
+fixed shutter of 1/250 s or faster, infrared off); power and network on site (battery,
+PoE switch, recording to microSD or a small recorder). Worth one test camera (at least
+25 fps at its highest bitrate) before buying more.
+
+**A tracking camera as an extra source:** its recordings are a framed crop (one looked
+like 60 to 75 degrees across, with auto-zoom), not the whole pitch, and its overlays
+(clock, logo) are burned into the picture. Fixed, at its widest, it could cover part of
+the pitch (the far half from a corner). Its lens is to be measured with a board clip
+(`openpitch camera calibrate`).
+
 **Open:** where can a second mast stand on the pitches played on; cost; sync method;
 how detections from two views are matched (the ball is one object; players need
 identity across views).
