@@ -563,3 +563,16 @@ def test_pitch_library_dialog(app, tmp_path):
     assert "Home ground (copy) (copy)" not in load_library()
     map_dialog = dialog.map_dialog(find_pitch("home ground"))
     assert map_dialog.name.currentText() == "Home ground"
+
+
+def test_pitch_library_needs_no_video(app):
+    from openpitch.studio.window import MainWindow
+
+    w = MainWindow(hwaccel=None)
+    try:
+        assert w.video is None
+        assert w.pitch_library_action.isEnabled()
+        assert w.measure_map_action.isEnabled()
+        assert not w.calibrate_action.isEnabled()
+    finally:
+        w.close()
