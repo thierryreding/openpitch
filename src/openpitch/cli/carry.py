@@ -15,13 +15,14 @@ import click
     "-f", "--force", is_flag=True, help="Replace TARGET's annotations (kept under another name)."
 )
 def carry_cmd(source: Path, target: Path, force: bool) -> None:
-    """Copy the playing time, clips and team names of the panorama SOURCE onto TARGET,
-    the same recordings stitched again (another crop or profile, the same sync).
+    """Copy the playing time, clips, team names, pitch area and calibration of the
+    panorama SOURCE onto TARGET, the same recordings stitched again (another crop,
+    profile or geometry model, the same sync).
 
-    Times move to TARGET's timeline. What is placed on the picture (the pitch area,
-    calibration, team marks, camera paths) and the analyses stay behind: the two
-    panoramas' pixels differ. For clips and recodes of a recording, see `openpitch clip
-    --carry`.
+    Times move to TARGET's timeline. The pitch area and the calibration's points go
+    through both panoramas' geometries, and the calibration is fitted again. Team marks,
+    camera paths and the analyses stay behind: run them again on TARGET. For clips and
+    recodes of a recording, see `openpitch clip --carry`.
     """
     from openpitch.core.video.carry import CarryError, carry_events
 

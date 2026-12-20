@@ -232,3 +232,79 @@ def test_torch_warp_matches_opencv(views, geometry):
     assert np.abs(a - b).mean() < 1.0
     yuv = tw.warp_yuv420(left, right)
     assert yuv.shape == (maps.size[1] * 3 // 2, maps.size[0])
+
+
+# -- the ground model (docs/decisions/0037) ------------------------------------------------
+
+
+def _ground_matches(seed: int, tilt_deg: float = 22, offset=(0.15, 0.0, 0.02), height=4.0):
+    """Matches of a rig looking down at the ground: most on the ground a few metres
+    below it, some far, and random outliers; with the true rotation, offset and normal."""
+    rng = np.random.default_rng(seed)
+    lens = Lens(width=1920, height=1440, focal=760, cx=960, cy=720)
+    t = math.radians(tilt_deg)
+    n = np.array([0.0, math.cos(t), math.sin(t)])
+    r = ry(80) @ rotation_matrix(np.array([0.0, 0.0, math.radians(1.5)]))
+    offset = np.asarray(offset)
+    pl, pr = [], []
+    while len(pl) < 270:
+        far = len(pl) >= 250
+        px = np.array([rng.uniform(1920 * 0.6, 1920), rng.uniform(0, 1440)])
+        b = lens.bearings(px[None])[0]
+        if far:
+            x = b * 1e5
+        else:
+            c = b @ n
+            if c < 0.05 or height / c > 40:
+                continue
+            x = b * height / c
+        q = r.T @ (x - offset)
+        if q[2] <= 0:
+            continue
+        p2 = lens.project(q[None])[0]
+        if not (0 <= p2[0] < 1920 * 0.4 and 0 <= p2[1] < 1440):
+            continue
+        pl.append(px)
+        pr.append(p2)
+    pl = np.array(pl) + rng.normal(0, 0.2, (270, 2))
+    pr = np.array(pr) + rng.normal(0, 0.2, (270, 2))
+    pl = np.vstack([pl, rng.uniform(0, 1, (40, 2)) * [1920, 1440]])
+    pr = np.vstack([pr, rng.uniform(0, 1, (40, 2)) * [1920, 1440]])
+    return lens, pl, pr, r, offset / height, n
+
+
+def test_ground_model_finds_the_offset_and_the_ground():
+    from openpitch.core.stitch.geometry import GeometrySpec, fit_ground, fit_rotation
+
+    lens, pl, pr, r, u, n = _ground_matches(seed=0)
+    r0, keep, err = fit_rotation(pl, pr, lens, lens)
+    # The rotation alone takes the parallax of the near ground for a wrong roll.
+    assert math.degrees(np.linalg.norm(rotation_vector(r0 @ r.T))) > 0.5
+    g = fit_ground(pl, pr, lens, lens, GeometrySpec(model="ground", height=4.0), r0, keep)
+    assert g.model == "ground"
+    assert math.degrees(np.linalg.norm(rotation_vector(g.r @ r.T))) < 0.05
+    assert np.allclose(g.offset_per_height, u, atol=0.002)
+    assert np.allclose(g.ground_normal, n, atol=0.02)
+    assert abs(g.offset_cm - 100 * np.linalg.norm(u * 4.0)) < 1
+    assert g.ground_inliers >= 240 and g.far_inliers >= 15
+    assert g.inliers <= 270  # the outliers stay out
+    assert g.median_px < 0.5 < float(np.median(err))
+
+
+def test_ground_model_falls_back_without_ground(views):
+    """A scene with no parallax (everything far): the rotation, and the reason."""
+    from openpitch.core.stitch.geometry import GeometrySpec
+
+    _, left, right = views
+    g = estimate_geometry([(left, right)], LENS, LENS, GeometrySpec(model="ground"))
+    assert g.model == "rotation" and g.fallback and "ground" in g.fallback
+    assert math.degrees(np.linalg.norm(rotation_vector(g.r @ ry(80).T))) < 0.2
+
+
+def test_old_geometry_files_read_as_rotation(geometry, tmp_path):
+    data = geometry.model_dump(mode="json")
+    for key in ("model", "offset_per_height", "ground_normal", "fallback", "version"):
+        data.pop(key)
+    data["version"] = 1
+    back = StitchGeometry.model_validate(data)
+    assert back.model == "rotation" and back.offset_per_height == [0.0, 0.0, 0.0]

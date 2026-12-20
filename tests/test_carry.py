@@ -415,7 +415,14 @@ def _stitched(monkeypatch, steps: dict):
     monkeypatch.setattr(probe_module, "probe", fake)
 
 
-def _stitch_step(pts_offset: int, offset: float = 41.0, left: str = "opfp1:left"):
+def _stitch_step(
+    pts_offset: int,
+    offset: float = 41.0,
+    left: str = "opfp1:left",
+    right: str = "opfp1:right",
+    parts: tuple[list[str] | None, list[str] | None] = (None, None),
+    geometry: dict | None = None,
+):
     from openpitch.core.video.provenance import SourceRef, StepInput, make_step
 
     def ref(h):
@@ -425,11 +432,38 @@ def _stitch_step(pts_offset: int, offset: float = 41.0, left: str = "opfp1:left"
     return step.model_copy(
         update={
             "inputs": [
-                StepInput(source=ref(left)),
-                StepInput(source=ref("opfp1:right"), offset=offset),
-            ]
+                StepInput(source=ref(left), parts=parts[0]),
+                StepInput(source=ref(right), offset=offset, parts=parts[1]),
+            ],
+            "geometry": geometry,
         }
     )
+
+
+def _rig(roll_deg: float = 0.0) -> dict:
+    """A stitch's geometry and layout: two cameras 80 degrees apart, the right one
+    rolled by ``roll_deg`` about its view direction."""
+    import math
+
+    from openpitch.core.stitch.geometry import Lens, StitchGeometry, rotation_matrix
+    from openpitch.core.stitch.panorama import make_layout
+
+    lens = Lens(width=640, height=480, focal=300, cx=320, cy=240)
+    r = rotation_matrix(np.array([0, math.radians(80), 0])) @ rotation_matrix(
+        np.array([0, 0, math.radians(roll_deg)])
+    )
+    g = StitchGeometry(
+        left=lens,
+        right=lens,
+        rotation=r.tolist(),
+        rotation_vector_deg=[0, 80, 0],
+        angle_deg=80,
+        matches=0,
+        inliers=0,
+        median_px=0,
+        p95_px=0,
+    )
+    return {"geometry": g.model_dump(mode="json"), "layout": make_layout(g).model_dump(mode="json")}
 
 
 def test_carry_events_onto_another_stitch(recording, tmp_path, monkeypatch):
@@ -472,3 +506,98 @@ def test_carry_events_needs_the_same_recordings_and_sync(recording, tmp_path, mo
 
 def runner_invoke(args):
     return CliRunner().invoke(main, args)
+
+
+def test_carry_events_moves_the_pitch_area_between_geometries(recording, tmp_path, monkeypatch):
+    """With both stitches' geometries known, the pitch area goes across: unchanged for
+    the same geometry, moved on the right camera's side for a corrected one."""
+    path, _ = recording
+    source_area = Annotations.load(find_annotations(load_frame_index(path).content_hash, path))
+    area = source_area.view().area
+    assert area is not None
+    again = make_video(tmp_path / "again.mp4", VideoSpec(frames=60, gop=15))
+    same = _rig()
+    _stitched(
+        monkeypatch,
+        {"day.mp4": _stitch_step(0, geometry=same), "again.mp4": _stitch_step(0, geometry=same)},
+    )
+    result = carry_events(path, again)
+    assert "pitch area" in result.files[0].summary
+    ann = Annotations.load(find_annotations(load_frame_index(again).content_hash, again))
+    assert np.allclose(ann.view().area, area, atol=0.02)
+    assert any("calibration is not a panorama" in n for n in result.notes)
+
+    _stitched(
+        monkeypatch,
+        {
+            "day.mp4": _stitch_step(0, geometry=same),
+            "again.mp4": _stitch_step(0, geometry=_rig(roll_deg=2.0)),
+        },
+    )
+    carry_events(path, again, force=True)
+    ann = Annotations.load(find_annotations(load_frame_index(again).content_hash, again))
+    moved = np.array(ann.view().area)
+    assert not np.allclose(moved, area, atol=0.05)
+
+
+def test_moving_points_between_stitches_round_trips():
+    from openpitch.core.stitch.geometry import StitchGeometry
+    from openpitch.core.stitch.panorama import PanoramaLayout, move_points, panorama_rays
+
+    def side(d):
+        return StitchGeometry.model_validate(d["geometry"]), PanoramaLayout.model_validate(
+            d["layout"]
+        )
+
+    a, b = side(_rig()), side(_rig(roll_deg=2.0))
+    rng = np.random.default_rng(0)
+    p = rng.uniform([0, 0], [a[1].width, a[1].height], (200, 2))
+    assert np.allclose(move_points(a, a, p), p, atol=1e-6)
+    q = move_points(a, b, p)
+    # Back again through the same camera: where both stitches put a pixel on the same
+    # side of their seam (near it, the seams of the two differ).
+    same = panorama_rays(*a, p)[0] == panorama_rays(*b, q)[0]
+    assert same.mean() > 0.9
+    assert np.allclose(move_points(b, a, q)[same], p[same], atol=1e-3)
+    # The corrected geometry turns the two halves against each other.
+    left_side = p[:, 0] < a[1].width * 0.3
+    right_side = p[:, 0] > a[1].width * 0.7
+    turn = np.median((q - p)[right_side], axis=0) - np.median((q - p)[left_side], axis=0)
+    assert np.linalg.norm(turn) > 2
+
+
+def test_rejoined_recordings_are_the_same(recording, tmp_path, monkeypatch):
+    """A camera's file joined again from the same pieces has another fingerprint but is
+    the same recording; without pieces recorded, the other camera is recognised by the
+    sync."""
+    path, _ = recording
+    again = make_video(tmp_path / "again.mp4", VideoSpec(frames=30, gop=15))
+    pieces = (["opfp1:a1", "opfp1:a2"], ["opfp1:b1", "opfp1:b2"])
+    _stitched(
+        monkeypatch,
+        {
+            "day.mp4": _stitch_step(0, parts=pieces),
+            "again.mp4": _stitch_step(0, left="opfp1:L2", right="opfp1:R2", parts=pieces),
+        },
+    )
+    carry_events(path, again)  # no "other recordings"
+    _stitched(
+        monkeypatch,
+        {
+            "day.mp4": _stitch_step(0, parts=(pieces[0], None)),
+            "again.mp4": _stitch_step(0, left="opfp1:L2", right="opfp1:R2", parts=pieces),
+        },
+    )
+    result = carry_events(path, again, force=True)
+    assert any("recognised as the same recording by the sync" in n for n in result.notes)
+    _stitched(
+        monkeypatch,
+        {
+            "day.mp4": _stitch_step(0, parts=pieces),
+            "again.mp4": _stitch_step(
+                0, left="opfp1:L2", right="opfp1:R2", parts=(pieces[0], ["opfp1:other"])
+            ),
+        },
+    )
+    with pytest.raises(CarryError, match="other recordings"):
+        carry_events(path, again, force=True)

@@ -151,6 +151,15 @@ class StitchResult(BaseModel):
         return self.frames / busy if busy > 0 else 0.0
 
 
+def joined_parts(info) -> list[str] | None:
+    """The fingerprints of the pieces a recording (its ``probe`` result) was joined from,
+    or None when it was not joined (docs/decisions/0036)."""
+    steps = getattr(info, "provenance", None) or []
+    if steps and steps[-1].op == "join" and steps[-1].inputs:
+        return [i.source.content_hash for i in steps[-1].inputs]
+    return None
+
+
 def stitch_file_path(output: str | os.PathLike[str]) -> Path:
     output = Path(output)
     return output.with_name(output.name + SUFFIX)
@@ -244,7 +253,17 @@ class _Setup:
 
         size_l = (self.info_l.width, self.info_l.height)
         size_r = (self.info_r.width, self.info_r.height)
-        if given is not None:
+        if given is not None and spec is not None and spec.model != given.model:
+            # Another model than the given geometry's: fitted again (docs/decisions/0037),
+            # with its lenses; the given file still gives the sync and the panorama spec.
+            for name, lens, size in (("left", given.left, size_l), ("right", given.right, size_r)):
+                if (lens.width, lens.height) != size:
+                    raise ValueError(
+                        f"the geometry is for a {lens.width}x{lens.height} {name} camera,"
+                        f" this one is {size[0]}x{size[1]}"
+                    )
+            self.geometry = self._estimate(given.left, given.right, spec, settings, report)
+        elif given is not None:
             for name, lens, size in (("left", given.left, size_l), ("right", given.right, size_r)):
                 if (lens.width, lens.height) != size:
                     raise ValueError(
@@ -257,6 +276,14 @@ class _Setup:
             lens_r, warn_r = lens_for(right, *size_r, focal=settings.focal_right)
             self.warnings += [w for w in (warn_l, warn_r) if w]
             self.geometry = self._estimate(lens_l, lens_r, spec or GeometrySpec(), settings, report)
+        if self.geometry.fallback:
+            self.warnings.append(f"geometry model ground: {self.geometry.fallback}")
+        g = self.geometry
+        if g.offset_m is not None and not 0.02 <= float(np.linalg.norm(g.offset_m)) <= 0.5:
+            self.warnings.append(
+                f"the lenses come out {g.offset_cm:.0f} cm apart: check the height given and"
+                " the seam (a rig's lenses are a few centimetres apart)"
+            )
         if size_l[0] * size_l[1] != size_r[0] * size_r[1]:
             self.warnings.append(
                 f"the cameras record different sizes ({size_l[0]}x{size_l[1]} and"
@@ -484,16 +511,19 @@ class _Manifest(BaseModel):
     parts: list[tuple[int, int]]
 
 
-def _request_key(left: Path, right: Path, hashes, settings: StitchSettings, geometry) -> str:
+def _request_key(
+    left: Path, right: Path, hashes, settings: StitchSettings, geometry, geometry_spec=None
+) -> str:
     if isinstance(geometry, StitchGeometry):
         g = geometry.model_dump_json()
     elif geometry is not None:
         g = Path(geometry).read_text(encoding="utf-8")
     else:
         g = ""
-    text = json.dumps(
-        [hashes, settings.model_dump(mode="json", exclude={"part_seconds"}), g], sort_keys=True
-    )
+    parts = [hashes, settings.model_dump(mode="json", exclude={"part_seconds"}), g]
+    if geometry_spec is not None:
+        parts.append(geometry_spec.model_dump(mode="json"))
+    text = json.dumps(parts, sort_keys=True)
     return hashlib.sha256(text.encode()).hexdigest()
 
 
@@ -531,7 +561,9 @@ def stitch_videos(
         raise ValueError("output would overwrite an input")
     parts_dir = output.with_name(output.name + ".parts")
     manifest_path = parts_dir / "manifest.json"
-    key = _request_key(left, right, (fingerprint(left), fingerprint(right)), settings, geometry)
+    key = _request_key(
+        left, right, (fingerprint(left), fingerprint(right)), settings, geometry, geometry_spec
+    )
 
     manifest: _Manifest | None = None
     if manifest_path.exists():
@@ -834,8 +866,9 @@ def _join(
             step = step.model_copy(
                 update={
                     "inputs": [
-                        StitchInput(source=step.source),
+                        StitchInput(source=step.source, parts=joined_parts(setup.info_l)),
                         StitchInput(
+                            parts=joined_parts(setup.info_r),
                             source=SourceRef(
                                 content_hash=setup.right_hash,
                                 file_name=setup.right.name,

@@ -67,6 +67,17 @@ shorter piece, e.g. to check a minute first.
   then exactly 3520x1440, 2816x1152 or 1760x720. `normal` keeps the crop as given.
 - `--feather D`: width of the seam in degrees (default 3). Wider hides exposure
   differences, narrower shows fewer doubled people near the cameras.
+- `--geometry-model ground`: for a rig looking down, where most of what both cameras
+  see is the ground a few metres below them. The geometry then includes the distance
+  between the lenses (fitted from the pictures, no measuring needed); without it that
+  parallax turns into a small wrong roll of one camera, which tilts the two halves of
+  the panorama against each other toward the sides and spoils the pitch calibration.
+  `--height M` (the cameras' height above the ground) turns the fitted offset into
+  centimetres as a check: a few centimetres to about 20 is right for a rig. With
+  `--geometry FILE` it fits again on the same frames and keeps that file's crop.
+  Then carry the pitch area and calibration over with `openpitch carry`
+  ([commands.md](commands.md), "Stitched again: keep the marks"). The default is still
+  `rotation` (docs/decisions/0037).
 - `--focal PX`: for cameras without a lens profile (the focal length in pixels at the
   recorded size). Only rectilinear (distortion-free) modes work.
 - `--warp cv2`, `--encoder software`, `--no-hwdec`: avoid the GPU.

@@ -1019,30 +1019,67 @@ def _samples(m: Mapping, samples, new_index: list[int | None] | None) -> list:
 # -- another stitch of the same recordings ----------------------------------------------
 
 
-def stitch_shift(source: str | os.PathLike[str], target: str | os.PathLike[str]) -> Fraction:
-    """Seconds on ``source``'s timeline = seconds on ``target``'s + the result, for two
-    panoramas stitched from the same recordings with the same sync (a stitch made again
-    with another crop or profile). Raises ``CarryError`` otherwise."""
+def _last_stitch(path: Path) -> tuple[ProvenanceStep, list[ProvenanceStep]]:
     from openpitch.core.video.probe import probe
 
-    def last_stitch(path: Path) -> ProvenanceStep:
-        steps = probe(path).provenance
-        if not steps or steps[-1].op != "stitch":
-            raise CarryError(f"{path.name} is not a panorama made by 'openpitch stitch'")
-        return steps[-1]
+    steps = probe(path).provenance
+    if not steps or steps[-1].op != "stitch":
+        raise CarryError(f"{path.name} is not a panorama made by 'openpitch stitch'")
+    return steps[-1], steps
 
-    a, b = last_stitch(Path(source)), last_stitch(Path(target))
-    if a.source.content_hash != b.source.content_hash or [
-        i.source.content_hash for i in a.inputs
-    ] != [i.source.content_hash for i in b.inputs]:
-        raise CarryError(
-            f"{Path(source).name} and {Path(target).name} are stitched from other recordings"
-        )
+
+def _parts(steps: list[ProvenanceStep], k: int) -> list | None:
+    """What camera ``k`` of the last (stitch) step was joined from: the pieces with
+    where each starts when the lineage has the join (the first camera's), else the
+    pieces' fingerprints the stitch recorded, else None."""
+    stitch = steps[-1]
+    if k == 0 and len(steps) >= 2 and steps[-2].op == "join" and steps[-2].inputs:
+        return [(i.source.content_hash, i.start, i.part_start) for i in steps[-2].inputs]
+    assert stitch.inputs is not None
+    parts = stitch.inputs[k].parts
+    return None if parts is None else list(parts)
+
+
+def stitch_shift(
+    source: str | os.PathLike[str], target: str | os.PathLike[str], notes: list[str] | None = None
+) -> Fraction:
+    """Seconds on ``source``'s timeline = seconds on ``target``'s + the result, for two
+    panoramas stitched from the same recordings with the same sync (a stitch made again
+    with another crop, profile or geometry). Raises ``CarryError`` otherwise.
+
+    A camera's recording is the same when its fingerprint is, or when both files were
+    joined from the same pieces (docs/decisions/0036: a joined file made again). A
+    panorama from before stitches recorded the pieces knows them for its first camera
+    only; then the other camera counts as the same when the first one is and the two
+    stitches' audio syncs, measured each on its own, agree (a note says so)."""
+    source, target = Path(source), Path(target)
+    (a, chain_a), (b, chain_b) = _last_stitch(source), _last_stitch(target)
+    other = CarryError(f"{source.name} and {target.name} are stitched from other recordings")
+    if not a.inputs or not b.inputs or len(a.inputs) != len(b.inputs):
+        raise other
     for x, y in zip(a.inputs, b.inputs, strict=True):
         if abs(x.offset - y.offset) > 1e-3 or abs(x.drift_ppm - y.drift_ppm) > 0.1:
-            raise CarryError(
-                f"{Path(source).name} and {Path(target).name} sync the cameras differently"
-            )
+            raise CarryError(f"{source.name} and {target.name} sync the cameras differently")
+    by_sync = []
+    for k, (x, y) in enumerate(zip(a.inputs, b.inputs, strict=True)):
+        if x.source.content_hash == y.source.content_hash:
+            continue
+        pa, pb = _parts(chain_a, k), _parts(chain_b, k)
+        if pa is not None and pb is not None:
+            hashes_a = [p[0] if isinstance(p, tuple) else p for p in pa]
+            hashes_b = [p[0] if isinstance(p, tuple) else p for p in pb]
+            starts_known = all(isinstance(p, tuple) for p in pa + pb)
+            if hashes_a != hashes_b or (starts_known and pa != pb):
+                raise other
+            continue
+        if k == 0:
+            raise other
+        by_sync.append(y.source.file_name)
+    if by_sync and notes is not None:
+        notes.append(
+            f"{', '.join(by_sync)}: recognised as the same recording by the sync"
+            " (the earlier stitch did not record its pieces)"
+        )
     return (b.pts_offset - a.pts_offset) * Fraction(a.source.time_base)
 
 
@@ -1055,9 +1092,12 @@ def carry_events(
 ) -> CarryResult:
     """Copy the events (playing time with its team names, clips, moments) and the teams
     of the panorama ``source_video`` onto ``target``, another stitch of the same
-    recordings (``stitch_shift``). Pixels do not carry between two stitches: the pitch
-    area, calibration, field, team marks, camera paths and analyses stay behind. The
-    target's annotations are kept unless ``force`` (then set aside, never deleted)."""
+    recordings (``stitch_shift``). The pitch area, the calibration's points and the
+    field's go through both panoramas' geometries (docs/decisions/0037: a pixel becomes
+    a ray in the camera that shows it and a pixel again), and the calibration is fitted
+    again on the target. Team marks, camera paths and analyses stay behind: they are
+    computed or drawn again. The target's annotations are kept unless ``force`` (then
+    set aside, never deleted)."""
     from openpitch.core.fingerprint import fingerprint
     from openpitch.core.schema.annotations import (
         Annotations,
@@ -1069,9 +1109,17 @@ def carry_events(
     from openpitch.core.video.probe import probe
 
     source_video, target = Path(source_video), Path(target)
-    shift = stitch_shift(source_video, target)
+    notes: list[str] = []
+    shift = stitch_shift(source_video, target, notes)
     source_hash = fingerprint(source_video)
     info = probe(target)
+    source_info = probe(source_video)
+    mover = _stitch_mover(
+        source_info.provenance[-1],
+        info.provenance[-1],
+        (source_info.width, source_info.height),
+        (info.width, info.height),
+    )
     m = Mapping(
         source_hash=source_hash,
         source_name=source_video.name,
@@ -1083,6 +1131,7 @@ def carry_events(
         scale=(1.0, 1.0),
     )
     result = CarryResult(target=str(target), source_hash=source_hash)
+    result.notes += notes
     found = find_annotations(source_hash, source_video)
     if found is None:
         result.notes.append(f"annotations: {source_video.name} has none")
@@ -1101,8 +1150,15 @@ def carry_events(
     )
     out = Annotations.open(out_path, ref, derived_from=info.provenance)
     views = events = 0
+    on_pixels: list[str] = []
     for view in source.views:
-        if view.teams:
+        if mover is not None:
+            view, what = _moved_view(view, mover, (info.width, info.height), tb, m)
+            on_pixels += what
+            if view.teams or what:
+                out.put_view(view)
+                views += 1
+        elif view.teams:
             out.put_view(view.model_copy(update={"area": None, "calibration": None, "field": None}))
             views += 1
     for event in source.events:
@@ -1113,16 +1169,103 @@ def carry_events(
     left = []
     if source.marks:
         left.append(f"{_n(len(source.marks), 'team mark')}")
-    if any(v.area is not None or v.calibration is not None for v in source.views):
+    if mover is None and any(v.area is not None or v.calibration is not None for v in source.views):
         left.append("the pitch area and calibration")
+    for what in on_pixels:
+        if what.startswith("!"):
+            result.notes.append(what[1:])
     if left:
         result.notes.append(f"not carried (pixels differ): {', '.join(left)}")
+    placed = ", ".join(w for w in dict.fromkeys(on_pixels) if not w.startswith("!"))
     result.files.append(
         Carried(
             "annotations",
             str(out_path),
             str(found),
-            f"{_n(views, 'view')} (teams only), {_n(events, 'event')}",
+            f"{_n(views, 'view')} ({placed or 'teams only'}), {_n(events, 'event')}",
         )
     )
     return result
+
+
+def _stitch_mover(source_step, target_step, source_size, target_size):
+    """A function moving pixels of the source panorama to the target's, or None when a
+    stitch did not record its geometry and layout."""
+    from openpitch.core.stitch.geometry import StitchGeometry
+    from openpitch.core.stitch.panorama import PanoramaLayout, move_points
+
+    try:
+        sides = []
+        for step in (source_step, target_step):
+            data = step.geometry or {}
+            sides.append(
+                (
+                    StitchGeometry.model_validate(data["geometry"]),
+                    PanoramaLayout.model_validate(data["layout"]),
+                )
+            )
+    except (KeyError, TypeError, ValueError):
+        return None
+    (_, la), (_, lb) = sides
+    sa = np.array([la.width / source_size[0], la.height / source_size[1]])
+    sb = np.array([lb.width / target_size[0], lb.height / target_size[1]])
+
+    def move(points) -> np.ndarray:
+        p = np.asarray(points, np.float64).reshape(-1, 2)
+        return move_points(sides[0], sides[1], p * sa) / sb
+
+    move.target_layout = lb  # type: ignore[attr-defined]
+    return move
+
+
+def _moved_view(view, move, size: tuple[int, int], tb: Fraction, m: Mapping):
+    """``view`` with its pixels moved to another stitch, and what was moved (entries
+    starting with "!" are notes)."""
+    from openpitch.core.pitch.calibration import CalibrationError, PitchCalibration, calibrate
+    from openpitch.core.pitch.lens import CylinderLens, lens_from_layout
+    from openpitch.core.pitch.model import PitchDims
+
+    def xy(p) -> tuple[float, float]:
+        q = move([p])[0]
+        return (round(float(q[0]), 2), round(float(q[1]), 2))
+
+    update: dict[str, Any] = {}
+    what: list[str] = []
+    if view.area is not None:
+        update["area"] = [xy(p) for p in view.area]
+        what.append("pitch area")
+    calibration = view.calibration
+    if calibration is not None:
+        if not isinstance(calibration.lens, CylinderLens):
+            update["calibration"] = None
+            what.append("!the calibration is not a panorama's: not carried")
+        else:
+            lens = lens_from_layout(move.target_layout, *size)
+            points = [
+                p.model_copy(update={"image": xy(p.image), "pts": _pts(m, p.pts, tb)})
+                for p in calibration.points
+            ]
+            try:
+                moved = calibrate(
+                    points, lens, view.pitch or PitchDims(), author=calibration.author
+                )
+            except CalibrationError as e:
+                moved = PitchCalibration(points=points, lens=lens, author=calibration.author)
+                what.append(f"!calibration points carried, not fitted ({e})")
+            update["calibration"] = moved
+            what.append("calibration")
+            before = calibration.fit.rms_px if calibration.fit else None
+            after = moved.fit.rms_px if moved.fit else None
+            if before is not None and after is not None:
+                what.append(f"!calibration fitted again: {before:.1f} px -> {after:.1f} px")
+    if view.field is not None:
+        update["field"] = view.field.model_copy(
+            update={
+                "points": [
+                    p.model_copy(update={"image": xy(p.image), "pts": _pts(m, p.pts, tb)})
+                    for p in view.field.points
+                ]
+            }
+        )
+        what.append("field")
+    return view.model_copy(update=update), what

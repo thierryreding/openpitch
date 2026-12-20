@@ -94,6 +94,10 @@ class StepInput(BaseModel):
     #: this part's first frame is, and that frame's pts in the part.
     start: int | None = None
     part_start: int = 0
+    #: ``stitch``: the fingerprints of the pieces the camera's file was joined from
+    #: (docs/decisions/0036), so a stitch of the same pieces joined again is recognised
+    #: as the same recording. None: not a joined file, or a stitch from before this.
+    parts: list[str] | None = None
 
 
 #: The name the ``stitch`` code uses.

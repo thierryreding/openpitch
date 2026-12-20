@@ -120,6 +120,35 @@ hand, the same on both cameras, so that the two pictures match at the seam.
    shows as parallax, and less far scenery: fewer inliers and larger errors, still
    above the limit. The bracket was set up again between parts, so the angle varies
    by half a degree: the geometry is per setup.
+
+   **Ground model** (docs/decisions/0037, `--geometry-model ground`). On a rig tilted
+   down most matches are on the ground 3 to 7 m below it, and the lenses' offset shows
+   as parallax that the rotation fit takes for a roll of one camera. The ground model
+   explains each match either as far (``d_left ~ R d_right``) or as a point on the
+   ground plane ``n . X = d`` in the left camera's frame seen from the right lens at
+   ``t``: it fits ``R``, ``u = t / d`` and the unit normal ``n`` (8 parameters) by
+   Levenberg-Marquardt on the reprojection error in the left camera. Starts: ``R`` of
+   the rotation fit, ``u = (0.03, 0, 0)``, the normal of a level rig looking down by 0,
+   15, 30, 45 or 60 degrees; the best by a truncated mean square error wins. Each start
+   first takes every inlier of the rotation fit as ground (to get near), then in rounds
+   assigns each match to the model that explains it better, drops those above max(3 px,
+   90th percentile) and refits. Fewer than 20 matches that only the ground explains
+   (their far error above the limit): the rotation is kept, with the reason in
+   `fallback`. A height (`--height`) only gives ``t`` in metres. The panorama is still
+   warped as a rotation, with the corrected ``R``.
+
+   On the night match above (3 frame pairs, 290 matches): rotation 125 inliers, median
+   3.05 px; ground 147 inliers (141 on the ground, 6 far), median 0.94 px, the lenses
+   14.7 cm apart along the bar (at 3.95 m), ``R`` changed by 2.1 degrees. The pitch
+   calibration of the panorama, its points carried over: 12.6 px -> 11.3 px, 3.5 m ->
+   1.7 m on the ground, the camera 3.55 m -> 4.24 m high. What remains is mostly the
+   penalty areas' lines at both ends, mirrored (+-15 to 22 px along the touchline),
+   not the halves: still open.
+
+   Pixels between two stitches of the same recordings (`move_points`): a panorama pixel
+   becomes a bearing in the camera that shows it (the one farther from its image
+   border, as the seam) and a pixel of the other panorama through that camera. Exact
+   beyond a few metres; `openpitch carry` uses it for the pitch area and calibration.
 4. **Project.** Both images are warped onto a cylinder around the vertical axis:
    vertical lines (players, goal posts) stay vertical, and 180° fit in one image. At the
    cameras' own angular resolution, 180° are about 4800 px wide.

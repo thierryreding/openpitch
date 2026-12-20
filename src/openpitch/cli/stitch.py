@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import math
 import sys
 from pathlib import Path
 
@@ -49,6 +50,20 @@ def _fmt_s(seconds: float) -> str:
     " chose one).",
 )
 @click.option(
+    "--geometry-model",
+    type=click.Choice(["rotation", "ground"]),
+    help="How the cameras' geometry is fitted. rotation (default): both lenses at one"
+    " point; ground: with the lenses' offset, from matches on the ground below the rig"
+    " (a rig looking down, docs/decisions/0037). With --geometry: fitted again with this"
+    " model, its sync and crop kept.",
+)
+@click.option(
+    "--height",
+    type=float,
+    help="The cameras' height above the ground (m), with --geometry-model ground: gives"
+    " the lenses' offset in centimetres, as a check.",
+)
+@click.option(
     "--focal",
     type=float,
     help="Focal length in px of both cameras, for footage without a lens profile.",
@@ -85,6 +100,8 @@ def stitch_cmd(
     bottom: float | None,
     feather: float | None,
     profile: str | None,
+    geometry_model: str | None,
+    height: float | None,
     focal: float | None,
     warp: str,
     encoder: str,
@@ -101,6 +118,7 @@ def stitch_cmd(
     geometry and the sync for reuse. An interrupted run continues where it stopped.
     """
     from openpitch.core.jobs import Cancelled
+    from openpitch.core.stitch.geometry import GeometrySpec
     from openpitch.core.stitch.run import (
         StitchSettings,
         panorama_spec,
@@ -108,6 +126,13 @@ def stitch_cmd(
         stitch_videos,
     )
 
+    if height is not None and geometry_model != "ground":
+        raise click.UsageError("--height needs --geometry-model ground")
+    geometry_spec = (
+        GeometrySpec(model=geometry_model, height=height)  # type: ignore[arg-type]
+        if geometry_model is not None
+        else None
+    )
     if output.exists() and not force:
         raise click.ClickException(f"output exists (use --force to overwrite): {output}")
     spec = panorama_spec(
@@ -143,11 +168,24 @@ def stitch_cmd(
         try:
             if still is not None:
                 r = stitch_still(
-                    left, right, output, still, settings, geometry=geometry, progress=progress
+                    left,
+                    right,
+                    output,
+                    still,
+                    settings,
+                    geometry=geometry,
+                    geometry_spec=geometry_spec,
+                    progress=progress,
                 )
             else:
                 r = stitch_videos(
-                    left, right, output, settings, geometry=geometry, progress=progress
+                    left,
+                    right,
+                    output,
+                    settings,
+                    geometry=geometry,
+                    geometry_spec=geometry_spec,
+                    progress=progress,
                 )
         except (KeyboardInterrupt, Cancelled):
             click.echo()
@@ -166,8 +204,15 @@ def stitch_cmd(
     )
     click.echo(
         f"geometry: {g.angle_deg:.2f} deg apart, {g.inliers} of {g.matches} matches,"
-        f" error median {g.median_px:.2f} px, 95% {g.p95_px:.2f} px"
+        f" error median {g.median_px:.2f} px, 95% {g.p95_px:.2f} px ({g.model})"
     )
+    if g.model == "ground":
+        offset = f", {g.offset_cm:.1f} cm apart" if g.offset_cm is not None else ""
+        click.echo(
+            f"  {g.far_inliers} far matches (median {g.far_median_px or 0:.2f} px),"
+            f" {g.ground_inliers} on the ground (median {g.ground_median_px or 0:.2f} px)"
+            f"; lenses' offset / height {math.hypot(*g.offset_per_height):.4f}{offset}"
+        )
     if still is not None:
         click.echo(f"{output}: {r.width}x{r.height} ({r.warp})")
     else:

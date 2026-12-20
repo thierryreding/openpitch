@@ -202,6 +202,67 @@ def _strict(
     return width, height, height / depth, t0, t1, h_top + depth
 
 
+# -- pixels and rays -----------------------------------------------------------------------
+
+
+def _border(lens: Lens, d: np.ndarray) -> np.ndarray:
+    """Distance (px) of bearings ``d`` (N, 3) to ``lens``'s image border (<= 0: unseen)."""
+    front = d[:, 2] > 1e-6
+    with np.errstate(divide="ignore", invalid="ignore"):
+        p = lens.project(np.where(front[:, None], d, [0.0, 0.0, 1.0]))
+    dist = np.minimum(
+        np.minimum(p[:, 0], lens.width - p[:, 0]), np.minimum(p[:, 1], lens.height - p[:, 1])
+    )
+    return np.where(front, dist, -1.0)
+
+
+def panorama_rays(
+    geometry: StitchGeometry, layout: PanoramaLayout, points: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Which camera shows each panorama pixel ``points`` (N, 2; layout pixels) and the
+    bearing (N, 3) in that camera: True for the right camera, on its side of the seam
+    (where it is farther from its image border than the left one, as ``build_maps``)."""
+    p = np.asarray(points, np.float64).reshape(-1, 2)
+    half, _ = _frames(geometry, PanoramaSpec())
+    basis = np.asarray(layout.basis)
+    theta = layout.theta0 + p[:, 0] / layout.focal
+    h = layout.h0 + p[:, 1] / layout.focal
+    d = np.column_stack([np.sin(theta), h, np.cos(theta)])
+    d /= np.linalg.norm(d, axis=1, keepdims=True)
+    d_left = d @ (half @ basis).T
+    d_right = d @ (half.T @ basis).T
+    right = _border(geometry.right, d_right) > _border(geometry.left, d_left)
+    return right, np.where(right[:, None], d_right, d_left)
+
+
+def panorama_pixels(
+    geometry: StitchGeometry, layout: PanoramaLayout, right: np.ndarray, rays: np.ndarray
+) -> np.ndarray:
+    """The panorama pixels (N, 2; layout pixels) of bearings ``rays`` (N, 3) in the left
+    camera, or in the right one where ``right``."""
+    half, _ = _frames(geometry, PanoramaSpec())
+    basis = np.asarray(layout.basis)
+    rays = np.asarray(rays, np.float64).reshape(-1, 3)
+    right = np.asarray(right, bool).reshape(-1)
+    d = np.where(right[:, None], rays @ (half.T @ basis), rays @ (half @ basis))
+    theta = np.arctan2(d[:, 0], d[:, 2])
+    h = d[:, 1] / np.hypot(d[:, 0], d[:, 2])
+    return np.column_stack([(theta - layout.theta0) * layout.focal, (h - layout.h0) * layout.focal])
+
+
+def move_points(
+    source: tuple[StitchGeometry, PanoramaLayout],
+    target: tuple[StitchGeometry, PanoramaLayout],
+    points: np.ndarray,
+) -> np.ndarray:
+    """Pixels of one panorama (layout pixels) where another stitch of the same
+    recordings shows them (docs/decisions/0037): through the camera that shows each, so
+    a corrected geometry moves the two halves apart as it should. Exact for anything
+    beyond a few metres of the rig."""
+    right, rays = panorama_rays(*source, points)
+    return panorama_pixels(*target, right, rays)
+
+
 @dataclass
 class CameraMap:
     """One camera's part of the panorama: columns ``[x0, x1)``, and where each pixel

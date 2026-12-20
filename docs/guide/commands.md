@@ -478,14 +478,17 @@ See [design/panorama.md](../design/panorama.md), "Virtual camera".
 ```sh
 uv run openpitch carry pano.mp4 pano-strict.mp4    # playing time, clips, team names
 ```
-A panorama stitched again from the same recordings, with another crop or profile
-(`--geometry` of the first one), is a new file to OpenPitch. `openpitch carry` copies
-the first one's events (the playing time with its team names, clips, moments) and team
-names onto it, moved to its timeline. It refuses two panoramas of other recordings or
-another sync. What is placed on the picture (the pitch area, calibration, team marks,
-camera paths) and the analyses stay behind: the pixels of the two differ, so draw the
-pitch area again and run detection on the new one. The new panorama's annotations are
-kept unless `--force` (then renamed, never deleted).
+A panorama stitched again from the same recordings, with another crop, profile or
+geometry model (`--geometry` of the first one), is a new file to OpenPitch. `openpitch
+carry` copies the first one's events (the playing time with its team names, clips,
+moments) and team names onto it, moved to its timeline. The pitch area, the calibration
+points and a field go through both panoramas' geometries, and the calibration is fitted
+again (the output says how well, before and after). It refuses two panoramas of other
+recordings or another sync. A camera's file joined again from the same pieces counts as
+the same recording; with a panorama from before stitches recorded the pieces, the
+second camera is recognised by the sync, and a note says so. Team marks, camera paths
+and the analyses stay behind: run detection on the new one. The new panorama's
+annotations are kept unless `--force` (then renamed, never deleted).
 
 ## Let the camera follow the action in clips of a panorama
 ```sh

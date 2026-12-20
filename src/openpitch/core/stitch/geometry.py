@@ -17,6 +17,12 @@ rig setup from features in the overlap of a few simultaneous frame pairs:
 
 The focal lengths come from the camera profile (``lens_for``), not from the fit: with a
 fixed focal length, the rotation is well determined even from a narrow overlap.
+
+On a rig tilted down, most matches are on the ground a few metres below it, where the
+lenses' offset matters. The ``ground`` model (docs/decisions/0037) fits it: a match is
+either far (``d_left ~ R d_right``) or a point on the ground plane ``n . X = d`` in the
+left camera's frame, seen from the right lens at ``t``. Only ``t / d`` shows in the
+pictures, so no measurement of the rig is needed; a known height turns it into metres.
 """
 
 from __future__ import annotations
@@ -29,7 +35,9 @@ from typing import Literal
 import numpy as np
 from pydantic import BaseModel, ConfigDict
 
-GEOMETRY_VERSION = 1
+GEOMETRY_VERSION = 2
+
+GeometryModel = Literal["rotation", "ground"]
 
 
 class GeometryError(ValueError):
@@ -207,6 +215,13 @@ class GeometrySpec(BaseModel):
     drop_percentile: float = 90.0
     #: Fewer inliers than this: no geometry (``GeometryError``).
     min_inliers: int = 50
+    #: ``rotation``: the lenses at one point; ``ground``: with their offset and the ground
+    #: below the rig (docs/decisions/0037).
+    model: GeometryModel = "rotation"
+    #: The ground model needs this many matches that only it explains (else: rotation).
+    min_ground: int = 20
+    #: The left lens's height above the ground (m), to give the offset in metres.
+    height: float | None = None
 
 
 class StitchGeometry(BaseModel):
@@ -229,6 +244,24 @@ class StitchGeometry(BaseModel):
     inliers: int
     median_px: float
     p95_px: float
+    #: The model fitted (docs/decisions/0037). Files from before it are ``rotation``.
+    model: GeometryModel = "rotation"
+    #: The right lens's position in the left camera's frame, divided by the left lens's
+    #: height above the ground (zero for ``rotation``).
+    offset_per_height: list[float] = [0.0, 0.0, 0.0]
+    #: The ground's normal in the left camera's frame, pointing down (``ground`` only).
+    ground_normal: list[float] | None = None
+    #: The height given (m) and the offset in metres from it.
+    height_m: float | None = None
+    offset_m: list[float] | None = None
+    #: Inliers explained as far (rotation only) and as on the ground, and their median
+    #: errors (px; ``ground`` only).
+    far_inliers: int | None = None
+    ground_inliers: int | None = None
+    far_median_px: float | None = None
+    ground_median_px: float | None = None
+    #: Why the ground model was asked for but the rotation used.
+    fallback: str | None = None
     #: The frame pairs it was estimated from: (left frame, right frame).
     frames: list[tuple[int, int]] = []
     #: Seconds of the left camera of those frames.
@@ -239,6 +272,13 @@ class StitchGeometry(BaseModel):
     @property
     def r(self) -> np.ndarray:
         return np.asarray(self.rotation, np.float64)
+
+    @property
+    def offset_cm(self) -> float | None:
+        """The lenses' distance (cm), when a height was given."""
+        if self.offset_m is None:
+            return None
+        return float(np.linalg.norm(self.offset_m)) * 100
 
     def save(self, path: str | os.PathLike[str]) -> None:
         Path(path).write_text(self.model_dump_json(indent=2) + "\n", encoding="utf-8")
@@ -375,6 +415,162 @@ def estimate_geometry(
     pl = np.concatenate(a) if a else np.zeros((0, 2))
     pr = np.concatenate(b) if b else np.zeros((0, 2))
     r, keep, err = fit_rotation(pl, pr, left, right, spec)
+    if spec.model == "ground":
+        try:
+            ground = fit_ground(pl, pr, left, right, spec, r, keep)
+        except GeometryError as e:
+            return _rotation_geometry(left, right, r, keep, err, len(pl)).model_copy(
+                update={"fallback": str(e)}
+            )
+        return ground.model_copy(update={"matches": len(pl)})
+    return _rotation_geometry(left, right, r, keep, err, len(pl))
+
+
+def _rotation_geometry(left, right, r, keep, err, matches) -> StitchGeometry:
+    v = rotation_vector(r)
+    return StitchGeometry(
+        left=left,
+        right=right,
+        rotation=r.tolist(),
+        rotation_vector_deg=np.degrees(v).tolist(),
+        angle_deg=math.degrees(float(np.linalg.norm(v))),
+        matches=matches,
+        inliers=int(keep.sum()),
+        median_px=float(np.median(err)),
+        p95_px=float(np.percentile(err, 95)),
+    )
+
+
+# -- the ground model (docs/decisions/0037) --------------------------------------------------
+
+
+def _ground_pixels(r, u, n, br, left: Lens) -> tuple[np.ndarray, np.ndarray]:
+    """Where the left camera sees the ground point that the right one sees along ``br``:
+    the right lens at ``u`` (left frame, units of the height), the ground ``n . X = 1``.
+    Pixels and which of them are valid (the ray reaches the ground in front of both)."""
+    m = br @ r.T
+    nm = m @ n
+    with np.errstate(divide="ignore", invalid="ignore"):
+        s = (1.0 - float(n @ u)) / nm
+        x = u + s[:, None] * m
+        p = left.project(x)
+    valid = (nm > 1e-6) & (s > 0) & (x[:, 2] > 1e-6)
+    return p, valid
+
+
+def _far_pixels(r, br, left: Lens) -> tuple[np.ndarray, np.ndarray]:
+    d = br @ r.T
+    with np.errstate(divide="ignore", invalid="ignore"):
+        p = left.project(d)
+    return p, d[:, 2] > 1e-6
+
+
+def _tangent(n: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    a = np.array([1.0, 0, 0]) if abs(n[0]) < 0.9 else np.array([0, 1.0, 0])
+    e1 = np.cross(n, a)
+    e1 /= np.linalg.norm(e1)
+    return e1, np.cross(n, e1)
+
+
+class _GroundFit:
+    """One robust fit of ``R``, ``u = t / d`` and ``n`` from a start, by rounds of
+    assigning each match to the model that explains it better, dropping the worst and
+    refitting (Levenberg-Marquardt)."""
+
+    def __init__(self, pl, br, left: Lens, spec: GeometrySpec, r0, u0, n0, keep0):
+        from openpitch.core.optimize import levenberg_marquardt
+
+        self.r, self.u, self.n = r0, np.asarray(u0, float), n0 / np.linalg.norm(n0)
+        keep = keep0.copy()
+        for round_ in range(spec.rounds + 4):
+            e_far, e_ground = self.errors(pl, br, left)
+            if round_ == 0:
+                # First every inlier of the rotation on the ground (most are, on a rig
+                # looking down), to get near the answer before sorting them.
+                ground = np.isfinite(e_ground)
+            else:
+                ground = e_ground < e_far
+                best = np.minimum(e_far, e_ground)
+                if keep.sum() < 8:
+                    break
+                limit = max(
+                    spec.min_drop_px, float(np.percentile(best[keep], spec.drop_percentile))
+                )
+                keep = best <= limit
+            if keep.sum() < 8:
+                break
+            r_base, n_base = self.r, self.n
+            e1, e2 = _tangent(n_base)
+            sel_far, sel_ground = keep & ~ground, keep & ground
+
+            def unpack(x, r_base=r_base, n_base=n_base, e1=e1, e2=e2):
+                n = n_base + x[6] * e1 + x[7] * e2
+                return rotation_matrix(x[:3]) @ r_base, x[3:6], n / np.linalg.norm(n)
+
+            def residuals(x, sel_far=sel_far, sel_ground=sel_ground):
+                r, u, n = unpack(x)
+                pf, _ = _far_pixels(r, br[sel_far], left)
+                pg, ok = _ground_pixels(r, u, n, br[sel_ground], left)
+                rg = np.where(ok[:, None], pg - pl[sel_ground], 100.0)
+                return np.concatenate(
+                    [(pf - pl[sel_far]).ravel(), np.nan_to_num(rg, nan=100.0).ravel()]
+                )
+
+            x, self.cost = levenberg_marquardt(
+                residuals, np.concatenate([np.zeros(3), self.u, np.zeros(2)])
+            )
+            self.r, self.u, self.n = unpack(x)
+        self.e_far, self.e_ground = self.errors(pl, br, left)
+        best = np.minimum(self.e_far, self.e_ground)
+        self.limit = max(spec.min_drop_px, float(np.percentile(best[keep], spec.drop_percentile)))
+        self.keep = best <= self.limit
+        self.ground = self.keep & (self.e_ground < self.e_far)
+        self.score = float(np.mean(np.minimum(best, self.limit) ** 2))
+
+    def errors(self, pl, br, left: Lens) -> tuple[np.ndarray, np.ndarray]:
+        pf, okf = _far_pixels(self.r, br, left)
+        pg, okg = _ground_pixels(self.r, self.u, self.n, br, left)
+        with np.errstate(invalid="ignore"):
+            e_far = np.where(okf, np.linalg.norm(pf - pl, axis=1), np.inf)
+            e_ground = np.where(okg, np.linalg.norm(pg - pl, axis=1), np.inf)
+        return np.nan_to_num(e_far, nan=np.inf), np.nan_to_num(e_ground, nan=np.inf)
+
+
+def fit_ground(
+    left_points: np.ndarray,
+    right_points: np.ndarray,
+    left: Lens,
+    right: Lens,
+    spec: GeometrySpec,
+    r0: np.ndarray,
+    keep0: np.ndarray,
+) -> StitchGeometry:
+    """The ground model from matched pixels, starting from the rotation fit ``r0`` and
+    its inliers ``keep0``. Raises ``GeometryError`` when the ground does not show (too
+    few matches that only it explains): then the rotation alone is the geometry."""
+    pl = np.asarray(left_points, np.float64)
+    br = right.bearings(right_points)
+    # Starts: the rig level, each camera looking down by some angle (the ground's normal
+    # in the camera is then (0, cos, sin)); the right lens beside the left one.
+    best: _GroundFit | None = None
+    for tilt in (0, 15, 30, 45, 60):
+        t = math.radians(tilt)
+        fit = _GroundFit(
+            pl, br, left, spec, r0, [0.03, 0, 0], np.array([0, math.cos(t), math.sin(t)]), keep0
+        )
+        if best is None or fit.score < best.score:
+            best = fit
+    assert best is not None
+    only_ground = best.ground & (best.e_far > best.limit)
+    if only_ground.sum() < spec.min_ground:
+        raise GeometryError(
+            f"the ground below the rig does not show ({int(only_ground.sum())} matches need the"
+            f" lenses' offset, {spec.min_ground} wanted): the rotation alone is used"
+        )
+    keep, ground = best.keep, best.ground
+    far = keep & ~ground
+    err = np.where(ground, best.e_ground, best.e_far)[keep]
+    r, u, n = best.r, best.u, best.n
     v = rotation_vector(r)
     return StitchGeometry(
         left=left,
@@ -386,4 +582,13 @@ def estimate_geometry(
         inliers=int(keep.sum()),
         median_px=float(np.median(err)),
         p95_px=float(np.percentile(err, 95)),
+        model="ground",
+        offset_per_height=u.tolist(),
+        ground_normal=n.tolist(),
+        height_m=spec.height,
+        offset_m=None if spec.height is None else (u * spec.height).tolist(),
+        far_inliers=int(far.sum()),
+        ground_inliers=int(ground.sum()),
+        far_median_px=float(np.median(best.e_far[far])) if far.any() else None,
+        ground_median_px=float(np.median(best.e_ground[ground])) if ground.any() else None,
     )
