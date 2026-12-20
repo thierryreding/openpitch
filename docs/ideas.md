@@ -40,7 +40,7 @@ error.
 - A rig profile: lens offset, camera height, the lenses' positions on their bodies.
 - Re-stitch existing matches, or correct the calibration only?
 
-**Status:** open; needs a decision record before it is built.
+**Status:** proposed as decision record 0037.
 
 ## A second rig: two views of every point
 
