@@ -1,6 +1,6 @@
 # 0037: The stitch geometry fits the lenses' offset, with the ground below the rig
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-20
 
 ## Context

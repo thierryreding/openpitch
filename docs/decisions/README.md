@@ -58,4 +58,4 @@ Template:
 | [0034](0034-calendar-versions.md) | Versions are calendar versions, YYYY.0M.P | accepted |
 | [0035](0035-panorama-profiles.md) | Panoramas come in profiles; "strict" sizes are a series of 16-pixel blocks | accepted |
 | [0036](0036-joined-recordings-are-the-archive.md) | The joined recording is the archive, named after its camera folder | accepted |
-| [0037](0037-stitch-geometry-with-the-lenses-offset.md) | The stitch geometry fits the lenses' offset, with the ground below the rig | proposed |
+| [0037](0037-stitch-geometry-with-the-lenses-offset.md) | The stitch geometry fits the lenses' offset, with the ground below the rig | accepted |
