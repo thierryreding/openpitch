@@ -40,6 +40,13 @@ error.
 - A rig profile: lens offset, camera height, the lenses' positions on their bodies.
 - Re-stitch existing matches, or correct the calibration only?
 
+- Correction: the map later showed standard markings. The calibration's preference for
+  larger boxes (42 m, goal area 19 x 5 m) holds even with one half free to roll (6.0 px
+  against 9.5 px with standard boxes), so it absorbs another error of the panorama's
+  geometry, probably in elevation: at grazing angles a tenth of a degree moves near and
+  far box corners by metres, like a wider box. Marking sizes fitted from video (0025)
+  can do the same; a map measurement is the more reliable source.
+
 **Status:** accepted as decision record 0037; to be built.
 
 ## A second rig: two views of every point
