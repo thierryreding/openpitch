@@ -393,7 +393,7 @@ clips. Do it once per video (or per recording, if the camera was moved).
    itself (the virtual camera is turned off).
 2. Enter the pitch's size and its boxes: youth pitches are often smaller than the
    full-size defaults. A wrong size gives wrong distances. Pick a pitch you measured
-   before from the Library list. Or press Measure on a map (also Analysis > Measure
+   before from the Library list. Or press Measure on a map (also Tools > Measure
    pitch on a map): open a screenshot of a satellite map with its scale bar, click the
    bar's two ends and type its length, then click the pitch's four corners. Wheel zooms,
    right drag pans, and a click on a placed point moves it. Then the markings show on
@@ -402,7 +402,7 @@ clips. Do it once per video (or per recording, if the camera was moved).
    drag its small square onto the painted line (or type the size). Fitted markings turn
    white; Standard markings forgets them. Save in library keeps the size and the fitted
    markings under a name for every video filmed there, with the map picture and your
-   clicks. Edit… next to the list (also Analysis > Pitch library) shows every saved
+   clicks. Edit… next to the list (also Tools > Pitch library) shows every saved
    pitch: change its sizes, markings, name or note, duplicate it, remove it, or Measure
    again on map, which opens its picture with the points where you left them (if the
    picture has moved, open it again and the points follow).

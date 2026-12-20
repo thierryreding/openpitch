@@ -1546,7 +1546,9 @@ class MainWindow(PitchTools, TeamTools, ShapeTools, QMainWindow):
         self.use_proxy_action.setChecked(True)
         view.addSeparator()
         analysis.addSeparator()
-        self._make_pitch_actions(analysis, view)
+        # What does not need a video: the pitch library and measuring pitches on a map.
+        tools = bar.addMenu("&Tools")
+        self._make_pitch_actions(analysis, view, tools)
         self._make_team_actions(analysis)
         self._make_shape_actions(analysis)
         # Tooltips say why an action is unavailable, so every menu shows them.

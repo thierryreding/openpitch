@@ -695,7 +695,7 @@ def measure_cmd(
 ) -> None:
     """Measure a pitch on a map picture (a satellite view with a scale bar).
 
-    Read the pixels in any image viewer, or use Studio (Analysis > Measure pitch on a
+    Read the pixels in any image viewer, or use Studio (Tools > Measure pitch on a
     map), which does the clicking. Zoom the map in as far as the whole pitch still fits
     in the picture: the longer the scale bar in pixels, the better. Example:
 

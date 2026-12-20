@@ -754,7 +754,7 @@ class PitchTools:
         self.view.calibClicked.connect(self._calib_clicked)
         self.view.calibDragged.connect(self._calib_dragged)
 
-    def _make_pitch_actions(self, analysis, view) -> None:
+    def _make_pitch_actions(self, analysis, view, tools) -> None:
         self.calibrate_action = self._action(
             analysis, "&Calibrate pitch", None, self.toggle_calibration
         )
@@ -764,14 +764,14 @@ class PitchTools:
             " fitted to them, and players and the ball get positions on the pitch"
         )
         self.measure_map_action = self._action(
-            analysis, "Measure pitch on a &map…", None, self.measure_pitch_on_map, video=False
+            tools, "Measure pitch on a &map…", None, self.measure_pitch_on_map, video=False
         )
         self.measure_map_action.setToolTip(
             "Measure the pitch's size on a satellite map picture with a scale bar, and keep"
             " it in the pitch library"
         )
         self.pitch_library_action = self._action(
-            analysis, "Pitch &library…", None, self.open_pitch_library, video=False
+            tools, "Pitch &library…", None, self.open_pitch_library, video=False
         )
         self.pitch_library_action.setToolTip(
             "Every saved pitch: edit its size and markings, rename, duplicate, remove, or"

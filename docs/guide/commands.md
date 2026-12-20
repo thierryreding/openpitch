@@ -243,7 +243,7 @@ order, and `-m` other distances (`penalty_depth`, `penalty_width`, `goal_area_de
 `goal_area_width`, `penalty_spot`, `circle_radius`, `goal_width`). It prints the size
 with its error, the four sides and how far each corner is off square. A large angle
 means a wrong click. Zoom the map in as far as the whole pitch still fits: the longer
-the scale bar in pixels, the better. Studio's Analysis > Measure pitch on a map does the
+the scale bar in pixels, the better. Studio's Tools > Measure pitch on a map does the
 clicking.
 
 `--save NAME` keeps the size in your pitch library, a file in the user data directory

@@ -566,6 +566,8 @@ def test_pitch_library_dialog(app, tmp_path):
 
 
 def test_pitch_library_needs_no_video(app):
+    from PySide6.QtWidgets import QMenu
+
     from openpitch.studio.window import MainWindow
 
     w = MainWindow(hwaccel=None)
@@ -574,5 +576,8 @@ def test_pitch_library_needs_no_video(app):
         assert w.pitch_library_action.isEnabled()
         assert w.measure_map_action.isEnabled()
         assert not w.calibrate_action.isEnabled()
+        menus = {m.title(): m for m in w.menuBar().findChildren(QMenu)}
+        tools = [a.text() for a in menus["&Tools"].actions()]
+        assert tools == ["Measure pitch on a &map…", "Pitch &library…"]
     finally:
         w.close()
