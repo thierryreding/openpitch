@@ -27,6 +27,7 @@ import math
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from openpitch.core.optimize import levenberg_marquardt
 from openpitch.core.pitch.lens import CylinderLens, FisheyeLens, Lens, PinholeLens
 from openpitch.core.pitch.model import LANDMARK_NAMES, PitchDims, landmarks
 
@@ -301,43 +302,6 @@ def _residuals(params: np.ndarray, world3: np.ndarray, rays_for, n_extra: int) -
     return ((d - to) * scale).ravel()
 
 
-def _levenberg_marquardt(f, x0: np.ndarray, iterations: int = 100) -> tuple[np.ndarray, float]:
-    x = x0.astype(np.float64).copy()
-    r = f(x)
-    cost = float(r @ r)
-    lam = 1e-3
-    for _ in range(iterations):
-        jac = np.empty((len(r), len(x)))
-        for j in range(len(x)):
-            step = 1e-6 * max(1.0, abs(x[j]))
-            e = np.zeros_like(x)
-            e[j] = step
-            jac[:, j] = (f(x + e) - f(x - e)) / (2 * step)
-        g = jac.T @ r
-        a = jac.T @ jac
-        improved = done = False
-        delta = np.zeros_like(x)
-        while lam < 1e10:
-            try:
-                delta = np.linalg.solve(a + lam * np.diag(np.diag(a) + 1e-12), -g)
-            except np.linalg.LinAlgError:
-                lam *= 10
-                continue
-            trial = f(x + delta)
-            trial_cost = float(trial @ trial)
-            if trial_cost < cost:
-                x, r = x + delta, trial
-                done = cost - trial_cost < 1e-14 * max(cost, 1e-30)
-                cost = trial_cost
-                lam = max(lam / 10, 1e-12)
-                improved = True
-                break
-            lam *= 10
-        if not improved or done or float(np.max(np.abs(delta))) < 1e-12:
-            break
-    return x, cost
-
-
 def _fits_lens(lens) -> bool:
     return isinstance(lens, PinholeLens | FisheyeLens) and lens.source == "fitted"
 
@@ -408,7 +372,7 @@ def fit_camera(
     best = None
     for _, params, extra in _search(world, rays_for, starts):
         x0 = np.concatenate([params, np.array(extra, np.float64)])
-        x, cost = _levenberg_marquardt(lambda p: _residuals(p, world3, rays_for, n_extra), x0)
+        x, cost = levenberg_marquardt(lambda p: _residuals(p, world3, rays_for, n_extra), x0)
         if x[5] <= 0:  # under the ground: the mirror image of a real pose
             continue
         if best is None or cost < best[1]:
