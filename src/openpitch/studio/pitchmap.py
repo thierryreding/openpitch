@@ -5,7 +5,8 @@
 The dialog shows a picture (a screenshot of a satellite map with its scale bar): click
 the scale bar's two ends and type its length, then the pitch's four corners. The size
 shows as soon as the clicks allow it, and is saved in the library under a name.
-Wheel zooms, right or middle drag pans; a click near a placed point moves it.
+Wheel zooms, right or middle drag pans; a placed point is dragged to move it. Markers keep
+the same size on screen at every zoom.
 
 Once the corners are placed, the markings are drawn onto the picture at their standard
 sizes. Where the painted lines differ (pitches do not always keep the standard
@@ -29,6 +30,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QGraphicsEllipseItem,
+    QGraphicsItem,
     QGraphicsLineItem,
     QGraphicsPathItem,
     QGraphicsPixmapItem,
@@ -71,6 +73,9 @@ STEPS = ["scale bar, one end", "scale bar, other end"] + [f"corner {i}" for i in
 SCALE_COLOR = "#ffd400"
 CORNER_COLOR = "#ff4040"
 MARKING_COLOR = "#40e0ff"
+#: Marker sizes on screen (pixels), the same at every zoom.
+POINT_RADIUS = 5.0
+HANDLE_SIZE = 3.0
 FITTED_COLOR = "#ffffff"
 #: Short labels of the markings, for the size fields.
 MARKING_LABELS = {
@@ -117,7 +122,7 @@ class MapView(QGraphicsView):
             self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() - delta.x())
             self.verticalScrollBar().setValue(self.verticalScrollBar().value() - delta.y())
             return
-        if event.buttons() & Qt.MouseButton.LeftButton and self.dialog.dragging:
+        if event.buttons() & Qt.MouseButton.LeftButton and self.dialog.is_dragging():
             p = self.mapToScene(event.position().toPoint())
             self.dialog.drag(p.x(), p.y())
             return
@@ -159,6 +164,8 @@ class MapMeasureDialog(QDialog):
         self.adjusted: set[str] = set()
         #: The marking being dragged, if any.
         self.dragging: str | None = None
+        #: The placed point being dragged (index into ``points``), if any.
+        self.dragging_point: int | None = None
         self._homography = None
 
         layout = QHBoxLayout(self)
@@ -175,7 +182,7 @@ class MapMeasureDialog(QDialog):
             "A screenshot of a satellite map, zoomed in as far as the whole pitch still"
             " fits, with the scale bar in it.\n\nClick the scale bar's ends and type its"
             " length, then the pitch's four corners (where touchline and goal line meet)."
-            " Wheel zooms, right drag pans; click a point again to move it.\n\nThen the"
+            " Wheel zooms, right drag pans; drag a point to move it.\n\nThen the"
             " markings show at standard sizes: drag a handle (small square) onto the"
             " painted line, or type the size, where they differ."
         )
@@ -318,11 +325,16 @@ class MapMeasureDialog(QDialog):
     # -- points ---------------------------------------------------------------------------
 
     def clicked(self, x: float, y: float, radius: float = 0.0) -> None:
-        for i, (px, py) in enumerate(self.points):
-            if math.hypot(px - x, py - y) <= radius:
-                self.points[i] = (x, y)
-                self._update()
-                return
+        """A press at (x, y): on a placed point it grabs it (to drag), otherwise it places
+        the next point, or grabs a marking's handle once all points are placed."""
+        near = [
+            (math.hypot(px - x, py - y), i)
+            for i, (px, py) in enumerate(self.points)
+            if math.hypot(px - x, py - y) <= radius
+        ]
+        if near:
+            self.dragging_point = min(near)[1]
+            return
         if len(self.points) < len(STEPS):
             self.points.append((x, y))
             self._update()
@@ -344,8 +356,15 @@ class MapMeasureDialog(QDialog):
                     best = (d, name)
         return best[1] if best else None
 
+    def is_dragging(self) -> bool:
+        return self.dragging_point is not None or self.dragging is not None
+
     def drag(self, x: float, y: float) -> None:
-        """Move the dragged marking's handle to (x, y) in the picture."""
+        """Move the grabbed point or marking handle to (x, y) in the picture."""
+        if self.dragging_point is not None:
+            self.points[self.dragging_point] = (x, y)
+            self._update()
+            return
         dims = self.dims()
         if self.dragging is None or dims is None or self._homography is None:
             return
@@ -356,6 +375,7 @@ class MapMeasureDialog(QDialog):
 
     def release(self) -> None:
         self.dragging = None
+        self.dragging_point = None
 
     def _marking_typed(self) -> None:
         name = self.sender().property("marking") if self.sender() is not None else None
@@ -402,15 +422,9 @@ class MapMeasureDialog(QDialog):
         for item in self._items:
             self.scene.removeItem(item)
         self._items = []
-        r = 6 / max(self.view.transform().m11(), 1e-6)
         for i, (x, y) in enumerate(self.points):
             color = QColor(SCALE_COLOR if i < 2 else CORNER_COLOR)
-            pen = QPen(color, 0)
-            dot = QGraphicsEllipseItem(x - r, y - r, 2 * r, 2 * r)
-            dot.setPen(pen)
-            dot.setBrush(QBrush(Qt.BrushStyle.NoBrush))
-            self.scene.addItem(dot)
-            self._items.append(dot)
+            self._marker(x, y, color, ring=POINT_RADIUS)
         lines = []
         if len(self.points) >= 2:
             lines.append((self.points[0], self.points[1], SCALE_COLOR))
@@ -424,9 +438,28 @@ class MapMeasureDialog(QDialog):
             line.setPen(QPen(QColor(color), 0))
             self.scene.addItem(line)
             self._items.append(line)
-        self._draw_markings(r)
+        self._draw_markings()
 
-    def _draw_markings(self, r: float) -> None:
+    def _marker(self, x: float, y: float, color: QColor, *, ring=0.0, square=0.0, tip=None):
+        """A marker at (x, y) of a fixed size on screen, whatever the zoom: a ring or a
+        hollow square (screen pixels) around a dot on the exact spot."""
+        pen = QPen(color, 0)
+        shapes = [QGraphicsEllipseItem(-0.75, -0.75, 1.5, 1.5)]
+        shapes[0].setBrush(QBrush(color))
+        if ring:
+            shapes.append(QGraphicsEllipseItem(-ring, -ring, 2 * ring, 2 * ring))
+        if square:
+            shapes.append(QGraphicsRectItem(-square, -square, 2 * square, 2 * square))
+        for item in shapes:
+            item.setPen(pen)
+            item.setPos(x, y)
+            item.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations)
+            if tip:
+                item.setToolTip(tip)
+            self.scene.addItem(item)
+            self._items.append(item)
+
+    def _draw_markings(self) -> None:
         dims = self.dims()
         if dims is None or self._homography is None:
             return
@@ -440,16 +473,10 @@ class MapMeasureDialog(QDialog):
         item.setPen(QPen(QColor(MARKING_COLOR), 0))
         self.scene.addItem(item)
         self._items.append(item)
-        h = r * 0.6
         for name, points in marking_handles(dims).items():
             color = QColor(FITTED_COLOR if name in self.adjusted else MARKING_COLOR)
             for x, y in apply_homography(self._homography, points):
-                box = QGraphicsRectItem(x - h, y - h, 2 * h, 2 * h)
-                box.setPen(QPen(color, 0))
-                box.setBrush(QBrush(color))
-                box.setToolTip(MARKINGS[name])
-                self.scene.addItem(box)
-                self._items.append(box)
+                self._marker(x, y, color, square=HANDLE_SIZE, tip=MARKINGS[name])
 
     def _update(self) -> None:
         n = len(self.points)

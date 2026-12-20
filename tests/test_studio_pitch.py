@@ -232,9 +232,15 @@ def test_measure_pitch_on_a_map_picture(app, tmp_path):
         dialog.clicked(x, y)
     assert dialog.measurement.length == pytest.approx(60)
     assert dialog.measurement.width == pytest.approx(40)
-    # A click on a placed point moves it; the last point undone and placed again.
-    dialog.clicked(401, 300, radius=3)
-    assert dialog.points[4] == (401, 300)
+    # A placed point is dragged; a press on it alone does not move it.
+    dialog.clicked(401, 301, radius=3)
+    assert dialog.points[4] == (400, 300) and dialog.is_dragging()
+    dialog.release()
+    dialog.clicked(399, 300, radius=3)
+    dialog.drag(401, 300)
+    dialog.release()
+    assert dialog.points[4] == (401, 300) and not dialog.is_dragging()
+    # The last point undone and placed again.
     dialog.undo()
     assert dialog.measurement is None
     dialog.clicked(100, 300)
@@ -450,7 +456,10 @@ def test_fit_markings_on_a_map_picture(app, tmp_path):
     assert dialog.adjusted == {"penalty_width", "goal_area_depth"}
     assert "Fitted on the map" in dialog.result.text()
     # Moving a corner keeps the fitted markings; the others follow the size.
-    dialog.clicked(1101, 760, radius=3)
+    dialog.clicked(1100, 760, radius=3)
+    dialog.drag(1101, 760)
+    dialog.release()
+    assert dialog.points[4] == (1101, 760)
     assert dialog.dims().penalty_width == pytest.approx(42.0, abs=0.01)
 
     # Markings that cannot fit (a goal area wider than the penalty area) block saving.
