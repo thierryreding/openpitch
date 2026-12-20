@@ -73,6 +73,15 @@ Options:
   pitch. The near ground at the seam doubles as it does today. A warp that uses the
   ground plane for pixels below the horizon (which would also join feet at the seam)
   is a possible later step, not part of this decision.
+- The geometry is stored as a relative pose of the right camera to the left one: the
+  rotation and the offset (in metres when a height is known, always as `t / d`). That
+  is the form any camera's pose relative to another takes, so a later record for match
+  projects with more sources (docs/ideas.md: corner cameras, a far-side mast) can
+  describe every camera alike, by lens, pose in pitch coordinates and time offset. A
+  rig's left camera gets its pitch pose from the panorama's calibration (0019) and the
+  right one from it through this relative pose; a corner camera from its own
+  calibration. The ground plane fitted here is the pitch, so it can be checked against
+  the calibration.
 - `<output>.stitch.json` records the offset (as `t / d`, and in metres when a height
   was given), the ground normal, the counts and errors of far and ground matches, and
   which model was used (and the panorama's `stitch` provenance step names it). The
@@ -104,3 +113,8 @@ Options:
   the same recording.
 - The lens offset is also what a per-camera analysis (0017) needs to map detections
   near the mast between the cameras exactly.
+- Extra sources are not stitched into the panorama picture: a camera tens of metres
+  away sees another scene, not a continuation of it. They join through the pitch, with
+  the same kind of pose; showing one in the panorama (a corner view picture-in-picture
+  where the panorama loses the ball, a ball drawn where another camera saw it) is a
+  projection through poses and calibrations, for that later record.
